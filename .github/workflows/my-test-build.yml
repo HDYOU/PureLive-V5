@@ -14,14 +14,11 @@ on:
   watch:
     types: [started]
   push:
+    # Every commit on every branch, including `feat/...` names: `*` alone
+    # does not match a slash. No path filter: documentation and workflow
+    # commits run too.
     branches:
-      - master
-      - main
-      - '*'
-    paths-ignore:
-      - "**.md"
-      - ".github/**"
-      - "!.github/workflows/my-test-build.yml"
+      - '**'
 
 jobs:
   build-android:
