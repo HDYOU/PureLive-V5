@@ -51,7 +51,8 @@ final class BilibiliSite extends LiveSite
         LiveSiteFollowBatchRefresher,
         LiveSiteRecordRoomResolver,
         LivePlayUrlResolver,
-        LivePlayRecoveryResolver {
+        LivePlayRecoveryResolver,
+        LiveSiteFollowBatchPolicy {
   /// Creates the adapter. [_cookies] holds the user's login cookie, if any;
   /// [storedUid] is the uid saved with it (the danmaku uid when the cookie
   /// has no `DedeUserID`). [now] and [sleep] are injectable for tests.
@@ -421,10 +422,13 @@ final class BilibiliSite extends LiveSite
   Future<LiveRoom> getRoomDetailForRefresh({required String roomId}) => _detail(roomId);
 
   @override
+  int? get maxFollowBatchSize => 50;
+
+  @override
   Future<Map<String, LiveRoom>> refreshFollowBatch(List<LiveRoom> rooms) async {
     final eligible = rooms.where((room) => BilibiliApi.followUid(room.userId) != null);
     final uids = {for (final room in eligible) room.userId!};
-    if (uids.length < 2 || uids.length > 20) return const {};
+    if (uids.length < 2 || uids.length > maxFollowBatchSize!) return const {};
     final response = await http.postJson(
       _site,
       Uri.https(_liveApi, '/room/v1/Room/get_status_info_by_uids'),
