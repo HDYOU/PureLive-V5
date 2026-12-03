@@ -77,7 +77,7 @@ void main() {
       final direct = await _Server.start();
       addTearDown(proxy.close);
       addTearDown(direct.close);
-      final service = imageFileService(SettingsProxyPolicy(store.settings));
+      final service = imageFileService(SettingsProxyPolicy(store.settings), store.settings);
 
       await store.settings.setAll({
         Settings.enableAppProxy: true,
@@ -128,9 +128,12 @@ void main() {
     await expectLater(service.get('http://127.0.0.1:1/c.jpg'), throwsA(isA<HttpException>()));
   });
 
-  test("the cache follows 3.x's rules under a key of its own", () {
+  test("the cache follows 3.x's rules under a key of its own", () async {
+    final store = await LiveStore.memory(cipher: FakeCipher());
+    addTearDown(store.close);
     final config = appImageCacheConfig(
       const _NoProxy(),
+      store.settings,
       repo: NonStoringObjectProvider(),
       fileSystem: MemoryCacheSystem(),
     );
@@ -149,8 +152,12 @@ void main() {
     final previous = AppImageCache.manager;
     addTearDown(() => AppImageCache.manager = previous);
     var legacy = 0;
-    Config memory() =>
-        appImageCacheConfig(const _NoProxy(), repo: NonStoringObjectProvider(), fileSystem: MemoryCacheSystem());
+    Config memory() => appImageCacheConfig(
+      const _NoProxy(),
+      store.settings,
+      repo: NonStoringObjectProvider(),
+      fileSystem: MemoryCacheSystem(),
+    );
 
     AppImageCache.manager = null;
     final manager = AppImageCache.install(memory);
@@ -171,15 +178,21 @@ void main() {
   testWidgets('the app gives live_ui its image cache', (tester) async {
     final previous = AppImageCache.manager;
     addTearDown(() => AppImageCache.manager = previous);
-    final manager = CacheManager(
-      appImageCacheConfig(const _NoProxy(), repo: NonStoringObjectProvider(), fileSystem: MemoryCacheSystem()),
-    );
-    AppImageCache.manager = manager;
     final services = (await tester.runAsync(() async {
       final services = await testServices();
       await services.store.settings.set(Settings.showSplashPage, false);
       return services;
     }))!;
+    addTearDown(services.close);
+    final manager = CacheManager(
+      appImageCacheConfig(
+        const _NoProxy(),
+        services.store.settings,
+        repo: NonStoringObjectProvider(),
+        fileSystem: MemoryCacheSystem(),
+      ),
+    );
+    AppImageCache.manager = manager;
     final strings = (await tester.runAsync(loadStrings))!;
     await tester.pumpWidget(
       ProviderScope(
@@ -191,7 +204,6 @@ void main() {
     final context = tester.element(find.byType(Scaffold).first);
     expect(LiveUiScope.of(context).imageCacheManager, same(manager));
     await tester.pumpWidget(const SizedBox());
-    await tester.runAsync(services.close);
   });
 }
 
