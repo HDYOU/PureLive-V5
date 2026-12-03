@@ -71,8 +71,16 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
   Timer? _updateTimer;
   final Map<HomeMenu, Widget> _pages = {};
   bool _hideNavigation = false;
+
+  /// The page's list is moving (see [HomeMobileView.navigationMoving]); a
+  /// listenable so the bar alone is rebuilt, never the shell around it.
+  final ValueNotifier<bool> _navigationMoving = ValueNotifier(false);
   bool _navigationCanHide = false;
   double _navigationDistance = 0;
+
+  /// What hiding the navigation gives back to the body, from the layout
+  /// choices of the last build (see [homeNavigationReserve]).
+  double _navigationReserve = 0;
   Size? _lastLayoutSize;
   PageRoute<dynamic>? _route;
 
@@ -99,6 +107,10 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
   void didPopNext() => _restoreNavigation();
 
   bool _navigationScroll(ScrollNotification notification) {
+    // The glass bar's blur goes while the list moves (see
+    // [HomeMobileView.navigationMoving]): a backdrop filter re-blurs the
+    // strip behind it every frame of a scroll.
+    if (notification.metrics.axis == Axis.vertical) _navigationMoving.value = notification is! ScrollEndNotification;
     if (!_navigationCanHide ||
         !(_route?.isCurrent ?? true) ||
         notification.metrics.axis != Axis.vertical ||
@@ -116,6 +128,14 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
     if (_navigationDistance.abs() < 12) return false;
     _navigationDistance = 0;
     final hide = delta > 0;
+    if (hide && _navigationReserve > 0) {
+      // Reclaiming the bar's height shrinks the list by as much: while the
+      // list is within that distance of its end the clamp would pull the
+      // content up with it, one frame of shiver at the end of a glide. The
+      // bar then stays (or comes back) for that last screenful.
+      final metrics = notification.metrics;
+      if (metrics.pixels > metrics.maxScrollExtent - _navigationReserve) return false;
+    }
     if (hide != _hideNavigation) setState(() => _hideNavigation = hide);
     return false;
   }
@@ -159,6 +179,7 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
     HomeSignals.select.removeListener(_selectAsked);
     _resumeTimer?.cancel();
     _updateTimer?.cancel();
+    _navigationMoving.dispose();
     super.dispose();
   }
 
@@ -232,6 +253,7 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
           builder: (context, constraints) {
             final rail = isHomeRailWidth(constraints.maxWidth) && !bottomOnWide;
             _navigationCanHide = autoHide && !rail;
+            _navigationReserve = rail ? 0 : homeNavigationReserve(context, glass: glass, compact: compact);
             if (!_navigationCanHide || _lastLayoutSize != constraints.biggest) _hideNavigation = false;
             _lastLayoutSize = constraints.biggest;
             final menus = visibleHomeMenus(saved);
@@ -255,6 +277,7 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
                     hidden: _hideNavigation,
                     showLabels: labels,
                     glassBlur: liquidGlassBlurs(android: Platform.isAndroid, totalMemoryBytes: deviceMemoryBytes),
+                    navigationMoving: _navigationMoving,
                   );
           },
         ),

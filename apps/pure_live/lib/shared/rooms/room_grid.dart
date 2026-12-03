@@ -59,7 +59,15 @@ final class RoomGridGeometry {
       textScaler: MediaQuery.textScalerOf(context),
       fontSizes: fontSizes,
     );
-    return RoomGridGeometry._(columns, itemWidth, extent);
+    // A whole number of logical pixels per row: the card height is
+    // `itemWidth * 9 / 16` plus a caption, so it lands on a fraction such as
+    // 170.06, and each row would then sit at a different sub-pixel phase. In
+    // the last slow frames of a fling (and at rest on a fractional offset)
+    // every row's text and cover re-rasterises out of step with the others,
+    // which reads as the grid shivering. Ceil, never round down: the caption
+    // must not be clipped.
+    final aligned = extent.ceilToDouble();
+    return RoomGridGeometry._(columns, itemWidth, aligned);
   }
 
   /// Uses the current device's independent card density. Mobile large cards
@@ -504,11 +512,36 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
 
   RoomFeed get _feed => widget.feed;
 
+  /// How far past the viewport the list builds while it arrives: nothing
+  /// (the viewport alone), then 120, then [ScrollView]'s default.
+  ///
+  /// A grid that arrives and scrolls in the same frames both builds the rows
+  /// outside the viewport and lays out the ones inside — the same shape of
+  /// frame that makes a scroll through the middle of the list hitch. The
+  /// first frames after a page arrives do not need those rows yet, so they
+  /// wait two frames for them (prism_ui's `ArrivalCacheExtentMixin`, which
+  /// FlClash runs with the same 0 → 120 → default steps).
+  ScrollCacheExtent? _arrivalCache = const ScrollCacheExtent.pixels(0);
+
+  int _arrivalStep = 0;
+
+  void _stepArrivalCache() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _arrivalStep++;
+      setState(() {
+        _arrivalCache = _arrivalStep >= 2 ? null : const ScrollCacheExtent.pixels(120);
+      });
+      if (_arrivalStep < 2) _stepArrivalCache();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _pageSize = widget.pageSize;
     _feed.addListener(_feedChanged);
+    _stepArrivalCache();
   }
 
   @override
@@ -532,6 +565,7 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
       _autoFillFrom = -1;
       _autoCapacity = null;
       _pendingAnchor = null;
+      _moreAsked = false;
       _fillScheduler.reset();
     }
     if (widget.pageSize != null && widget.pageSize != oldWidget.pageSize) {
@@ -553,12 +587,59 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
 
   void _feedChanged() {
     if (!mounted) return;
+    if (_gliding) {
+      // The page rebuilds every card and banner it shows; doing that in the
+      // frames of a fling's tail costs the very frames the eye is on there,
+      // which reads as a hitch right where the list comes to rest. The
+      // request is already in flight, so the answer keeps until it rests.
+      _rebuildPending = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _flushRebuild());
+      return;
+    }
+    _rebuild();
+  }
+
+  void _rebuild() {
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _fillViewport();
       _fillAutoPage();
     });
+  }
+
+  /// A fling or a wheel's glide is moving the list; a finger is not a glide
+  /// (a drag's own rebuilds keep up with it).
+  bool get _gliding {
+    if (!_scroll.hasClients) return false;
+    return _scroll.position.isScrollingNotifier.value && !_dragging;
+  }
+
+  void _flushRebuild() {
+    if (!mounted || !_rebuildPending || _gliding) return;
+    _rebuildPending = false;
+    _rebuild();
+  }
+
+  /// The list's notifications: the next page near the phone list's end, and
+  /// whether a finger or a glide is moving it.
+  bool _roomScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification is ScrollUpdateNotification && notification.dragDetails != null) {
+      _dragging = true;
+    } else if (notification is ScrollEndNotification) {
+      _dragging = false;
+      _flushRebuild();
+    }
+    if (_desktop) return false;
+    final after = notification.metrics.extentAfter;
+    if (after > loadMoreTail) {
+      // The end is far again: the next approach may ask once more.
+      _moreAsked = false;
+    } else if (!_moreAsked) {
+      _moreAsked = _loadMore();
+    }
+    return false;
   }
 
   bool get _desktop => usesDesktopPages(MediaQuery.sizeOf(context).width);
@@ -577,7 +658,11 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
 
   int get _firstCount => _desktop ? _currentPageSize : phonePageSize;
 
-  Future<void> _refresh() => _feed.refresh(count: _firstCount);
+  /// A refresh replaces the list, so the end is new: the latch starts over.
+  Future<void> _refresh() {
+    _moreAsked = false;
+    return _feed.refresh(count: _firstCount);
+  }
 
   /// A pull's refresh: "刷新失败" with the reason in the header when it
   /// failed (the banner above the cards says so too).
@@ -587,16 +672,51 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     return error == null ? null : AppRefreshFailure(describeLoadError(error));
   }
 
-  void _loadMore() {
-    if (_desktop || !_feed.hasMore || _feed.busy || _feed.error != null) return;
+  /// Asks the feed for the phone list's next rooms; true when it was asked.
+  bool _loadMore() {
+    if (_desktop || !_feed.hasMore || _feed.busy || _feed.error != null) return false;
     unawaited(_feed.ensure(_feed.rooms.length + phonePageSize));
+    return true;
   }
 
+  /// How close to the end of the phone list (in logical pixels) the next page
+  /// is asked for.
+  static const double loadMoreTail = 600;
+
+  /// The height of the phone footer's one row: a `TextButton`'s 48, which is
+  /// the tallest of its states (the spinner is 20, the last page's words 14).
+  static const double footerRowHeight = 48;
+
+  /// The plain footer's height: the 12 over the row, the row, the 24 under it.
+  static const double _phoneFooterSlot = 12 + footerRowHeight + 24;
+
+  /// Whether the phone list already asked for more rooms on this approach to
+  /// its end, until the end moved at least [loadMoreTail] away again.
+  ///
+  /// A fling's tail sends a scroll notification on every frame and the feed
+  /// answers within a few frames, so without this each answered page asked
+  /// for the next one at once: the list kept loading page after page just
+  /// where it was gliding to a stop, and each answer rebuilt it and changed
+  /// its extent there. `_feed.rooms` also rebuilds the visible list on every
+  /// read, which the per-frame path must not do. One request per approach.
+  bool _moreAsked = false;
+
+  /// Whether a finger is on the list (from its notifications, see
+  /// [_roomScroll]).
+  bool _dragging = false;
+
+  /// A feed change arrived while the list was gliding: the page takes it when
+  /// the glide rests (see [_feedChanged]).
+  bool _rebuildPending = false;
+
   // A list shorter than the screen cannot be scrolled to its end: ask for
-  // more right away (3.x's footer needed a drag).
+  // more right away (3.x's footer needed a drag). The scroll path's latch
+  // does not apply: the end is already as close as it can be.
   void _fillViewport() {
-    if (_desktop || !_scroll.hasClients || _feed.rooms.isEmpty) return;
-    if (_scroll.position.maxScrollExtent <= 0) _loadMore();
+    if (_desktop || !_scroll.hasClients) return;
+    if (_scroll.position.maxScrollExtent > 0) return;
+    if (_feed.rooms.isEmpty) return;
+    _moreAsked = _loadMore();
   }
 
   // Automatic pages (V02.47): keep asking until the page fills the window.
@@ -673,7 +793,10 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     final desktop = _desktop;
     final sizes = pageSizesOf(settings, MediaQuery.sizeOf(context).width);
     final pageSize = _currentPageSize;
-    final hasContent = _feed.rooms.isNotEmpty;
+    // One read per build: the getter rebuilds the visible list (a filter over
+    // every fetched room, up to `maxRooms`), and the row below reads it twice.
+    final shown = _feed.rooms;
+    final hasContent = shown.isNotEmpty;
 
     final Widget body;
     if (!hasContent && (!_feed.loaded || (_feed.busy && _feed.error == null))) {
@@ -683,7 +806,7 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     } else if (!hasContent) {
       body = _status(desktop, _emptyStatus(desktop));
     } else {
-      final rooms = desktop ? _feed.pageRooms(_feed.page, pageSize) : _feed.rooms;
+      final rooms = desktop ? _feed.pageRooms(_feed.page, pageSize) : shown;
       // The physics come from the pull-to-refresh view on phones (3.x's
       // bounce, P02), else the app's own.
       Widget list(ScrollPhysics physics) {
@@ -709,6 +832,13 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                 apply: _applyAutoCapacity,
               );
             }
+            // A rebuild that keeps most rooms (a room going off air, a
+            // platform's page replaced, the rank moving one) hands the
+            // element of a room that only moved to a new index its cover's
+            // provider instead of building it again: without the lookup the
+            // delegate builds every visible card afresh on each rebuild, and
+            // each of them re-subscribes its `CachedNetworkImage`.
+            final roomIndices = <Key, int>{for (var i = 0; i < rooms.length; i++) ValueKey(rooms[i].identityKey): i};
             // Back on a home tab after another one, the rooms are where
             // they were (A11.6).
             return KeepScrollPosition(
@@ -717,26 +847,59 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                 key: ValueKey('$prefix-grid'),
                 controller: _scroll,
                 physics: physics,
+                scrollCacheExtent: _arrivalCache,
                 semanticChildCount: rooms.length,
                 slivers: [
                   SliverPadding(
                     padding: const EdgeInsets.all(roomGridPadding).withGlassBar(context),
-                    sliver: SliverGrid.builder(
+                    // The card's own `RepaintBoundary` stays (the delegate's
+                    // default). The switch panel's grid measured it at the end
+                    // of a fling — the frames that creep under 2 px a frame,
+                    // where a hitch is what the eye sees: 1.50 ms a frame with
+                    // the layer against 1.94 ms without, three runs each. A
+                    // card without a layer of its own is recorded into the
+                    // viewport's single picture, so every frame of the creep
+                    // re-records every visible card; with one, the recording
+                    // is kept and the frame only shifts it.
+                    sliver: SliverGrid(
                       gridDelegate: geometry.delegate(spacing: spacing, mainSpacing: mainSpacing),
-                      itemCount: rooms.length,
-                      itemBuilder: (context, index) => RoomGridCard(
-                        key: ValueKey(rooms[index].identityKey),
-                        room: rooms[index],
-                        sourceRooms: rooms,
-                        // The feed's rooms go along: the portrait fullscreen
-                        // swipes through them (U.2b2).
-                        onOpen: () =>
-                            unawaited(AppNavigator.toLiveRoomDetail(liveRoom: rooms[index], playlist: _feed.rooms)),
+                       delegate: SliverChildBuilderDelegate(
+                         (context, index) => RoomGridCard(
+                           key: ValueKey(rooms[index].identityKey),
+                           room: rooms[index],
+                           sourceRooms: rooms,
+                           // The feed's rooms go along: the portrait fullscreen
+                           // swipes through them (U.2b2).
+                           onOpen: () =>
+                               unawaited(AppNavigator.toLiveRoomDetail(liveRoom: rooms[index], playlist: _feed.rooms)),
+                         ),
+                         findChildIndexCallback: (key) => roomIndices[key],
+                         // Nothing in a card asks to be kept alive, and each
+                         // card would otherwise carry the four elements that
+                         // listen for it, per room, on every pass of the
+                         // element tree while scrolling.
+                         addAutomaticKeepAlives: false,
+                         childCount: rooms.length,
                       ),
                     ),
                   ),
                   if (desktop ? _hiddenNote(context) : _phoneFooter(context) case final footer?)
-                    SliverToBoxAdapter(child: footer),
+                    // The footer trails the last row: while the list scrolls
+                    // it is out of view but still inside the cache extent, so
+                    // it is built and laid out on every frame it spends
+                    // there. Past the cache it keeps its slot and its
+                    // children are not built. Only the plain footer has a
+                    // fixed height — the hidden note's varies with its text,
+                    // so a note keeps the widget itself.
+                    SliverLayoutBuilder(
+                      builder: (context, constraints) {
+                        final offscreen = constraints.remainingCacheExtent <= 0;
+                        if (offscreen && _feed.hiddenCount == 0) {
+                          return const SliverToBoxAdapter(child: SizedBox(height: _phoneFooterSlot));
+                        }
+                        return SliverToBoxAdapter(child: footer);
+                      },
+                    ),
                 ],
               ),
             );
@@ -769,7 +932,12 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
             autofocus: true,
             child: Column(
               children: [
-                Expanded(child: list(_listPhysics)),
+                Expanded(
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _roomScroll,
+                    child: list(_listPhysics),
+                  ),
+                ),
                 PaginationBar(
                   page: _feed.page,
                   lastPage: _feed.hasMore ? null : _feed.lastPage(pageSize),
@@ -794,13 +962,8 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
         body = AppRefreshView(
           onRefresh: _pullRefresh,
           stopAtEnd: _feed.hasMore,
-          builder: (context, physics) => NotificationListener<ScrollNotification>(
-            onNotification: (notification) {
-              if (notification.metrics.axis == Axis.vertical && notification.metrics.extentAfter < 600) _loadMore();
-              return false;
-            },
-            child: list(physics),
-          ),
+          builder: (context, physics) =>
+              NotificationListener<ScrollNotification>(onNotification: _roomScroll, child: list(physics)),
         );
       }
     }
@@ -922,7 +1085,24 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [state, ?_hiddenNote(context)]),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // One row of a fixed height, whichever state shows in it: the
+          // "加载更多" button, the spinner and "没有更多数据" are 48, 20 and
+          // 14 high. The states swap exactly when the list rests at its end
+          // (the busy one as the last rooms arrive), and a row that shrinks
+          // there pulls the position back by the same pixels: the grid
+          // visibly jumps at the end of a scroll. Measured: settling 20 px
+          // above the end and shrinking the footer by 28 moved the position
+          // 718 → 710 in one frame.
+          SizedBox(
+            height: footerRowHeight,
+            child: Center(child: state),
+          ),
+          ?_hiddenNote(context),
+        ],
+      ),
     );
   }
 }
