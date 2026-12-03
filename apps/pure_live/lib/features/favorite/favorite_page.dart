@@ -784,6 +784,8 @@ class _FollowGridState extends ConsumerState<_FollowGrid> {
                         key: ValueKey(room.identityKey),
                         room: room,
                         sourceRooms: rooms,
+                        appearance: appearance,
+                        policy: policy,
                         dense: dense,
                         mixedPlatforms: mixed,
                         statusPending: pending != null,

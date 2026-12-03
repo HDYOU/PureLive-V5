@@ -148,8 +148,11 @@ class RoomGridCard extends ConsumerWidget {
     this.now,
     this.onOpen,
     this.follow = false,
-    this.sourceRooms = const [],
-    super.key,
+     this.sourceRooms = const [],
+     this.appearance,
+     this.policy,
+     this.followed,
+     super.key,
   });
 
   /// The room.
@@ -180,10 +183,21 @@ class RoomGridCard extends ConsumerWidget {
   /// Opens the room; null opens it as a page.
   final VoidCallback? onOpen;
 
+  /// The card settings; null reads them. A grid reads them once for all its
+  /// cards: one subscription instead of one per visible room.
+  final RoomCardAppearance? appearance;
+
+  /// The audience policy; null reads it. Same reason as [appearance].
+  final AudiencePolicy? policy;
+
+  /// The room is followed (its heart on every page but the follows). Null
+  /// reads the follows; same reason as [appearance].
+  final bool? followed;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final policy = watchAudiencePolicy(ref);
-    final appearance = watchCardAppearance(ref);
+    final policy = this.policy ?? watchAudiencePolicy(ref);
+    final appearance = this.appearance ?? watchCardAppearance(ref);
     final alerts = follow && liveAlertsAvailable;
     final bell =
         alerts &&
@@ -193,7 +207,7 @@ class RoomGridCard extends ConsumerWidget {
     final card = LiveRoomCard(
       data: policy.cardOf(room, now: now ?? ref.read(roomClockProvider)()),
       // Issue #10: on every other page a followed room has its heart.
-      followed: !follow && (ref.watch(followKeysProvider).value?.contains(room.identityKey) ?? false),
+      followed: followed ?? (!follow && (ref.watch(followKeysProvider).value?.contains(room.identityKey) ?? false)),
       appearance: appearance,
       dense: dense,
       mixedPlatforms: mixedPlatforms,
@@ -493,9 +507,55 @@ class RoomFeedView extends ConsumerStatefulWidget {
 /// The lists' physics where there is no pull to refresh (desktop pages).
 const ScrollPhysics _listPhysics = PureLiveScrollPhysics(parent: AlwaysScrollableScrollPhysics());
 
+/// The tiles a page has built, kept across its rebuilds (D01.3): a tile
+/// returned unchanged is a child Flutter updates without rebuilding, so
+/// appending a page of rooms builds the rooms it brings and leaves the rooms
+/// already on screen alone (Kazumi's stable grid cards). Every feed
+/// notification would otherwise rebuild every visible card.
+class _CardCache {
+  final Map<String, ({LiveRoom room, Object stamp, Widget card})> _cards = {};
+  Object? _style;
+
+  /// The tile of [room] under [style], built by [create] the first time, or
+  /// when [style] changed (the card settings, the text size, the audience
+  /// policy, the minute of the clock), when [stamp] did (the room's heart),
+  /// or when another room took its [key]. Both are values: the settings are
+  /// built into new instances on every read, so comparing them by identity
+  /// would never hit.
+  Widget of(Object style, String key, LiveRoom room, Object stamp, Widget Function() create) {
+    if (style != _style) {
+      _cards.clear();
+      _style = style;
+    }
+    final cached = _cards[key];
+    if (cached != null && identical(cached.room, room) && cached.stamp == stamp) return cached.card;
+    final card = create();
+    _cards[key] = (room: room, stamp: stamp, card: card);
+    return card;
+  }
+
+  /// Forgets the tiles of [keys]: the rooms the page no longer shows, so a
+  /// list that keeps changing does not keep building up.
+  void retain(Set<String> keys) => _cards.removeWhere((key, _) => !keys.contains(key));
+
+  /// Drops everything: another feed, or another page of it.
+  void clear() {
+    _cards.clear();
+    _style = null;
+  }
+
+  /// The keys of [rooms] under [prefix].
+  static Set<String> keysOf(String prefix, Iterable<LiveRoom> rooms) => {
+    for (final room in rooms) '$prefix|${room.identityKey}',
+  };
+}
+
 class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
   final ScrollController _scroll = createPureLiveScrollController();
   final PageFillScheduler _fillScheduler = PageFillScheduler();
+  final _CardCache _cards = _CardCache();
+  List<LiveRoom>? _cardedRooms;
+  Object? _shown;
   int? _pageSize;
   int? _autoCapacity;
   int? _pendingAnchor;
@@ -532,6 +592,9 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
       _autoFillFrom = -1;
       _autoCapacity = null;
       _pendingAnchor = null;
+      _cards.clear();
+      _cardedRooms = null;
+      _shown = null;
       _fillScheduler.reset();
     }
     if (widget.pageSize != null && widget.pageSize != oldWidget.pageSize) {
@@ -551,9 +614,32 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     super.dispose();
   }
 
+  /// What the page draws out of the feed: rooms, page, its states. A
+  /// notification that leaves all of it as it was redraws nothing; the
+  /// post-frame work (a list shorter than the screen, an unfilled automatic
+  /// page) still runs.
+  Object get _shownState {
+    final feed = _feed;
+    return (
+      feed.rooms,
+      feed.page,
+      feed.loaded,
+      feed.busy,
+      feed.refreshing,
+      feed.hasMore,
+      feed.error,
+      feed.errorOnRefresh,
+      feed.hiddenCount,
+    );
+  }
+
   void _feedChanged() {
     if (!mounted) return;
-    setState(() {});
+    final shown = _shownState;
+    if (shown != _shown) {
+      _shown = shown;
+      setState(() {});
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _fillViewport();
@@ -662,6 +748,10 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     final settings = ref.read(storeProvider).settings;
     final appearance = watchCardAppearance(ref);
     final fontSizes = watchFontSizes(ref);
+    // Read once for the whole page: its cards take these instead of each
+    // subscribing to them (one read, not one per visible room).
+    final policy = watchAudiencePolicy(ref);
+    final follows = ref.watch(followKeysProvider).value;
     final spacing = watchSetting(ref, Settings.crossAxisSpacing);
     final mainSpacing = watchSetting(ref, Settings.mainAxisSpacing);
     final showJumps = watchSetting(ref, Settings.pageShowScrollTop);
@@ -674,6 +764,13 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     final sizes = pageSizesOf(settings, MediaQuery.sizeOf(context).width);
     final pageSize = _currentPageSize;
     final hasContent = _feed.rooms.isNotEmpty;
+    // The tiles of the rooms still listed are kept; the ones that left the
+    // list go (D01.3).
+    final listed = _feed.rooms;
+    if (!identical(listed, _cardedRooms)) {
+      _cardedRooms = listed;
+      _cards.retain(_CardCache.keysOf(prefix, listed));
+    }
 
     final Widget body;
     if (!hasContent && (!_feed.loaded || (_feed.busy && _feed.error == null))) {
@@ -711,6 +808,19 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
             }
             // Back on a home tab after another one, the rooms are where
             // they were (A11.6).
+            final clock = ref.read(roomClockProvider)();
+            // Tiles are kept per style and per minute: the card settings, the
+            // text size and the audience policy rebuild them, and so does a
+            // new minute of the clock, which is when a card's time on air
+            // moves (D01.3).
+            final cardStyle = (
+              prefix,
+              appearance,
+              fontSizes,
+              MediaQuery.textScalerOf(context),
+              clock.millisecondsSinceEpoch ~/ 60000,
+              policy,
+            );
             return KeepScrollPosition(
               id: '$prefix:${_feed.platform}',
               child: CustomScrollView(
@@ -724,15 +834,31 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                     sliver: SliverGrid.builder(
                       gridDelegate: geometry.delegate(spacing: spacing, mainSpacing: mainSpacing),
                       itemCount: rooms.length,
-                      itemBuilder: (context, index) => RoomGridCard(
-                        key: ValueKey(rooms[index].identityKey),
-                        room: rooms[index],
-                        sourceRooms: rooms,
-                        // The feed's rooms go along: the portrait fullscreen
-                        // swipes through them (U.2b2).
-                        onOpen: () =>
-                            unawaited(AppNavigator.toLiveRoomDetail(liveRoom: rooms[index], playlist: _feed.rooms)),
-                      ),
+                       itemBuilder: (context, index) {
+                         final room = rooms[index];
+                         final followed = follows?.contains(room.identityKey) ?? false;
+                         // The tiles already on screen come back as the same
+                         // widget: an append builds only the rooms it brings.
+                         return _cards.of(
+                           cardStyle,
+                           '$prefix|${room.identityKey}',
+                           room,
+                           followed,
+                           () => RoomGridCard(
+                             key: ValueKey(room.identityKey),
+                             room: room,
+                             sourceRooms: rooms,
+                             now: clock,
+                             appearance: appearance,
+                             policy: policy,
+                             followed: followed,
+                             // The feed's rooms go along: the portrait
+                             // fullscreen swipes through them (U.2b2).
+                             onOpen: () =>
+                                 unawaited(AppNavigator.toLiveRoomDetail(liveRoom: room, playlist: _feed.rooms)),
+                           ),
+                         );
+                       },
                     ),
                   ),
                   if (desktop ? _hiddenNote(context) : _phoneFooter(context) case final footer?)
