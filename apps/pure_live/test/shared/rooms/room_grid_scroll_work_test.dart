@@ -78,7 +78,12 @@ void main() {
       late final BaseCacheManager manager;
       await tester.runAsync(() async {
         manager = AppImageCache.install(
-          () => appImageCacheConfig(services.proxy, repo: NonStoringObjectProvider(), fileSystem: MemoryCacheSystem()),
+          () => appImageCacheConfig(
+            services.proxy,
+            services.store.settings,
+            repo: NonStoringObjectProvider(),
+            fileSystem: MemoryCacheSystem(),
+          ),
         );
         final recorder = ui.PictureRecorder();
         ui.Canvas(recorder).drawColor(const ui.Color(0xff33aa88), ui.BlendMode.src);

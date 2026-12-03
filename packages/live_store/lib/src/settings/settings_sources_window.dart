@@ -217,6 +217,20 @@ abstract final class _SourcesWindowSettings {
     defaultValue: 'vpn,translate,danmaku',
   );
 
+  /// Image CDN proxy master switch: when on, the app rewrites image URLs
+  /// through a CDN front so covers, avatars and emoticons load even when the
+  /// platform's own CDN is unreachable. Off by default (D-040).
+  static const enableImageProxy = BoolSetting('enableImageProxy', section: 'proxy', defaultValue: false);
+
+  /// Per-site image proxy provider; a site not listed uses [imageProxyGlobal]
+  /// (`{"bilibili": "wsrv", "douyu": "wp"}`; values are CDN front ids:
+  /// `none`, `baidu`, `sougou`, `wsrv`, `wp`).
+  static const imageProxySites = JsonSetting('imageProxySites', section: 'proxy', defaultValue: {});
+
+  /// The image proxy provider used for sites without a per-site choice
+  /// (a CDN front id: `none` keeps the original URL).
+  static const imageProxyGlobal = StringSetting('imageProxyGlobal', section: 'proxy', defaultValue: 'none');
+
   // ---- window, exit, startup (window_size_controller.dart, exit_settings_controller.dart, startup_controller.dart) ----
 
   /// Restore the main window's last normal bounds and maximized state.
