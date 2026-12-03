@@ -299,6 +299,7 @@ abstract final class XiaohongshuDanmakuProtocol {
       iconUrl: Uri.tryParse(_text(base['icon'])),
       unitPrice: coins,
       totalValue: total,
+      unit: LiveGiftUnit.douyinCoin,
     );
     return LiveMessage(
       type: LiveMessageType.gift,

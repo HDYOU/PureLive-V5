@@ -270,7 +270,7 @@ void main() {
       expect(message.messageId, 'gift-transaction');
       final gift = message.data! as LiveGift;
       expect(gift.name, '粉丝团灯牌');
-      expect((gift.unit, gift.unitPrice, gift.totalValue), (LiveGiftUnit.other, 1, 2));
+      expect((gift.unit, gift.unitPrice, gift.totalValue), (LiveGiftUnit.douyinCoin, 1, 2));
       expect((gift.comboKey, gift.comboTotal), ('combo-1', 5));
     });
     test('a like without a name is named from the same viewer later in the batch', () {
@@ -391,11 +391,11 @@ void main() {
       for (final coins in [0, 1, 17, 9007199254740991]) {
         final message = _decode(_push([_item(_giftEvent(coins: coins, count: 1))])).single;
         final gift = message.data! as LiveGift;
-        expect((gift.unit, gift.unitPrice, gift.totalValue), (LiveGiftUnit.other, coins, coins));
+        expect((gift.unit, gift.unitPrice, gift.totalValue), (LiveGiftUnit.douyinCoin, coins, coins));
       }
       for (final coins in <Object?>[null, -1, 9007199254740992, 'invalid']) {
         final gift = _decode(_push([_item(_giftEvent(coins: coins))])).single.data! as LiveGift;
-        expect((gift.unit, gift.unitPrice, gift.totalValue), (LiveGiftUnit.other, null, null));
+        expect((gift.unit, gift.unitPrice, gift.totalValue), (LiveGiftUnit.douyinCoin, null, null));
       }
     });
     test('zero gift count is normalized before its coin total is calculated', () {
@@ -417,7 +417,7 @@ void main() {
       ]) {
         final gift = _decode(_push([_item(_giftEvent(coins: row.coins, count: row.count))])).single.data! as LiveGift;
         expect((gift.count, gift.unitPrice, gift.totalValue), (row.count, row.coins, row.total), reason: '$row');
-        expect(gift.unit, LiveGiftUnit.other);
+        expect(gift.unit, LiveGiftUnit.douyinCoin);
       }
     });
     test('unknown notifications are never fabricated chat', () {
