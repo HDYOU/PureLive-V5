@@ -708,11 +708,14 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final now = _media;
     final width = _size.width;
     var speed = look.speed;
-    // 3.x `TrackAllocator`: an empty lane first, else the one whose last
-    // message is furthest in (at least [laneGap]).
+    // 3.x `TrackAllocator`: the lane whose last message is furthest in, at
+    // least [laneGap] behind the right edge. The next messages go right
+    // behind it, so a chat reads as rows instead of a diagonal sweep; an
+    // empty lane is taken only when no lane has room yet.
     int? chosen;
     _Flying? ahead;
     var room = double.infinity;
+    int? empty;
     final pinned = _pinned;
     for (var i = firstLane; i <= lastLane; i++) {
       // D03.4: a pinned danmaku's lane waits until it flies on.
@@ -721,9 +724,8 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       }
       final last = laneLast[i];
       if (last == null) {
-        chosen = i;
-        ahead = null;
-        break;
+        empty ??= i;
+        continue;
       }
       final right = last.right(now, width);
       if (right <= width - laneGap && right < room) {
@@ -732,6 +734,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         ahead = last;
       }
     }
+    chosen ??= empty;
     if (chosen == null) return false;
     // 3.x `SpeedStrategy`: a faster one (the speed changed meanwhile) slows
     // down so it does not catch up with the one ahead before that leaves.

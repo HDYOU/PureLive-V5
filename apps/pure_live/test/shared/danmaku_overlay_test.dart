@@ -249,6 +249,30 @@ void main() {
     }
   });
 
+  testWidgets('3.x lanes: a slow chat stacks up in its lane instead of stepping down diagonally', (tester) async {
+    final layer = _Layer(tester);
+    try {
+      await layer.pump();
+      final first = _chat('第一条');
+      layer.messages.add(first);
+      await tester.pump();
+      final firstRect = layer.rect(first);
+      // A lane takes another one once its last is its own width plus
+      // `laneGap` in, and that takes `room / speed` seconds.
+      final room = (firstRect.width + DanmakuOverlayState.laneGap) / const DanmakuLook().speed;
+      await layer.run(60, room + 0.2);
+      final second = _chat('第二条');
+      layer.messages.add(second);
+      await tester.pump();
+      expect(layer.rect(second).top, firstRect.top, reason: 'the second goes right behind the first, in the same lane');
+      expect(layer.rect(second).left, greaterThan(layer.rect(first).left), reason: 'and behind it, not over it');
+      expect(layer.state.flyingCount, 2);
+      await layer.close();
+    } finally {
+      await layer.close();
+    }
+  });
+
   testWidgets('D04.5: a standing danmaku paints once, then only when it expires', (tester) async {
     final layer = _Layer(tester);
     try {
