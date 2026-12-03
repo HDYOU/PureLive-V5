@@ -101,6 +101,7 @@ MpvEngineConfig tvEngineConfig(
     volumeGainDb: settings.get(Settings.volumeBoostDb),
     liveRewindEnabled: liveRewindEnabled,
     liveRewindDiskMiB: settings.get(Settings.livePlayRewindMiB),
+    forceReopenOnResume: settings.get(Settings.forceReopenOnResume),
     demuxerMaxBytes: budget.demuxerMaxBytes,
     demuxerMaxBackBytes: budget.demuxerMaxBackBytes,
     cacheSecs: budget.cacheSecs,

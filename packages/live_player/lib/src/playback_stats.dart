@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:live_player/src/frame_rate.dart';
 import 'package:meta/meta.dart';
 
 /// How long one native property may take in [readPlaybackStats].
@@ -39,6 +40,7 @@ final class PlaybackStats {
     this.channels,
     this.audioBitrate,
     this.audioCodec,
+    this.frameRate,
     this.droppedFrames,
     this.decodedFrames,
     this.bufferSeconds,
@@ -80,21 +82,33 @@ final class PlaybackStats {
   /// The audio description (`audio-codec`), falling back to its short name.
   final String? audioCodec;
 
+  /// Frames a second of the source's video track, when the snapshot carries
+  /// one. The fvp engine reports libmdk's probed rate here (the panel's frame
+  /// rate row); mpv's snapshot leaves it null and the row follows
+  /// `PlaybackState.frameRate` instead.
+  final double? frameRate;
+
   /// Frames dropped by the renderer (`frame-drop-count`, else the decoder's
-  /// `decoder-frame-drop-count`).
+  /// `decoder-frame-drop-count`). The fvp engine does not report frame drops
+  /// (libmdk has no such counter), so this stays null there.
   final int? droppedFrames;
 
   /// Frames decoded so far (`estimated-frame-number`, else
-  /// `estimated-frame-count`).
+  /// `estimated-frame-count`). libmdk keeps no such counter, so the fvp engine
+  /// derives it like mpv's estimate: the media time the source has played
+  /// times its probed frame rate; null while the rate is unknown.
   final int? decodedFrames;
 
-  /// Seconds of media in the demuxer cache (`demuxer-cache-duration`).
+  /// Seconds of media in the demuxer cache (`demuxer-cache-duration`; the fvp
+  /// engine's `buffered()` in seconds).
   final double? bufferSeconds;
 
-  /// Bytes a second mpv reads from the stream (`cache-speed`).
+  /// Bytes a second mpv reads from the stream (`cache-speed`); the fvp
+  /// engine reports its live download bit rate (`mediaInfo.bitRate` / 8).
   final double? downloadBytesPerSecond;
 
-  /// The mpv build (`mpv-version`).
+  /// The mpv build (`mpv-version`); the fvp engine reports its libmdk version
+  /// as `mdk-N` (the integer `MDK_version`) in its place.
   final String? mpvVersion;
 
   /// Actual native decoder (`hwdec-current`); `no` is software. A missing
@@ -158,8 +172,10 @@ abstract interface class PlaybackStatsSource {
 /// Reads one [PlaybackStats] through [read] (a native property reader).
 ///
 /// Each property is read with [timeout]; a missing, blank, malformed or
-/// failed one is null. The frame rate is not read here: the session already
-/// exposes it as `PlaybackState.frameRate`.
+/// failed one is null. The frame rate is the container's (`container-fps`),
+/// parsed to what the panel shows; a source that only offers mpv's own
+/// estimate leaves it null, and the panel falls back to
+/// `PlaybackState.frameRate` (which the session's probe settles).
 Future<PlaybackStats> readPlaybackStats(
   Future<String> Function(String property) read, {
   Duration timeout = playbackStatsTimeout,
@@ -197,6 +213,7 @@ Future<PlaybackStats> readPlaybackStats(
     value('current-vo'),
     value('vo'),
     value('gpu-context'),
+    value('container-fps'),
   ]);
   String? at(int index) => values[index];
   return PlaybackStats(
@@ -220,6 +237,7 @@ Future<PlaybackStats> readPlaybackStats(
     hardwareInterop: _interopNames(at(19)),
     videoOutput: _decoderName(at(20)) ?? _decoderName(at(21)),
     gpuContext: _decoderName(at(22)),
+    frameRate: parseFrameRate(at(23) ?? ''),
   );
 }
 

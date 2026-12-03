@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show AppLifecycleState;
+import 'package:flutter/widgets.dart' show WidgetsBinding, WidgetsBindingObserver;
 import 'package:live_media/live_media.dart';
 import 'package:live_player/src/buffering_probe.dart';
 import 'package:live_player/src/diagnostics.dart';
@@ -138,7 +140,7 @@ final class MpvEngine
           createVideoController?.call(player, videoConfiguration) ??
           VideoController(player, configuration: videoConfiguration);
       report('engine-ready');
-      return MpvEngine._(
+      final engine = MpvEngine._(
         player,
         controller,
         resolved,
@@ -150,6 +152,12 @@ final class MpvEngine
         capabilities: capabilities,
         onBufferingSnapshot: onBufferingSnapshot,
       );
+      if (resolved.forceReopenOnResume) {
+        engine._lifecycleObserver.engine = engine;
+        WidgetsBinding.instance.addObserver(engine._lifecycleObserver);
+        engine._observing = true;
+      }
+      return engine;
     } on Object {
       report('create-failed');
       // The caller never received an engine, so this factory still owns Player.
@@ -234,10 +242,19 @@ final class MpvEngine
   var _externalAudio = false;
   var _disposed = false;
   var _opens = 0;
+
+  /// Whether an [open] is in progress; a resume must not stack a second one.
+  var _opening = false;
+
+  /// Whether the lifecycle observer was added, so [dispose] removes only what
+  /// it installed.
+  var _observing = false;
   static var _nextDiagnosticEngine = 0;
   final int _diagnosticEngine;
   final void Function(String phase) _trace;
   var _diagnosticOpens = 0;
+  EngineMedia? _lastMedia;
+  final _lifecycleObserver = _MpvLifecycleObserver();
 
   bool get _android => config.platform == MpvPlatform.android;
 
@@ -248,7 +265,13 @@ final class MpvEngine
   bool get reportsFrames => config.reportsEmbeddedFrames;
 
   void _add(EngineEvent event) {
-    if (!_disposed) _events.add(event);
+    if (_disposed) return;
+    try {
+      _events.add(event);
+    } on Object {
+      // A sync listener's failure must not unwind into the native callback
+      // that delivered the event.
+    }
   }
 
   void _bind() {
@@ -322,8 +345,14 @@ final class MpvEngine
   @override
   Future<void> open(EngineMedia media) async {
     _rewindBudget.reset();
+    // A new source replaces the one the frame-rate probe of the previous open
+    // was reading; bumping the counter first means that probe gives up before
+    // any native work of this open can be mistaken for its own reading.
+    final open = ++_opens;
+    _lastMedia = media;
     final diskRewind = config.liveRewindEnabled && _diskRewindUsable && !media.onDemand && !media.audioOnly;
     _roomGainDb = media.volumeGainDb?.clamp(-12, 12);
+    _opening = true;
     _diagnosticOpens++;
     _trace('open-request');
     _bufferingProbe.reset();
@@ -388,6 +417,7 @@ final class MpvEngine
         stackTrace: stack,
       );
     } finally {
+      _opening = false;
       _gate.finishOpen();
     }
     if (media.audioOnly) {
@@ -403,7 +433,7 @@ final class MpvEngine
     _watchBuffering(state.buffering);
     _add(EnginePlaying(playing: state.playing));
     if (diskRewind) _rewindBudget.start();
-    unawaited(_probeFrameRate(++_opens));
+    unawaited(_probeFrameRate(open));
   }
 
   /// U.2i: the frame rate of what this open plays, once known.
@@ -462,9 +492,35 @@ final class MpvEngine
   Future<void> stop() {
     _rewindBudget.reset();
     _hasSource = false;
+    _lastMedia = null;
+    // A probe of the stopped source must not report its frame rate afterwards.
+    _opens++;
     _bufferingProbe.reset();
     _trace('stop-request');
     return player.stop().then((_) => _trace('stop-complete'));
+  }
+
+  /// Reopens the source after the app returns from the background, when the
+  /// decoder or render surface may have been dropped. Controlled by
+  /// [MpvEngineConfig.forceReopenOnResume]; off by default.
+  Future<void> _onAppResumed() async {
+    if (!config.forceReopenOnResume) return;
+    final media = _lastMedia;
+    if (_disposed || !_hasSource || _opening || media == null) return;
+    // A recording comes back where it stopped; a live line reconnects at its
+    // live edge. Reopening at `media.start` would replay a recording from the
+    // beginning, and resuming a paused source would start its audio again.
+    final playing = player.state.playing;
+    final position = player.state.position;
+    final reopen = media.onDemand && position > (media.start ?? Duration.zero)
+        ? media.copyWith(start: position)
+        : media;
+    try {
+      await open(reopen);
+      if (!playing) await pause();
+    } on Object {
+      // A failed reopen keeps the last picture state; the next open recovers it.
+    }
   }
 
   @override
@@ -548,6 +604,10 @@ final class MpvEngine
     _opens++;
     _bufferingProbe.close();
     _gate.close();
+    if (_observing) {
+      WidgetsBinding.instance.removeObserver(_lifecycleObserver);
+      _observing = false;
+    }
     final listener = _frameListener;
     if (listener != null) controller.frameRevision.removeListener(listener);
     for (final subscription in _subscriptions) {
@@ -566,3 +626,21 @@ final class MpvEngine
 /// An [EngineFactory] creating [MpvEngine]s with [config].
 EngineFactory mpvEngineFactory([MpvEngineConfig? config]) =>
     () => MpvEngine.create(config: config);
+
+/// Watches the app's lifecycle and asks [MpvEngine] to reopen its source when
+/// it comes back to the foreground (only active with
+/// [MpvEngineConfig.forceReopenOnResume]).
+final class _MpvLifecycleObserver extends WidgetsBindingObserver {
+  MpvEngine? _engine;
+
+  /// Watches [engine]'s lifecycle.
+  set engine(MpvEngine engine) => _engine = engine;
+
+  /// The engine this observer watches.
+  MpvEngine? get engine => _engine;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_engine?._onAppResumed());
+  }
+}

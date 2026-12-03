@@ -5,10 +5,12 @@ library;
 
 export 'package:media_kit_video/media_kit_video.dart' show AndroidSurfaceViewOverlay;
 
+export 'src/buffer_budget.dart';
 export 'src/diagnostics.dart';
 export 'src/engine.dart';
 export 'src/engine_profile.dart';
 export 'src/frame_rate.dart';
+export 'src/fvp_engine.dart';
 export 'src/hardware_capabilities.dart';
 export 'src/mpv_engine.dart';
 export 'src/mpv_options.dart';

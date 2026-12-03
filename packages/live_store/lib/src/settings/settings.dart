@@ -260,6 +260,16 @@ abstract final class Settings {
   /// 3.x's player engine; v4 plays everything with mpv, kept for backups.
   static const StringSetting videoPlayerKey = _PlayerSettings.videoPlayerKey;
 
+  /// Which engine the player builds (G01.3): `mpv` (libmpv, the default) or
+  /// `fvp` (libmdk through fvp), chosen on the player page and read when a
+  /// session is created.
+  static const playbackEngine = StringSetting(
+    'playbackEngine',
+    section: 'player',
+    defaultValue: 'mpv',
+    allowed: {'mpv', 'fvp'},
+  );
+
   /// Preferred quality name on Wi-Fi (`原画`, `蓝光8M`, `蓝光4M`, `超清`, `流畅`).
   static const StringSetting preferResolution = _PlayerSettings.preferResolution;
 
@@ -334,6 +344,9 @@ abstract final class Settings {
 
   /// NVIDIA RTX video super resolution.
   static const BoolSetting enableRtxVsr = _PlayerSettings.enableRtxVsr;
+
+  /// Force-reopen the video source when the app resumes from the background.
+  static const forceReopenOnResume = BoolSetting('forceReopenOnResume', section: 'player', defaultValue: false);
 
   /// Hard stop on exit.
   static const BoolSetting useHardStopOnExit = _PlayerSettings.useHardStopOnExit;
@@ -1150,6 +1163,8 @@ abstract final class Settings {
     ..._AppSettings.appCore,
     ..._AppearanceSettings.themeAndFont,
     ..._PlayerSettings.player,
+    playbackEngine,
+    forceReopenOnResume,
     ..._DanmakuSettings.danmaku,
     ..._PlayerSettings.volume,
     ..._AppearanceSettings.layout,

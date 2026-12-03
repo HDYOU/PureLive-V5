@@ -247,6 +247,7 @@ class _MultiviewPageState extends ConsumerState<MultiviewPage> {
       androidCompatibility: settings.get(Settings.playerCompatMode),
       rtxVideoSuperResolution: settings.get(Settings.enableRtxVsr),
       volumeGainDb: settings.get(Settings.volumeBoostDb),
+      forceReopenOnResume: settings.get(Settings.forceReopenOnResume),
       demuxerMaxBytes: budget.demuxerMaxBytes,
       demuxerMaxBackBytes: budget.demuxerMaxBackBytes,
       cacheSecs: budget.cacheSecs,

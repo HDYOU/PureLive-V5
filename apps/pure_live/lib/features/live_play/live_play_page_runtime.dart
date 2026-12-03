@@ -404,6 +404,7 @@ extension _LivePlayPageRuntime on _LivePlayPageState {
       volumeGainDb: settings.get(Settings.volumeBoostDb),
       liveRewindEnabled: liveRewindEnabled,
       liveRewindDiskMiB: settings.get(Settings.livePlayRewindMiB),
+      forceReopenOnResume: settings.get(Settings.forceReopenOnResume),
       demuxerMaxBytes: budget.demuxerMaxBytes,
       demuxerMaxBackBytes: budget.demuxerMaxBackBytes,
       cacheSecs: budget.cacheSecs,
@@ -411,9 +412,11 @@ extension _LivePlayPageRuntime on _LivePlayPageState {
     );
   }
 
-  /// What decides whether a kept player fits ([PlayerStandby]): every field
-  /// of [config] (it has no `==`).
-  static Object engineConfigKey(MpvEngineConfig config) => (
+  /// What decides whether a kept player fits ([PlayerStandby]): the engine
+  /// (G01, an mpv session is never handed to an fvp request) and every
+  /// field of [config] (it has no `==`).
+  static Object engineConfigKey(MpvEngineConfig config, {required PlaybackEngineKind engine}) => (
+    engine,
     config.platform,
     config.hardwareDecoding,
     config.customOutput,
@@ -427,6 +430,7 @@ extension _LivePlayPageRuntime on _LivePlayPageState {
     config.volumeGainDb,
     config.liveRewindEnabled,
     config.liveRewindDiskMiB,
+    config.forceReopenOnResume,
     config.demuxerMaxBytes,
     config.demuxerMaxBackBytes,
     config.cacheSecs,

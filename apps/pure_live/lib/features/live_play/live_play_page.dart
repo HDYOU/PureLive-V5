@@ -395,7 +395,10 @@ class _LivePlayPageState extends ConsumerState<LivePlayPage> with SingleTickerPr
       runtime = adopted;
     } else {
       final config = _LivePlayPageRuntime._engineConfig(store.settings);
-      final key = _LivePlayPageRuntime.engineConfigKey(config);
+      final key = _LivePlayPageRuntime.engineConfigKey(
+        config,
+        engine: PlaybackEngineKind.of(store.settings.get(Settings.playbackEngine)),
+      );
       // The player the last room left, when it is configured the same way.
       final session = standby.take(config: key) ?? ref.read(playbackSessionFactoryProvider)(config: config);
       runtime = _newRuntime(

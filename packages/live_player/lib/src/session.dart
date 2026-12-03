@@ -127,6 +127,13 @@ final class PlaybackSession {
   bool _buffering = false;
   PlayerException? _openingError;
 
+  /// Facts a replacement open reports through engine callbacks (the picture
+  /// size, the frame rate and an on-demand duration). They describe the
+  /// source being opened but arrive while the fence still rejects events, so
+  /// they are held and replayed once that open is authorized; the last report
+  /// of each kind wins.
+  final List<EngineEvent> _openingFacts = [];
+
   /// G03.1: the timing of the open in progress (null when not timed or
   /// already reported); a new generation ([_begin]) drops it.
   OpenTiming? _timing;

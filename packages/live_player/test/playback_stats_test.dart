@@ -37,6 +37,7 @@ void main() {
         'ffmpeg-version': '9.0.2',
         'hwdec-current': 'videotoolbox-copy',
         'hwdec': 'videotoolbox-copy',
+        'container-fps': '59.940060',
       };
       final stats = await readPlaybackStats((property) async => properties[property] ?? '');
       expect(stats.width, 2560);
@@ -57,6 +58,12 @@ void main() {
       expect(stats.hardwareDecoder, 'videotoolbox-copy');
       expect(stats.requestedHardwareDecoder, 'videotoolbox-copy');
       expect(stats.hardwareInterop, isNull, reason: 'copy decode does not require GPU interop');
+      expect(stats.frameRate, closeTo(59.94, 0.001));
+    });
+
+    test("a live FLV's container-fps of 1000 is no frame rate", () async {
+      final stats = await readPlaybackStats((property) async => property == 'container-fps' ? '1000.000000' : '');
+      expect(stats.frameRate, isNull);
     });
 
     test('interop accepts a bounded native driver list without replacing actual decoding with its request', () async {
