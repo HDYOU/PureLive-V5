@@ -1,0 +1,1 @@
+revert(douyu): 斗鱼批量上限还原为 20, 移除 maxFollowBatchSize 抽象(基于 7b5e1e54)
