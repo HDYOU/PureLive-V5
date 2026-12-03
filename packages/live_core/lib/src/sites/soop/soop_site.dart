@@ -90,8 +90,10 @@ final class SoopSite extends LiveSite
   Future<Map<String, LiveRoom>>? _favoriteFetch;
   (String, String)? _favoriteSession;
 
+  /// SOOP's favorite snapshot answers many rooms at once, so the pass is cut
+  /// into requests of at most 1000 rooms instead of one whole snapshot.
   @override
-  int? get maxFollowBatchSize => null;
+  int? get maxFollowBatchSize => 1000;
 
   @override
   Future<Map<String, LiveRoom>> refreshFollowBatch(List<LiveRoom> rooms) async {
