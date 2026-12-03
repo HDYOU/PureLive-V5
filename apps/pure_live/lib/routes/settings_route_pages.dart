@@ -7,6 +7,7 @@ import 'package:pure_live/features/live_play/local_interaction/local_interaction
 import 'package:pure_live/features/record_settings/record_settings_page.dart';
 import 'package:pure_live/features/remote_receiver/playback_remote_page.dart';
 import 'package:pure_live/features/remote_receiver/remote_receiver_page.dart';
+import 'package:pure_live/features/translate/translation_settings_page.dart';
 import 'package:pure_live/features/web_dav/web_dav_page.dart';
 import 'package:pure_live/routes/route_args.dart';
 import 'package:pure_live/routes/route_path.dart';
@@ -16,6 +17,7 @@ Widget? buildSettingsRoutePage(RouteArgs route, {VoidCallback? onBack}) => switc
   RoutePath.kIptv => IptvPage(route: route, onBack: onBack),
   RoutePath.kRecordSettings => RecordSettingsPage(route: route, onBack: onBack),
   RoutePath.kLocalInteraction => LocalInteractionSettingsPage(route: route, onBack: onBack),
+  RoutePath.kTranslation => TranslationSettingsPage(route: route, onBack: onBack),
   RoutePath.kBackup => BackupPage(route: route, onBack: onBack),
   RoutePath.kLogs => LogPage(onBack: onBack),
   RoutePath.kMine => AuthPage(route: route),

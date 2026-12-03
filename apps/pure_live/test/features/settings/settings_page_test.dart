@@ -100,6 +100,7 @@ void main() {
         'network',
         'playbackRemote',
         'localInteraction',
+        'translation',
         'cache',
         'backup',
         'configPreview',

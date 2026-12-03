@@ -9,6 +9,9 @@ import 'package:pure_live/features/live_play/buttons/follow_button.dart';
 import 'package:pure_live/features/live_play/buttons/room_menu_button.dart';
 import 'package:pure_live/features/live_play/layout/room_info_bar.dart';
 import 'package:pure_live/features/live_play/logic/room_controller.dart';
+import 'package:pure_live/features/translate/translate_scope.dart';
+import 'package:pure_live/features/translate/translated_text.dart';
+import 'package:pure_live/features/translate/translation_host_scope.dart';
 import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/rooms/broadcast_information.dart';
@@ -253,13 +256,28 @@ class _Content extends StatelessWidget {
         _State(controller: controller),
         if (title.isNotEmpty) ...[
           const SizedBox(height: 10),
-          Text(
-            title,
-            key: const ValueKey('live-play-details-title'),
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleMedium?.emphasis,
-          ),
+          if (TranslationHost.maybeOf(context) == null)
+            Text(
+              title,
+              key: const ValueKey('live-play-details-title'),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.emphasis,
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  key: const ValueKey('live-play-details-title'),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.emphasis,
+                ),
+                TranslatedText(title, scope: TranslateScope.title, maxLines: 2),
+              ],
+            ),
         ],
         _Figures(controller: controller),
         if (RoomToolsStore.reference(room) != null) RoomNoteSummary(store: controller.store, room: room),
@@ -267,9 +285,18 @@ class _Content extends StatelessWidget {
           RelatedRoomSummary(store: controller.store, room: room, onOpen: onSwitchRoom),
         if (room.platform == SiteIds.douyin || room.broadcastInfo != null)
           BroadcastInformation(information: room.broadcastInfo),
-        if (notice.isNotEmpty) _Expandable(label: i18n('live_play_info_notice'), text: platformNotice(notice)),
+        if (notice.isNotEmpty)
+          _Expandable(
+            label: i18n('live_play_info_notice'),
+            text: platformNotice(notice),
+            scope: TranslateScope.announcement,
+          ),
         if (introduction.isNotEmpty && introduction != notice)
-          _Expandable(label: i18n('live_play_info_introduction'), text: introduction),
+          _Expandable(
+            label: i18n('live_play_info_introduction'),
+            text: introduction,
+            scope: TranslateScope.introduction,
+          ),
         const SizedBox(height: 4),
         _CopyRow(label: i18n('live_play_info_room_id'), value: room.roomId, keyName: 'room-id'),
         if (link.isNotEmpty)
@@ -395,34 +422,45 @@ class _StreamerState extends State<_Streamer> {
                         onTap: room.platform == SiteIds.iptv ? null : () => unawaited(_openArea(room)),
                         // One text with its mark, cut short as a whole in a
                         // narrow column (a phone held sideways, A07.17 c2).
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(text: platformAreaName(room.platform, area)),
-                              if (_finding)
-                                WidgetSpan(
-                                  alignment: PlaceholderAlignment.middle,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(left: 4),
-                                    child: SizedBox.square(
-                                      dimension: 12,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 1.6,
-                                        color: scheme.onSurfaceVariant,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(text: platformAreaName(room.platform, area)),
+                                  if (_finding)
+                                    WidgetSpan(
+                                      alignment: PlaceholderAlignment.middle,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(left: 4),
+                                        child: SizedBox.square(
+                                          dimension: 12,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 1.6,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
                                       ),
+                                    )
+                                  else if (room.platform != SiteIds.iptv)
+                                    WidgetSpan(
+                                      alignment: PlaceholderAlignment.middle,
+                                      child: Icon(AppIcons.forward, size: 16, color: scheme.onSurfaceVariant),
                                     ),
-                                  ),
-                                )
-                              else if (room.platform != SiteIds.iptv)
-                                WidgetSpan(
-                                  alignment: PlaceholderAlignment.middle,
-                                  child: Icon(AppIcons.forward, size: 16, color: scheme.onSurfaceVariant),
-                                ),
-                            ],
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: secondary,
+                                ],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: secondary,
+                            ),
+                            TranslatedText(
+                              platformAreaName(room.platform, area),
+                              scope: TranslateScope.category,
+                              maxLines: 1,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -597,10 +635,11 @@ class _Figures extends StatelessWidget {
 
 /// A labelled text of two lines with "展开" when it is longer.
 class _Expandable extends StatefulWidget {
-  const new({required this.label, required this.text});
+  const new({required this.label, required this.text, required this.scope});
 
   final String label;
   final String text;
+  final TranslateScope scope;
 
   @override
   State<_Expandable> createState() => _ExpandableState();
@@ -636,11 +675,17 @@ class _ExpandableState extends State<_Expandable> {
                 children: [
                   SizedBox(
                     width: double.infinity,
-                    child: Text(
-                      widget.text,
-                      maxLines: _open ? null : 2,
-                      overflow: _open ? null : TextOverflow.ellipsis,
-                      style: body,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.text,
+                          maxLines: _open ? null : 2,
+                          overflow: _open ? null : TextOverflow.ellipsis,
+                          style: body,
+                        ),
+                        TranslatedText(widget.text, scope: widget.scope),
+                      ],
                     ),
                   ),
                   if (long)

@@ -14,6 +14,7 @@ import 'package:live_store/live_store.dart';
 import 'package:pure_live/app/app_log.dart';
 import 'package:pure_live/app/launch_args.dart';
 import 'package:pure_live/app/recording.dart';
+import 'package:pure_live/features/translate/translate_runtime.dart';
 import 'package:pure_live/shared/remote/playback_remote.dart';
 import 'package:pure_live/shared/remote/screen_capture.dart';
 import 'package:pure_live/shared/remote/screen_share.dart';
@@ -67,6 +68,15 @@ final class AppServices {
 
   /// The data folder.
   final Directory dataRoot;
+
+  /// The translation engines and their cache, made on first use so a launch
+  /// without translation pays nothing.
+  late final TranslationRuntime translation = TranslationRuntime(
+    http: http,
+    settings: store.settings,
+    cacheStore: FileTranslateCacheStore(File('${dataRoot.path}/translate/cache.json')),
+    persist: true,
+  );
 
   /// Explicitly enabled LAN playback control for this app instance.
   final PlaybackRemote remoteControl = PlaybackRemote();

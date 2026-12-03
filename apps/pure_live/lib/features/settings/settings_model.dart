@@ -99,6 +99,16 @@ enum SettingsSection {
     route: RoutePath.kLocalInteraction,
   ),
 
+  /// Translation of chat, titles, announcements, introductions and
+  /// categories (feat/translate-model).
+  translation(
+    SettingsArea.general,
+    'translate_settings',
+    'translate_settings_desc',
+    AppIcons.translate,
+    route: RoutePath.kTranslation,
+  ),
+
   /// Cache and data (U.6e).
   cache(SettingsArea.data, 'cache_and_data', 'settings_cache_desc', AppIcons.settingsCache),
 

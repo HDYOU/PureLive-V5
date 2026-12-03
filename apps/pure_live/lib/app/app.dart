@@ -28,6 +28,7 @@ import 'package:pure_live/features/live_play/mini/floating_window.dart';
 import 'package:pure_live/features/live_play/switch_room/room_switch_panel.dart';
 import 'package:pure_live/features/remote_receiver/screen_mirror_page.dart';
 import 'package:pure_live/features/splash/splash_page.dart';
+import 'package:pure_live/features/translate/translation_host_scope.dart';
 import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/platform/platform_services.dart';
 import 'package:pure_live/routes/app_navigator.dart';
@@ -151,6 +152,7 @@ class _PureLiveAppState extends ConsumerState<PureLiveApp> with WidgetsBindingOb
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(appStartupProvider).start();
+      unawaited(ref.read(appServicesProvider).translation.load());
       _startRoomSchedules();
       unawaited(TvDevice.detect());
     });
@@ -453,6 +455,7 @@ class _PureLiveAppState extends ConsumerState<PureLiveApp> with WidgetsBindingOb
             } else {
               framed = CustomBackgroundFrame(child: framed);
             }
+            framed = TranslationHost(runtime: ref.read(appServicesProvider).translation, child: framed);
             return LiveUiScope(
               config: uiConfig,
               child: MediaQuery(

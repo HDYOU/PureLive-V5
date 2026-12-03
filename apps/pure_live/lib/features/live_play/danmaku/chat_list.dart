@@ -19,6 +19,9 @@ import 'package:pure_live/features/live_play/danmaku/message_panel.dart';
 import 'package:pure_live/features/live_play/layout/room_view_memory.dart';
 import 'package:pure_live/features/live_play/local_interaction/local_chat_line.dart';
 import 'package:pure_live/features/live_play/logic/room_controller.dart';
+import 'package:pure_live/features/translate/translate_scope.dart';
+import 'package:pure_live/features/translate/translated_text.dart';
+import 'package:pure_live/features/translate/translation_host_scope.dart';
 import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/danmaku/chat_list_settings.dart';
@@ -958,6 +961,21 @@ class ChatLineView extends StatelessWidget {
     ];
   }
 
+  /// The line and, under it, its translation: only where a translation
+  /// host exists, so a list built without the app (the tests, a preview)
+  /// draws exactly what it drew before this feature.
+  Widget _withTranslation(BuildContext context, Widget text) {
+    if (TranslationHost.maybeOf(context) == null) return text;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        text,
+        TranslatedText(line.text, scope: TranslateScope.danmaku, maxLines: 2),
+      ],
+    );
+  }
+
   /// What was said, with the platform's emoticons, in the content role.
   InlineSpan _words(ThemeData theme) => chatInline(
     EmoteText(line.segments(emotes), style: ChatText.content(theme, sizing: sizing)),
@@ -972,9 +990,12 @@ class ChatLineView extends StatelessWidget {
     return Padding(
       key: const ValueKey('live-play-chat-line'),
       padding: EdgeInsets.symmetric(vertical: sizing.gap(4)),
-      child: Text.rich(
-        TextSpan(
-          children: [..._lead(theme, message), ..._name(theme, message, theme.colorScheme.surface), _words(theme)],
+      child: _withTranslation(
+        context,
+        Text.rich(
+          TextSpan(
+            children: [..._lead(theme, message), ..._name(theme, message, theme.colorScheme.surface), _words(theme)],
+          ),
         ),
       ),
     );
@@ -1030,9 +1051,12 @@ class ChatLineView extends StatelessWidget {
                   child: CommonAvatar(avatarUrl: avatar, radius: 12 * scale, fallbackName: name),
                 ),
               Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [..._lead(theme, message, ground), ..._name(theme, message, ground), _words(theme)],
+                child: _withTranslation(
+                  context,
+                  Text.rich(
+                    TextSpan(
+                      children: [..._lead(theme, message, ground), ..._name(theme, message, ground), _words(theme)],
+                    ),
                   ),
                 ),
               ),
