@@ -3,7 +3,11 @@ import 'dart:typed_data';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:live_core/live_core.dart';
+import 'package:live_media/live_media.dart';
 import 'package:live_player/live_player.dart';
+
+import 'support/fake_engine.dart';
 
 class _Surface extends StatefulWidget {
   const new({required this.attached, required this.detached});
@@ -99,5 +103,46 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     expect(detached, 1);
     mirrored.dispose();
+  });
+
+  testWidgets('the texture engine (fvp) reflects its picture the same way', (tester) async {
+    final engine = TextureFakeEngine();
+    final session = PlaybackSession(engine: () async => engine, opener: MediaOpener());
+    await session.open(
+      PlaybackRequest(
+        site: 'douyu',
+        plan: PlaybackPlan.of(LivePlayUrlResolution.lines(const [LivePlayLine('https://a.example/1.flv')])),
+      ),
+    );
+    Future<void> pump({required bool mirrored}) => tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: LiveVideoView(session: session, mirrored: mirrored, fit: BoxFit.cover),
+      ),
+    );
+    await pump(mirrored: false);
+    engine.frameSize.value = const Size(1920, 1080);
+    engine.textureId.value = 7;
+    await tester.pump();
+
+    Transform reflection() =>
+        tester.widget<Transform>(find.ancestor(of: find.byType(Texture), matching: find.byType(Transform)).first);
+
+    // Unmirrored: the picture is drawn as it is.
+    expect(reflection().transform.entry(0, 0), 1);
+
+    await pump(mirrored: true);
+    // fvp draws into a texture that Flutter paints itself, so the same flip
+    // media_kit's Video gets mirrors the picture around the box.
+    expect(reflection().transform.entry(0, 0), -1);
+    expect(reflection().transform.entry(1, 1), 1, reason: 'horizontal only: the picture is not upside down');
+
+    await pump(mirrored: false);
+    expect(reflection().transform.entry(0, 0), 1);
+    expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7, reason: 'the texture itself is never rebuilt');
+
+    await session.stop();
+    await tester.pump();
+    await session.dispose();
   });
 }
