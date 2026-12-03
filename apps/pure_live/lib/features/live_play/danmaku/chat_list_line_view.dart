@@ -293,6 +293,21 @@ class ChatLineView extends StatelessWidget {
     baseline: TextBaseline.alphabetic,
   );
 
+  /// The line and, under it, its translation: only where a translation
+  /// host exists, so a list built without the app (the tests, a preview)
+  /// draws exactly what it drew before this feature.
+  Widget _withTranslation(BuildContext context, Widget text) {
+    if (TranslationHost.maybeOf(context) == null) return text;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        text,
+        TranslatedText(line.text, scope: TranslateScope.danmaku, maxLines: 2),
+      ],
+    );
+  }
+
   /// U.2a change 11, A08.10: "用户名：" in the name role (readable on the
   /// panel's surface, B08), then the message in the content role.
   Widget _compact(BuildContext context, LiveMessage message) {
@@ -300,9 +315,12 @@ class ChatLineView extends StatelessWidget {
     return Padding(
       key: const ValueKey('live-play-chat-line'),
       padding: EdgeInsets.symmetric(vertical: sizing.gap(4)),
-      child: Text.rich(
-        TextSpan(
-          children: [..._lead(theme, message), ..._name(theme, message, theme.colorScheme.surface), _words(theme)],
+      child: _withTranslation(
+        context,
+        Text.rich(
+          TextSpan(
+            children: [..._lead(theme, message), ..._name(theme, message, theme.colorScheme.surface), _words(theme)],
+          ),
         ),
       ),
     );
@@ -358,9 +376,12 @@ class ChatLineView extends StatelessWidget {
                   child: CommonAvatar(avatarUrl: avatar, radius: 12 * scale, fallbackName: name),
                 ),
               Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [..._lead(theme, message, ground), ..._name(theme, message, ground), _words(theme)],
+                child: _withTranslation(
+                  context,
+                  Text.rich(
+                    TextSpan(
+                      children: [..._lead(theme, message, ground), ..._name(theme, message, ground), _words(theme)],
+                    ),
                   ),
                 ),
               ),

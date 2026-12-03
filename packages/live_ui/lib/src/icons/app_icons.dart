@@ -850,6 +850,9 @@ abstract final class AppIcons {
   /// A01.4 c4).
   static const IconData settingsNetwork = Remix.global_line;
 
+  /// Translation (feat/translate-model).
+  static const IconData translate = Remix.translate;
+
   /// The app's language (3.x used the network globe, A01.4 c4).
   static const IconData settingsLanguage = Remix.translate_2;
 

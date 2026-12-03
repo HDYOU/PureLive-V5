@@ -925,6 +925,77 @@ abstract final class Settings {
   /// The local title's id.
   static const StringSetting localInteractionTitle = _LocalInteractionSettings.localInteractionTitle;
 
+  // ---- translation (feat/translate-model) ----
+
+  /// The translation master switch.
+  static const translateEnabled = BoolSetting('translateEnabled', section: 'app', defaultValue: false);
+
+  /// Translate chat and danmaku messages.
+  static const translateDanmaku = BoolSetting('translateDanmaku', section: 'app', defaultValue: true);
+
+  /// Translate the room's title.
+  static const translateTitle = BoolSetting('translateTitle', section: 'app', defaultValue: true);
+
+  /// Translate the streamer's announcement.
+  static const translateAnnouncement = BoolSetting('translateAnnouncement', section: 'app', defaultValue: true);
+
+  /// Translate the room's introduction.
+  static const translateIntroduction = BoolSetting('translateIntroduction', section: 'app', defaultValue: true);
+
+  /// Translate the room's category and area names.
+  static const translateCategory = BoolSetting('translateCategory', section: 'app', defaultValue: false);
+
+  /// An OpenAI-compatible endpoint's base URL.
+  static const translateAiBaseUrl = StringSetting(
+    'translateAiBaseUrl',
+    section: 'app',
+    defaultValue: 'https://api.openai.com/v1',
+  );
+
+  /// The user's AI endpoints, in their order (`{'items': [...]}`).
+  static const translateAiEndpoints = JsonSetting(
+    'translateAiEndpoints',
+    section: 'app',
+    defaultValue: <String, Object?>{},
+  );
+
+  /// How many AI endpoints translate at once; the rest wait to rotate in.
+  static const translateAiRacers = IntSetting(
+    'translateAiRacers',
+    section: 'app',
+    defaultValue: 1,
+    min: 1,
+    max: 5,
+  );
+
+  /// Seconds per translation batch; 0 sends the lines as they come.
+  static const translateBatchSeconds = IntSetting(
+    'translateBatchSeconds',
+    section: 'app',
+    defaultValue: 1,
+    min: 0,
+    max: 30,
+  );
+
+  /// The model that endpoint is asked for.
+  static const translateAiModel = StringSetting('translateAiModel', section: 'app', defaultValue: 'gpt-4o-mini');
+
+  /// The AI endpoint's key (cleartext, like the other settings; see the
+  /// translation page's note).
+  static const translateAiKey = StringSetting('translateAiKey', section: 'app', defaultValue: '');
+
+  /// DeepL's key.
+  static const translateDeeplKey = StringSetting('translateDeeplKey', section: 'app', defaultValue: '');
+
+  /// Race Google's free endpoint.
+  static const translateGoogle = BoolSetting('translateGoogle', section: 'app', defaultValue: true);
+
+  /// Race Bing's (Edge's) free endpoint.
+  static const translateBing = BoolSetting('translateBing', section: 'app', defaultValue: true);
+
+  /// Race Tencent TranSmart's free endpoint (slowest; the last fallback).
+  static const translateTranSmart = BoolSetting('translateTranSmart', section: 'app', defaultValue: false);
+
   /// Local danmaku fly over the picture (they always join the chat list).
   static const BoolSetting localInteractionShowAsDanmaku = _LocalInteractionSettings.localInteractionShowAsDanmaku;
 
@@ -1160,6 +1231,22 @@ abstract final class Settings {
     ..._SourcesWindowSettings.backup,
     ..._AppSettings.meta,
     ..._AppearanceSettings.modes,
+    translateEnabled,
+    translateDanmaku,
+    translateTitle,
+    translateAnnouncement,
+    translateIntroduction,
+    translateCategory,
+    translateAiBaseUrl,
+    translateAiModel,
+    translateAiKey,
+    translateAiEndpoints,
+    translateAiRacers,
+    translateBatchSeconds,
+    translateDeeplKey,
+    translateGoogle,
+    translateBing,
+    translateTranSmart,
   ];
 
   static final Map<String, Setting<Object>> _byKey = {for (final setting in all) setting.key: setting};

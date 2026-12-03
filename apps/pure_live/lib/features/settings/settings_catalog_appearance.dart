@@ -53,6 +53,14 @@ void _addAppearanceAndNavigation(_Catalog c) {
       keywords: ['language', '语言', '中文', for (final language in AppLanguage.values) language.displayName],
       searchIcon: AppIcons.settingsLanguage,
     )
+    ..link(
+      'translate_settings',
+      'translate_settings',
+      AppIcons.translate,
+      route: RoutePath.kTranslation,
+      desc: 'translate_settings_desc',
+      keywords: ['翻译', 'translate', '模型', 'AI', '字幕'],
+    )
     ..choice(
       'ui_mode',
       'ui_mode',
