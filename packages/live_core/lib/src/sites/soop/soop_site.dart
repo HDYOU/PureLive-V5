@@ -105,12 +105,47 @@ final class SoopSite extends LiveSite
     final language = _language();
     final snapshot = await _favoriteSnapshot(cookie, language);
     if (_cookie() != cookie || _language() != language) throw const TransportFailure(_site, TransportReason.cancelled);
-    return {
-      for (final MapEntry(:key, :value) in eligible.entries)
-        if (snapshot[key] case final fresh?
-            when !(value.effectiveLiveStatus == LiveStatus.banned && fresh.effectiveLiveStatus == LiveStatus.offline))
-          key: value.mergeFrom(fresh),
-    };
+    final updates = <String, LiveRoom>{};
+    final unfollowed = <LiveRoom>[];
+    for (final MapEntry(:key, :value) in eligible.entries) {
+      final fresh = snapshot[key];
+      // A room the account does not follow yet has no snapshot row to merge:
+      // the platform is asked to follow it so a later pass reads it here.
+      if (fresh == null) {
+        unfollowed.add(value);
+        continue;
+      }
+      if (value.effectiveLiveStatus == LiveStatus.banned && fresh.effectiveLiveStatus == LiveStatus.offline) continue;
+      updates[key] = value.mergeFrom(fresh);
+    }
+    for (final room in unfollowed) {
+      unawaited(_addFavorite(room, cookie, language));
+    }
+    return updates;
+  }
+
+  /// `POST myapi.sooplive.com/api/favorite` with `user_id=<roomId>`: follows a
+  /// room the account does not follow, so the next batch reads it from the
+  /// favorite snapshot instead of refreshing it room by room. The answer
+  /// carries nothing to read, and a failure only leaves the room followed as
+  /// it was; the next pass tries again.
+  Future<void> _addFavorite(LiveRoom room, String cookie, String language) async {
+    try {
+      await _send(
+        LiveRequest.form(
+          site: _site,
+          url: Uri.https('myapi.sooplive.com', '/api/favorite'),
+          headers: {
+            ...SoopApi.apiHeaders(cookie: cookie, language: language),
+            'origin': 'https://www.sooplive.com',
+            'referer': 'https://www.sooplive.com/',
+          },
+          fields: {'user_id': room.roomId},
+        ),
+      );
+    } on Object {
+      /* The next follow-batch pass follows the room again. */
+    }
   }
 
   Future<Map<String, LiveRoom>> _favoriteSnapshot(String cookie, String language) {

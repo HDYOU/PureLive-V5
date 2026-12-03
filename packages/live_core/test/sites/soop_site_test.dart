@@ -754,4 +754,39 @@ void main() {
     );
     await expectLater(server.site.getRoomDetail(roomId: 'khm11903'), throwsA(isA<NetworkFailure>()));
   });
+
+  group('follow-batch', () {
+    test('a room the account does not follow is followed with one favorite POST', () async {
+      final vault = MemoryCookieVault()..set('soop', 'PdboxTicket=t');
+      addTearDown(vault.dispose);
+      final favorite = _synthetic('https://myapi.sooplive.com/api/favorite', {
+        'code': 0,
+        'data': [
+          {
+            'user_id': 'followed',
+            'user_nick': 'Followed',
+            'is_live': true,
+            'broad_info': [
+              {
+                'broad_no': '12345',
+                'broad_title': 'On air',
+                'broad_img': 'https://images.example.test/frame.jpg',
+                'broad_start': '2026-09-27 17:20:00',
+              },
+            ],
+          },
+        ],
+      });
+      final setup = _setup([], extra: [favorite], cookies: vault);
+      final followed = LiveRoom(platform: 'soop', roomId: 'followed');
+      final unseen = LiveRoom(platform: 'soop', roomId: 'unseen');
+      final result = await setup.site.refreshFollowBatch([followed, unseen]);
+      expect(result.keys, [followed.identityKey]);
+      expect(result[followed.identityKey]?.isLiveNow, isTrue);
+      final posts = setup.http.requests.where((request) => request.method == 'POST');
+      expect(posts, hasLength(1));
+      expect(posts.single.url.path, '/api/favorite');
+      expect(utf8.decode(posts.single.body!), 'user_id=unseen');
+    });
+  });
 }

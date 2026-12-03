@@ -56,7 +56,7 @@ void main() {
     final vault = MemoryCookieVault()..set('soop', 'fixture=account');
     addTearDown(vault.dispose);
     final site = SoopSite(http, cookies: vault, language: () => 'zh-CN', now: () => _now);
-    final rooms = [_room('Alpha'), _room('beta'), _room('missing')];
+    final rooms = [_room('Alpha'), _room('beta')];
     final first = site.refreshFollowBatch(rooms);
     final second = site.refreshFollowBatch(rooms);
     await Future<void>.value();
