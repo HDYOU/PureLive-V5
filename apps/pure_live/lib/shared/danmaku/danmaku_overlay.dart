@@ -711,10 +711,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final now = _media;
     final width = _size.width;
     var speed = look.speed;
-    // 3.x `TrackAllocator`: the lane whose last message is furthest in, at
-    // least [laneGap] behind the right edge. The next messages go right
-    // behind it, so a chat reads as rows instead of a diagonal sweep; an
-    // empty lane is taken only when no lane has room yet.
+    // Top to bottom: the first lane with room takes it, at least [laneGap]
+    // behind its last message, so a chat fills the rows from the top and the
+    // empty space stays at the bottom. An empty lane is taken only when no
+    // lane has room yet.
     int? chosen;
     _Flying? ahead;
     var room = double.infinity;
@@ -731,10 +731,11 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         continue;
       }
       final right = last.right(now, width);
-      if (right <= width - laneGap && right < room) {
+      if (right <= width - laneGap) {
         room = right;
         chosen = i;
         ahead = last;
+        break;
       }
     }
     chosen ??= empty;
