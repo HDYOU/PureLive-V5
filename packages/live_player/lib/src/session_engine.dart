@@ -212,6 +212,7 @@ extension _SessionEngineLifecycle on PlaybackSession {
     _rewindPosition = null;
     _errorSignatures.clear();
     _openingError = null;
+    _openingFacts.clear();
     _playing = false;
     _buffering = true;
     _resetProgress();
@@ -309,6 +310,10 @@ extension _SessionEngineLifecycle on PlaybackSession {
           );
       if (!_current(session) || _fence.generation != generation) return;
       _fence.finishOpen(const [], authorizeSuccessfulOpen: true);
+      // The engine often reports the picture size, the frame rate and a
+      // recording's duration while the open is still running; the fence
+      // rejected those, so they are replayed now that it accepts events.
+      _replayOpeningFacts(session);
       final input = _transport.active;
       if (input?.line case final line?) _emit(_state.copyWith(line: line));
       _schedulePrefetch(session);
@@ -322,6 +327,7 @@ extension _SessionEngineLifecycle on PlaybackSession {
     } on Object catch (error, stack) {
       if (!_current(session) || _fence.generation != generation) return;
       _fence.finishOpen(const [], authorizeSuccessfulOpen: false);
+      _openingFacts.clear();
       final kind = classifySourceFailure(error);
       if (kind == SourceFailureKind.cancelled) return;
       if (kind == SourceFailureKind.terminal) {

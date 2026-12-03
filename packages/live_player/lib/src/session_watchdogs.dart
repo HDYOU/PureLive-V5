@@ -7,8 +7,34 @@ extension _SessionWatchdogs on PlaybackSession {
 
   bool get _accepting => _fence.accepts(_fence.generation);
 
+  /// Whether [event] describes the source an open is loading rather than a
+  /// leftover of the source it replaces.
+  static bool _isOpeningFact(EngineEvent event) =>
+      event is EngineVideoSize || event is EngineFrameRate || event is EngineDuration;
+
+  void _holdOpeningFact(EngineEvent event) {
+    _openingFacts.removeWhere((held) => held.runtimeType == event.runtimeType);
+    _openingFacts.add(event);
+  }
+
+  /// Hands the held facts back to [_onEvent] once the fence accepts events
+  /// again, so the state and the panel see what the open already knew.
+  void _replayOpeningFacts(int session) {
+    if (_openingFacts.isEmpty) return;
+    final held = List<EngineEvent>.of(_openingFacts);
+    _openingFacts.clear();
+    for (final event in held) {
+      if (!_current(session)) return;
+      _onEvent(event);
+    }
+  }
+
   void _onEvent(EngineEvent event) {
     if (_disposed) return;
+    if (_fence.isOpening && !_accepting && _isOpeningFact(event)) {
+      _holdOpeningFact(event);
+      return;
+    }
     final session = _session;
     switch (event) {
       case EnginePlaying(:final playing):
