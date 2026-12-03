@@ -805,6 +805,20 @@ abstract final class Settings {
   /// App proxy port; outside 1..65535 reads 7897 (as [proxyPort]).
   static const IntSetting appProxyPort = _SourcesWindowSettings.appProxyPort;
 
+  /// Image CDN proxy master switch: when on, the app rewrites image URLs
+  /// through a CDN front so covers, avatars and emoticons load even when the
+  /// platform's own CDN is unreachable. New in v4; off by default (D-040).
+  static const enableImageProxy = BoolSetting('enableImageProxy', section: 'proxy', defaultValue: false);
+
+  /// Per-site image proxy provider; a site not listed uses [imageProxyGlobal]
+  /// (`{"bilibili": "wsrv", "douyu": "wp"}`; values are CDN front ids:
+  /// `none`, `baidu`, `sougou`, `wsrv`, `wp`). New in v4.
+  static const imageProxySites = JsonSetting('imageProxySites', section: 'proxy', defaultValue: {});
+
+  /// The image proxy provider used for sites without a per-site choice
+  /// (a CDN front id: `none` keeps the original URL). New in v4.
+  static const imageProxyGlobal = StringSetting('imageProxyGlobal', section: 'proxy', defaultValue: 'none');
+
   // ---- window, exit, startup (window_size_controller.dart, exit_settings_controller.dart, startup_controller.dart) ----
   /// Restore the main window's last normal bounds and maximized state.
   static const BoolSetting rememberWindowGeometry = _SourcesWindowSettings.rememberWindowGeometry;
@@ -1154,6 +1168,9 @@ abstract final class Settings {
     ..._PlayerSettings.volume,
     ..._AppearanceSettings.layout,
     ..._SourcesWindowSettings.sourcesAndWindow,
+    enableImageProxy,
+    imageProxySites,
+    imageProxyGlobal,
     ...recorder,
     ...localInteraction,
     ..._LocalInteractionSettings.extras,

@@ -322,7 +322,10 @@ const Map<String, Object> newInV4 = {
   'matchVideoFrameRate': true, // R02.1
   'showUnplayableInDiscover': false, // UPGRADES unified rule, J02.1
   'detectClipboardRooms': true, // O03.2 (3.x always looked)
-  'douyuForceRenew': false, // UPGRADES 2-1
+   'douyuForceRenew': false, // UPGRADES 2-1
+   'enableImageProxy': false, // 00-mini-image-proxy: opt-in image CDN front
+   'imageProxySites': <String, Object?>{}, // 00-mini-image-proxy: per-site provider
+   'imageProxyGlobal': 'none', // 00-mini-image-proxy: global provider
   'xiaohongshuAccountName': '', // E02.20: nickname tied to the stored cookie.
   'xiaohongshuCookieTag': '', // E02.20: SHA-256 of that cookie; no cookie stored here.
   'twitchLanguages': <String>[], // UPGRADES 8-3

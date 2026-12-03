@@ -23,6 +23,7 @@ final class IsolateImageFileService extends FileService {
   /// Creates the shared service; existing proxy and connection options remain.
   new({
     required this.directiveFor,
+    this.urlFor,
     this.connectTimeout = const Duration(seconds: 15),
     this.maxConcurrentDownloads = 10,
     this.maxPendingRequests = 1024,
@@ -41,6 +42,11 @@ final class IsolateImageFileService extends FileService {
 
   /// Proxy directive read when the effective logical request is created.
   final String Function(Uri url) directiveFor;
+
+  /// Optional URL rewrite (the user's image CDN front, read from the store
+  /// on every request so a changed setting applies to the next image). A
+  /// null value keeps the requested URL as is.
+  final String Function(String url)? urlFor;
 
   /// Connection establishment deadline.
   final Duration connectTimeout;
@@ -96,12 +102,15 @@ final class IsolateImageFileService extends FileService {
     }
     final managed = isManagedKey(hint) ? hint : null;
     final requested = int.tryParse(limit ?? '');
+    // The user's image CDN front rewrites the source before the cache key and
+    // the transport both see it; the canonical key stays on the requested URL.
+    final source = urlFor?.call(url) ?? url;
     final request = ImageDownloadRequest(
-      url: url,
+      url: source,
       canonicalKey: canonicalManagedKey(hint) ?? hint ?? url,
       managedKey: managed,
       headers: clean,
-      directive: directiveFor(Uri.parse(url)),
+      directive: directiveFor(Uri.parse(source)),
       maxBytes: requested == null ? 16 * 1024 * 1024 : requested.clamp(1, 16 * 1024 * 1024),
     );
     final reply = await _broker.request(request);
@@ -114,7 +123,7 @@ final class IsolateImageFileService extends FileService {
         reply.status,
         contentLength: reply.bytes.length,
         headers: reply.headers,
-        request: http.Request('GET', Uri.parse(url)),
+        request: http.Request('GET', Uri.parse(source)),
       ),
     );
   }
