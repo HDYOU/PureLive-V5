@@ -277,7 +277,16 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   final Queue<_Waiting> _pending = Queue();
   final ValueNotifier<int> _frame = ValueNotifier(0);
   final _Pictures _pictures = _Pictures(96);
-  late final _EmoteImages _images = _EmoteImages(() => scheduleMicrotask(_wake));
+  late final _EmoteImages _images = _EmoteImages(() => scheduleMicrotask(_imagesSettled));
+
+  /// One display refresh and the painted interval, in microseconds: a frame
+  /// does not work them out again from the refresh rate and the cap.
+  double _period = Duration.microsecondsPerSecond / 60;
+  double _interval = Duration.microsecondsPerSecond / 60;
+
+  /// An emoticon load finished since the waiting messages were last asked
+  /// whether their pictures are there.
+  bool _pendingSettled = false;
 
   /// Aggregate resources across every live overlay, including evicted pins.
   @visibleForTesting
@@ -405,7 +414,15 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _syncRate();
+  }
+
+  /// Reads the display's refresh rate and the interval the cap paints every.
+  void _syncRate() {
     _refresh = widget.refreshRate ?? View.maybeOf(context)?.display.refreshRate ?? 60;
+    final rate = _refresh > 0 ? _refresh : 60.0;
+    _period = Duration.microsecondsPerSecond / rate;
+    _interval = danmakuFrameDivisor(refreshRate: rate, cap: widget.fps) * _period;
   }
 
   @override
@@ -416,7 +433,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       unawaited(_retractions?.cancel());
       _listen();
     }
-    _refresh = widget.refreshRate ?? View.maybeOf(context)?.display.refreshRate ?? 60;
+    _syncRate();
     if (!widget.visible) {
       _clear();
       return;
@@ -463,7 +480,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final gift = _giftTierOf(message);
     final segments = gift == null ? _segments(message) : [ChatTextSegment(message.message.trim())];
     if (segments == null) return;
-    _pending.addLast(_Waiting(message, segments, _free, local: local, gift: gift));
+    // Asks once, here: its emoticons load now and the frames after only read
+    // the answer.
+    final waiting = _Waiting(message, segments, _free, local: local, gift: gift)..ready = _images.ready(segments);
+    _pending.addLast(waiting);
     while (_pending.length > maxPending) {
       _pending.removeFirst();
     }
@@ -496,11 +516,30 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   bool get _busy {
     if (widget.held || !widget.visible) return false;
     if (_items.any((item) => item.local || widget.running)) return true;
-    return _pending.any((waiting) => (waiting.local || widget.running) && _images.ready(waiting.segments));
+    return _pending.any((waiting) => (waiting.local || widget.running) && waiting.ready);
+  }
+
+  /// An emoticon load finished: the messages that held it may enter now.
+  void _imagesSettled() {
+    _pendingSettled = true;
+    _wake();
+  }
+
+  /// Asks the waiting messages whose pictures were not there yet once: a load
+  /// finished. Without it a frame would ask the image cache for every waiting
+  /// message, and building an address for each is not free.
+  void _refreshPending() {
+    if (!_pendingSettled) return;
+    _pendingSettled = false;
+    for (final waiting in _pending) {
+      if (!waiting.ready) waiting.ready = _images.ready(waiting.segments);
+    }
   }
 
   void _wake() {
-    if (!mounted || _ticker.isActive || !_busy) return;
+    if (!mounted) return;
+    _refreshPending();
+    if (_ticker.isActive || !_busy) return;
     _last = Duration.zero;
     _ticked = false;
     _step = Duration.zero;
@@ -546,11 +585,12 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     // independent of lane placement, so invisible stale work cannot keep the
     // ticker running forever. The held clock remains frozen as before.
     if (!widget.held) _pending.removeWhere((waiting) => _free - waiting.at > maxPendingAge);
+    _refreshPending();
     if (!widget.held && !_size.isEmpty) changed = _enter() || changed;
-    final period = Duration.microsecondsPerSecond / (_refresh > 0 ? _refresh : 60);
-    final interval = danmakuFrameDivisor(refreshRate: _refresh, cap: widget.fps) * period;
     final painted = _paintedAt;
-    if (painted == null || (elapsed - painted).inMicroseconds >= interval - period / 2 || (changed && _items.isEmpty)) {
+    if (painted == null ||
+        (elapsed - painted).inMicroseconds >= _interval - _period / 2 ||
+        (changed && _items.isEmpty)) {
       _paintedAt = elapsed;
       _frame.value++;
     }
@@ -558,28 +598,60 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   }
 
   /// Lets waiting messages in: the stale ones go, then at most [perFrame]
-  /// enter, in their order.
+  /// enter, in their order. The lanes and the counting are taken once for the
+  /// frame, not once per waiting message.
   bool _enter() {
-    var entered = 0;
-    var lanesFull = false;
-    for (final waiting in [..._pending]) {
-      if (entered >= perFrame) break;
-      if (!waiting.local && (lanesFull || !widget.running)) continue;
-      if (!_images.ready(waiting.segments)) continue;
-      final placed = waiting.local ? _placeLocal(waiting) : _place(waiting);
-      if (placed) {
-        _pending.remove(waiting);
-        entered++;
-      } else {
-        lanesFull = true;
+    // The last scrolling danmaku of each lane, as `_place` needs it: a new one
+    // keeps clear of it. Built once, the messages that enter update it.
+    final laneLast = <int, _Flying>{};
+    for (final item in _items) {
+      if (!item.local && item.fixed == null) laneLast[item.lane] = item;
+    }
+    final limit = widget.maxVisible;
+    var remote = 0;
+    if (limit != null) {
+      for (final item in _items) {
+        if (!item.local) remote++;
       }
     }
+    // The lanes a standing gift holds; only a precious one asks for them.
+    Set<int>? held;
+    final placed = <_Waiting>{};
+    var entered = 0;
+    var lanesFull = false;
+    for (final waiting in _pending) {
+      if (entered >= perFrame) break;
+      if (!waiting.local && (lanesFull || !widget.running)) continue;
+      if (!waiting.ready) continue;
+      if (waiting.local) {
+        if (!_placeLocal(waiting)) {
+          lanesFull = true;
+          continue;
+        }
+      } else {
+        held ??= {
+          for (final item in _items)
+            if (!item.local && item.fixed != null) item.lane,
+        };
+        final shown = _place(waiting, remote: remote, laneLast: laneLast, held: held);
+        if (!shown) {
+          lanesFull = true;
+          continue;
+        }
+        remote++;
+      }
+      placed.add(waiting);
+      entered++;
+    }
+    if (placed.isNotEmpty) _pending.removeWhere(placed.contains);
     return entered > 0;
   }
 
-  bool _place(_Waiting waiting) {
+  /// [remote] is the count of the platform's danmaku on screen, kept by the
+  /// caller; [laneLast] the last scrolling one of each lane; [held] the lanes
+  /// a standing gift holds.
+  bool _place(_Waiting waiting, {required int remote, required Map<int, _Flying> laneLast, required Set<int> held}) {
     final look = widget.look;
-    final remote = _items.where((item) => !item.local).length;
     if (widget.maxVisible case final limit? when remote >= limit) return false;
     final lane = look.lane;
     final top = look.topMargin.clamp(0, _size.height).toDouble();
@@ -587,7 +659,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final lanes = (usable / lane).floor();
     if (lanes <= 0) return false;
     final gift = waiting.gift;
-    if (gift == LiveGiftTier.precious) return _placeHeld(waiting, top: top, lanes: lanes);
+    if (gift == LiveGiftTier.precious) return _placeHeld(waiting, top: top, lanes: lanes, held: held);
     // A08.12: a gift takes the lanes clear of the bars while there are any.
     var firstLane = 0;
     var lastLane = lanes - 1;
@@ -608,8 +680,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final pinned = _pinned;
     for (var i = firstLane; i <= lastLane; i++) {
       // D03.4: a pinned danmaku's lane waits until it flies on.
-      if (pinned != null && !pinned.local && pinned.fixed == null && pinned.lane == i) continue;
-      final last = _items.lastWhereOrNull((item) => item.lane == i && !item.local && item.fixed == null);
+      if (pinned != null && !pinned.local && pinned.fixed == null && pinned.lane == i) {
+        continue;
+      }
+      final last = laneLast[i];
       if (last == null) {
         chosen = i;
         ahead = null;
@@ -639,7 +713,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       picture = _render(waiting.segments, _Ink.of(look, color), look.emoteSize);
     }
     final y = top + chosen * lane + (lane - picture.height) / 2;
-    _items.add(_Flying(waiting.message, picture, chosen, y, speed, now));
+    final item = _Flying(waiting.message, picture, chosen, y, speed, now);
+    _items.add(item);
+    laneLast[chosen] = item;
     return true;
   }
 
@@ -647,7 +723,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// from the top, below the top bar ([DanmakuOverlay.giftClearance]) while
   /// that leaves a place, for [giftHold]; it waits while every place is
   /// taken. The places are the lanes' height, inside the display range.
-  bool _placeHeld(_Waiting waiting, {required double top, required int lanes}) {
+  bool _placeHeld(_Waiting waiting, {required double top, required int lanes, required Set<int> held}) {
     final lane = widget.look.lane;
     final end = top + lanes * lane;
     var start = math.max(top, widget.giftClearance.top);
@@ -658,7 +734,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     }
     int? chosen;
     for (var i = 0; i < places; i++) {
-      if (!_items.any((item) => !item.local && item.fixed != null && item.lane == i)) {
+      if (!held.contains(i)) {
         chosen = i;
         break;
       }
@@ -669,6 +745,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     _items.add(
       _Flying(waiting.message, picture, chosen, y, widget.look.speed, _media, fixed: LiveMessagePlacement.top),
     );
+    held.add(chosen);
     return true;
   }
 
@@ -991,7 +1068,11 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       builder: (context, constraints) {
         _size = constraints.biggest;
         if (_pending.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _wake());
-        return CustomPaint(size: Size.infinite, painter: _DanmakuPainter(this));
+        // The layer paints at its own rate: a boundary keeps those frames out
+        // of the picture, the chat list and the controls around it.
+        return RepaintBoundary(
+          child: CustomPaint(size: Size.infinite, painter: _DanmakuPainter(this)),
+        );
       },
     ),
   );
@@ -1012,6 +1093,10 @@ final class _Waiting {
 
   /// A platform's gift of this tier (A08.12); null for anything else.
   final LiveGiftTier? gift;
+
+  /// Whether the pictures it draws (emoticons) are there; asked once when it
+  /// arrives and again when a load finishes, never per frame.
+  bool ready = false;
 }
 
 /// The colours and font of a recorded message; equal inks share pictures.
@@ -1355,15 +1440,6 @@ class _DanmakuPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DanmakuPainter oldDelegate) => !identical(oldDelegate.state, state);
-}
-
-extension<T> on List<T> {
-  T? lastWhereOrNull(bool Function(T item) test) {
-    for (var i = length - 1; i >= 0; i--) {
-      if (test(this[i])) return this[i];
-    }
-    return null;
-  }
 }
 
 /// The width of a flying gift's frame (A08.12): a precious one's is

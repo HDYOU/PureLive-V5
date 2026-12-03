@@ -206,6 +206,49 @@ void main() {
     }
   });
 
+  testWidgets('D04.4: a waiting emoticon keeps no ticker until it loads, then it enters at once', (tester) async {
+    final previous = AppImageCache.manager;
+    addTearDown(() => AppImageCache.manager = previous);
+    final service = _BlockedImageService(_animatedGif);
+    AppImageCache.manager = CacheManager(
+      Config('waiting-emote', repo: NonStoringObjectProvider(), fileSystem: MemoryCacheSystem(), fileService: service),
+    );
+    const url = 'https://emotes.example/waiting.gif';
+    final layer = _Layer(tester);
+    try {
+      await layer.pump(emotes: EmoteTable.of(const {'[wait]': (asset: '', url: url)}));
+      final message = _chat('好[wait]');
+      layer.messages.add(message);
+      await tester.pump();
+      expect(layer.state.pendingCount, 1);
+      expect(
+        tester.binding.transientCallbackCount,
+        0,
+        reason: 'an emoticon still downloading must not keep the layer painting at 60 Hz',
+      );
+      expect(layer.state.rectOf(message), isNull);
+      await layer.run(60, 1);
+      expect(
+        layer.state.pendingCount,
+        1,
+        reason: 'the message waits for its picture, it does not expire inside a second',
+      );
+      expect(tester.binding.transientCallbackCount, 0, reason: 'no picture, no frames');
+      service.released.complete();
+      for (var i = 0; i < 20 && layer.state.rectOf(message) == null; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
+      expect(layer.state.rectOf(message), isNotNull, reason: 'the picture arrived and the danmaku flies at once');
+      expect(layer.state.pendingCount, 0);
+      expect(service.requests, 1);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await layer.close();
+      await tester.pump(const Duration(seconds: 11));
+    }
+  });
+
   testWidgets('c1: 3.x lanes of 26 for 16 px, the text in the middle of its lane', (tester) async {
     expect(const DanmakuLook().lane, 26);
     expect(const DanmakuLook(fontSize: 30).lane, 46.5);
