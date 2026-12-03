@@ -254,7 +254,7 @@ class TvGridState extends State<TvGrid> {
         final width = constraints.maxWidth - padding.horizontal;
         final cellWidth = (width - widget.crossSpacing * (_columns - 1)) / _columns;
         _padding = padding;
-        _cellHeight = cellWidth / widget.aspectRatio;
+        _cellHeight = (cellWidth / widget.aspectRatio).ceilToDouble();
         _rowExtent = _cellHeight + widget.mainSpacing;
         return GridView.builder(
           controller: _scroll,
@@ -262,7 +262,7 @@ class TvGridState extends State<TvGrid> {
           physics: const ClampingScrollPhysics(),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: _columns,
-            childAspectRatio: widget.aspectRatio,
+            mainAxisExtent: _cellHeight,
             crossAxisSpacing: widget.crossSpacing,
             mainAxisSpacing: widget.mainSpacing,
           ),

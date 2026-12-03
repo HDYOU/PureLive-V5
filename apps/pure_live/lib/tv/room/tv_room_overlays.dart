@@ -416,7 +416,7 @@ class _TvRoomListState extends State<TvRoomList> {
     final scale = TvScale.of(context);
     final rooms = widget.rooms;
     final current = widget.current;
-    final extent = scale.text(112);
+    final extent = scale.text(112).ceilToDouble();
     // The current room is built (and focused) at once.
     final scroll = _scroll ??= ScrollController(initialScrollOffset: (current - 2).clamp(0, rooms.length) * extent);
     final width = scale.text(560);

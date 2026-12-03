@@ -688,7 +688,7 @@ class _FollowGridState extends ConsumerState<_FollowGrid> {
                   min: 1,
                 );
                 final rowHeight = RoomRow.height - 16 + MediaQuery.textScalerOf(context).scale(15 + 13) * 1.4;
-                final extent = rowHeight < RoomRow.height ? RoomRow.height : rowHeight;
+                final extent = (rowHeight < RoomRow.height ? RoomRow.height : rowHeight).ceilToDouble();
                 if (desktop) {
                   _fillScheduler.report(
                     pageFillCount(

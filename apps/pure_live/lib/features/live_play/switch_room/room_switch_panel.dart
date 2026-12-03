@@ -515,7 +515,7 @@ class _RoomSwitchPanelState extends ConsumerState<RoomSwitchPanel> {
                 height: constraints.maxHeight,
                 columns: columns,
                 footer: footer,
-              ),
+              ).ceilToDouble(),
               mainAxisSpacing: roomSwitchGridSpacing,
               crossAxisSpacing: roomSwitchGridSpacing,
             ),
@@ -538,7 +538,7 @@ class _RoomSwitchPanelState extends ConsumerState<RoomSwitchPanel> {
         key: const ValueKey('switch-list'),
         padding: const EdgeInsets.symmetric(vertical: 2),
         physics: const PureLiveScrollPhysics(),
-        itemExtent: roomSwitchRowHeight * MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.6),
+        itemExtent: (roomSwitchRowHeight * MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.6)).ceilToDouble(),
         itemCount: rooms.length,
         itemBuilder: (context, index) {
           final room = rooms[index];

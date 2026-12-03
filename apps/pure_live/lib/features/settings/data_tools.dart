@@ -512,10 +512,9 @@ class _PreviewBody extends StatelessWidget {
         // and its name fit (A04.1; a fixed shape cut them off).
         final scaler = MediaQuery.textScalerOf(context);
         final tileWidth = (content - 8 * (columns - 1)) / columns;
-        final tileHeight = math.max(
-          tileWidth / (columns == 4 ? 1.7 : 2.2),
-          20 + scaler.scale(22) * 1.4 + scaler.scale(12) * 1.4,
-        );
+        final tileHeight = math
+            .max(tileWidth / (columns == 4 ? 1.7 : 2.2), 20 + scaler.scale(22) * 1.4 + scaler.scale(12) * 1.4)
+            .ceilToDouble();
         final scroll = CustomScrollView(
           key: const ValueKey('settings-config-scroll'),
           controller: controller,

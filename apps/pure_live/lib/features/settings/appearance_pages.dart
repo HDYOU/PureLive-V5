@@ -671,7 +671,7 @@ class LoadingStylePage extends ConsumerWidget {
                     return SliverGrid.builder(
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: columns,
-                        mainAxisExtent: 96 + 20 * scale,
+                        mainAxisExtent: (96 + 20 * scale).ceilToDouble(),
                         crossAxisSpacing: 8,
                         mainAxisSpacing: 8,
                       ),

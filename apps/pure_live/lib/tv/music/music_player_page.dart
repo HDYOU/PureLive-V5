@@ -289,7 +289,7 @@ class _TvMusicPlayerPageState extends ConsumerState<TvMusicPlayerPage> {
     for (final (index, line) in lyrics.lines.indexed) {
       if (line.start <= position) current = index;
     }
-    final lineHeight = scale.pxText(48);
+    final lineHeight = scale.pxText(48).ceilToDouble();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_lyricScroll.hasClients || current < 0) return;
       final target = (current * lineHeight - lineHeight * 2).clamp(0.0, _lyricScroll.position.maxScrollExtent);

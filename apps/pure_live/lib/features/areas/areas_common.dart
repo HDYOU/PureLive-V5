@@ -87,9 +87,9 @@ double areaCardExtent(BuildContext context, double itemWidth, {required bool two
   final scaler = MediaQuery.textScalerOf(context);
   final pictureWidth = MediaQuery.sizeOf(context).width < 600 ? math.min(itemWidth, 72) : itemWidth;
   final titleHeight = scaler.scale(12) * 1.3;
-  if (!twoLines) return pictureWidth + math.max(40, titleHeight + 22);
+  if (!twoLines) return (pictureWidth + math.max(40, titleHeight + 22)).ceilToDouble();
   final subtitleHeight = scaler.scale(12) * 1.3;
-  return pictureWidth + math.max(72, titleHeight + subtitleHeight + 32);
+  return (pictureWidth + math.max(72, titleHeight + subtitleHeight + 32)).ceilToDouble();
 }
 
 /// "platform · category" under an area's name (U.4d, U.4f).

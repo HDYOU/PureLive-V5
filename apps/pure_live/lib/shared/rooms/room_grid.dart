@@ -59,7 +59,10 @@ final class RoomGridGeometry {
       textScaler: MediaQuery.textScalerOf(context),
       fontSizes: fontSizes,
     );
-    return RoomGridGeometry._(columns, itemWidth, extent);
+    // A whole number of logical pixels per row: every row then sits at the
+    // same sub-pixel phase, so a slow glide does not re-rasterise each row's
+    // text and cover out of step with the others.
+    return RoomGridGeometry._(columns, itemWidth, extent.ceilToDouble());
   }
 
   /// Uses the current device's independent card density. Mobile large cards

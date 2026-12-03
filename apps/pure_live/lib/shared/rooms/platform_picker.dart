@@ -23,7 +23,7 @@ class PlatformPicker extends StatelessWidget {
   static int _columns(double width) =>
       GridColumns.count(width: width, minItemWidth: 84, spacing: 8, padding: 12, min: 3, max: 6);
 
-  static double _tileHeight(TextScaler textScaler) => 76 + textScaler.scale(13) * 1.4;
+  static double _tileHeight(TextScaler textScaler) => (76 + textScaler.scale(13) * 1.4).ceilToDouble();
 
   /// The height the picker of [count] platforms needs as a bottom panel
   /// [width] wide, with the panel's handle.
