@@ -149,7 +149,12 @@ class _LiveVideoViewState extends State<LiveVideoView> {
       // Engines that draw into a texture (fvp) keep the same box, fit, fill
       // and alignment as media_kit's `Video`; the texture's own size is the
       // picture's, so the fit is done here.
-      if (engine case final TextureVideoHost host) return _textureVideo(host);
+      if (engine case final TextureVideoHost host) {
+        // The same reflection as media_kit's `Video` gets: a texture is drawn
+        // by Flutter itself, so a horizontal flip of the picture's subtree
+        // mirrors it around the box like the mpv path does.
+        return VideoReflection(mirrored: widget.mirrored, child: _textureVideo(host));
+      }
       return ColoredBox(color: widget.fill, child: const SizedBox.expand());
     }
     return _mpvVideo(engine);
