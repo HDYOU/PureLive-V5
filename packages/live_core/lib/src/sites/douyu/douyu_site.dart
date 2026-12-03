@@ -71,7 +71,8 @@ final class DouyuSite extends LiveSite
         LivePlayRecoveryResolver,
         LiveSiteCookieRefusals,
         LivePlayUrlCursorResolver,
-        LivePlayLeaseMetadata {
+        LivePlayLeaseMetadata,
+        LiveSiteFollowBatchPolicy {
   /// Creates the adapter. [_cookies] holds the user's login cookie, if any;
   /// with [_login] an expiring login is renewed before play requests, as
   /// 3.x did. [forceRenewal] reads the cookie page's forced renewal setting
@@ -89,7 +90,10 @@ final class DouyuSite extends LiveSite
   }) : _forceRenewal = forceRenewal ?? _off,
        _additionalCodecs = additionalCodecs ?? _off,
        _now = now ?? DateTime.now,
-       _processDid = DouyuApi.generateDeviceId(random ?? Random.secure());
+        _processDid = DouyuApi.generateDeviceId(random ?? Random.secure());
+
+  @override
+  int? get maxFollowBatchSize => 50;
 
   /// Transport.
   final LiveHttp http;
