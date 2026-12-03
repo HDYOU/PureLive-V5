@@ -18,6 +18,7 @@ import 'package:pure_live/routes/route_args.dart';
 import 'package:pure_live/routes/route_path.dart';
 import 'package:pure_live/shared/navigation/page_back_handlers.dart';
 import 'package:pure_live/shared/rooms/paging.dart';
+import 'package:pure_live/shared/rooms/platform_picker.dart';
 import 'package:pure_live/shared/rooms/room_card_size_dialog.dart';
 import 'package:pure_live/shared/rooms/room_cards.dart';
 import 'package:pure_live/shared/rooms/room_grid.dart';
@@ -128,11 +129,19 @@ class _FavoritePageState extends ConsumerState<FavoritePage> with TickerProvider
     setState(_syncPlatforms);
   }
 
-  /// One platform tab per platform with follows, keeping the platform shown
-  /// by id (3.x `_FavoriteSiteTabs`); a platform that lost its last follow
-  /// falls back to "all".
+  /// One platform tab per platform with at least one room in the current
+  /// group; a platform that loses its last room falls back to "all".
   void _syncPlatforms() {
-    final platforms = _controller.rooms.isEmpty ? const <String>[] : _controller.platforms;
+    final all = _controller.rooms.isEmpty ? const <String>[] : _controller.platforms;
+    // Filter to platforms that have rooms in the active group.
+    final group = _controller.group;
+    final platforms = all.isEmpty
+        ? const <String>[]
+        : [for (final id in all)
+            if (id == allPlatforms ||
+                [for (final r in _controller.rooms)
+                  if (groupOf(r) == group && onPlatform(r, id)) r].isNotEmpty)
+            id];
     if (listEquals(platforms, _platforms) && (_platformTabs != null || platforms.isEmpty)) return;
     final old = _platformTabs;
     _platforms = platforms;
@@ -215,11 +224,35 @@ class _FavoritePageState extends ConsumerState<FavoritePage> with TickerProvider
       tabs: [
         for (final id in _platforms)
           TabLabel(
+            leading: PlatformLogo(id, size: 20),
             label: id == allPlatforms ? i18n('site_all') : platformName(id, fallback: sites.maybeOf(id)?.name),
             count: countOf(id),
           ),
       ],
     );
+  }
+
+  Future<void> _pickPlatform() async {
+    final tabs = _platformTabs;
+    if (tabs == null) return;
+    final group = _controller.group;
+    int countOf(String id) =>
+        [for (final room in _controller.rooms)
+          if (groupOf(room) == group && onPlatform(room, id)) room].length;
+    final counts = [for (final id in _platforms) countOf(id)];
+    final screen = MediaQuery.sizeOf(context);
+    final side = screen.width >= 600;
+    final tall =
+        !side &&
+        PlatformPicker.heightOf(_platforms.length, width: screen.width, textScaler: MediaQuery.textScalerOf(context)) >
+            screen.height * platformPickerOpenHeight;
+    final picked = await showAdaptivePanel<int>(
+      context,
+      side: side,
+      openHeight: tall ? platformPickerOpenHeight : null,
+      builder: (context) => PlatformPicker(ids: _platforms, current: tabs.index, counts: counts),
+    );
+    if (picked != null && picked < _platforms.length && mounted && _platformTabs == tabs) tabs.animateTo(picked);
   }
 
   void _toggleSelection() {
@@ -370,6 +403,12 @@ class _FavoritePageState extends ConsumerState<FavoritePage> with TickerProvider
                   color: Theme.of(context).colorScheme.outlineVariant,
                 ),
                 Expanded(child: _platformTabBar()),
+                IconButton(
+                  key: const ValueKey('favorite-all-platforms'),
+                  tooltip: i18n('popular_all_platforms'),
+                  icon: const Icon(AppIcons.dropDown, size: 22),
+                  onPressed: _pickPlatform,
+                ),
               ],
             );
           } else {
@@ -389,7 +428,20 @@ class _FavoritePageState extends ConsumerState<FavoritePage> with TickerProvider
                     bottom: hasPlatforms && !oneRow
                         ? PreferredSize(
                             preferredSize: const Size.fromHeight(kTextTabBarHeight),
-                            child: Align(alignment: AlignmentDirectional.centerStart, child: _platformTabBar()),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Row(
+                                children: [
+                                  Expanded(child: _platformTabBar()),
+                                  IconButton(
+                                    key: const ValueKey('favorite-all-platforms'),
+                                    tooltip: i18n('popular_all_platforms'),
+                                    icon: const Icon(AppIcons.dropDown, size: 22),
+                                    onPressed: _pickPlatform,
+                                  ),
+                                ],
+                              ),
+                            ),
                           )
                         : null,
                   ),
