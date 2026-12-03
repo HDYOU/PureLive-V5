@@ -122,7 +122,8 @@ final class TwitchSite extends LiveSite
         LiveSiteRecordRoomResolver,
         LivePlayUrlResolver,
         LivePlayRecoveryResolver,
-        LiveSiteCookieRefusals {
+        LiveSiteCookieRefusals,
+        LiveSiteFollowBatchPolicy {
   /// Creates the adapter. [_cookies] holds the user's Twitch cookie, if
   /// any; [gqlFallbacks] are the extra GraphQL transports described above.
   /// The settings are read at each request, so a change needs no new
@@ -489,6 +490,9 @@ final class TwitchSite extends LiveSite
   /// Follow-card batch refresh: [TwitchApi.usersBatchQuery] (up to
   /// [TwitchApi.batchLimit] logins per request), the batch version of the
   /// single-user query used at room entry. No login cookie is required.
+  @override
+  int? get maxFollowBatchSize => 35;
+
   @override
   Future<Map<String, LiveRoom>> refreshFollowBatch(List<LiveRoom> rooms) async {
     final eligible = rooms.where((room) => TwitchApi.loginPattern.hasMatch(room.roomId.trim().toLowerCase())).toList();
