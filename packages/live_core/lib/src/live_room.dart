@@ -177,6 +177,7 @@ final class LiveRoom {
     this.onlineViewers = '',
     this.totalViewers = '',
     this.followers = '0',
+    this.vipCount,
     this.liveStatus,
     DateTime? startedAt,
     String? broadcastId,
@@ -333,6 +334,10 @@ final class LiveRoom {
 
   /// Followers of the streamer.
   final String followers;
+
+  /// Paying/VIP members in the room right now, when a platform reports them
+  /// separately from the viewer total. Session-only, not persisted.
+  final int? vipCount;
 
   /// Broadcast state; null when the response did not say.
   final LiveStatus? liveStatus;
@@ -664,6 +669,7 @@ final class LiveRoom {
       onlineViewers: prefer(incoming.onlineViewers, onlineViewers),
       totalViewers: prefer(incoming.totalViewers, totalViewers),
       followers: prefer(incoming.followers, followers),
+      vipCount: incoming.vipCount ?? vipCount,
       liveStatus: incoming.liveStatus ?? liveStatus,
       startedAt: incoming.startedAt ?? (sameBroadcast ? startedAt : null),
       broadcastId: incoming.broadcastId ?? (sameBroadcast ? broadcastId : null),
@@ -744,6 +750,7 @@ final class LiveRoom {
     String? onlineViewers,
     String? totalViewers,
     String? followers,
+    int? vipCount,
     LiveStatus? liveStatus,
     DateTime? startedAt,
     String? broadcastId,
@@ -798,6 +805,7 @@ final class LiveRoom {
       onlineViewers: onlineViewers ?? this.onlineViewers,
       totalViewers: totalViewers ?? this.totalViewers,
       followers: followers ?? this.followers,
+      vipCount: vipCount ?? this.vipCount,
       liveStatus: liveStatus ?? this.liveStatus,
       startedAt: startedAt ?? (sameBroadcast ? this.startedAt : null),
       broadcastId: nextBroadcast,

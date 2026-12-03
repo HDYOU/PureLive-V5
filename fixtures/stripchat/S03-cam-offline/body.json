@@ -1,0 +1,22 @@
+{
+  "user": {
+    "user": {
+      "id": 12345678,
+      "username": "prettygirl",
+      "status": "offline",
+      "isLive": false,
+      "snapshotTimestamp": 1730700000,
+      "statusChangedAt": 0,
+      "description": "",
+      "topic": null,
+      "userFanClub": null
+    }
+  },
+  "cam": {
+    "streamName": "",
+    "topic": "",
+    "userFanClub": {
+      "description": ""
+    }
+  }
+}

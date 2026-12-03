@@ -115,6 +115,13 @@ const Map<String, AudiencePlatformCapability> audienceCapabilities = {
     hasTotalViewers: false,
     onlineAvailability: AudienceOnlineAvailability.roomList,
   ),
+  // Stripchat's models list `viewersCount` and the room `members` groups are
+  // viewers in the room right now, not session totals.
+  'stripchat': AudiencePlatformCapability(
+    hasPopularity: false,
+    hasTotalViewers: false,
+    onlineAvailability: AudienceOnlineAvailability.roomList,
+  ),
   // SOOP lists expose total_view_cnt/view_cnt as PC + mobile concurrent
   // viewers. current_view_cnt alone is PC-only and must not be displayed as
   // the total audience; player metadata may omit the count altogether.

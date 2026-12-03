@@ -46,6 +46,7 @@ abstract final class PlatformLogos {
     'bigo',
     'liveme',
     'tiktok',
+    'stripchat',
   };
 
   /// The app logo, shown for any other id.
@@ -90,6 +91,7 @@ abstract final class PlatformLogos {
     'looklive': 0xFFFF2C55,
     '17live': 0xFFFF2D55,
     'iptv': 0xFF00A2FF,
+    'stripchat': 0xFFFF6B35,
   };
 
   /// The colour of [platformId] (trimmed, any case), ARGB, or null for an
