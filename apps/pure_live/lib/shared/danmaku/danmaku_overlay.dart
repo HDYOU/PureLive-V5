@@ -317,6 +317,18 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// Lets the ticker run again while only standing danmaku are left.
   Timer? _idle;
 
+  /// The lane index: each lane's last scrolling danmaku and when that lane
+  /// may take the next one. Built once and updated as messages enter, rather
+  /// than walked out of `_items` every frame; stale when a lane's last leaves,
+  /// or the look or the layout changes.
+  List<_Flying?> _laneLast = const [];
+  List<Duration> _laneFreeAt = const [];
+  bool _lanesStale = true;
+
+  /// Waiting messages whose emoticons are not here yet: with all of them like
+  /// that nothing can enter, so a frame need not walk the queue at all.
+  int _unready = 0;
+
   /// A frame came since the ticker started; the last step the clocks moved;
   /// the last frame came with the same time as the one before it (R5).
   bool _ticked = false;
@@ -406,6 +418,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (item == null) return;
     _pinned = null;
     item.unpin(_clockOf(item));
+    _lanesStale = true;
     if (_items.remove(item)) _items.add(item);
     _frame.value++;
     _wake();
@@ -467,7 +480,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         }
         return gone;
       });
-      if (_items.length != before) _frame.value++;
+      if (_items.length != before) {
+        _lanesStale = true;
+        _frame.value++;
+      }
     });
   }
 
@@ -478,6 +494,8 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     _pinned = null;
     _items.clear();
     _pending.clear();
+    _unready = 0;
+    _lanesStale = true;
     _frame.value++;
   }
 
@@ -490,10 +508,13 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (segments == null) return;
     // Asks once, here: its emoticons load now and the frames after only read
     // the answer.
-    final waiting = _Waiting(message, segments, _free, local: local, gift: gift)..ready = _images.ready(segments);
+    final ready = _images.ready(segments);
+    final waiting = _Waiting(message, segments, _free, local: local, gift: gift)..ready = ready;
+    if (!ready) _unready++;
     _pending.addLast(waiting);
     while (_pending.length > maxPending) {
-      _pending.removeFirst();
+      final dropped = _pending.removeFirst();
+      if (!dropped.ready) _unready--;
     }
     _wake();
   }
@@ -544,7 +565,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (!_pendingSettled) return;
     _pendingSettled = false;
     for (final waiting in _pending) {
-      if (!waiting.ready) waiting.ready = _images.ready(waiting.segments);
+      if (waiting.ready) continue;
+      waiting.ready = _images.ready(waiting.segments);
+      if (waiting.ready) _unready--;
     }
   }
 
@@ -603,8 +626,15 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     // A layout transition may leave no lanes for several seconds. Expiry is
     // independent of lane placement, so invisible stale work cannot keep the
     // ticker running forever. The held clock remains frozen as before.
-    if (!widget.held) _pending.removeWhere((waiting) => _free - waiting.at > maxPendingAge);
+    if (!widget.held) {
+      _pending.removeWhere((waiting) {
+        if (_free - waiting.at <= maxPendingAge) return false;
+        if (!waiting.ready) _unready--;
+        return true;
+      });
+    }
     _refreshPending();
+    if (changed) _lanesStale = true;
     if (!widget.held && !_size.isEmpty) changed = _enter() || changed;
     final moving = _moving;
     final painted = _paintedAt;
@@ -637,15 +667,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// enter, in their order. The lanes and the counting are taken once for the
   /// frame, not once per waiting message.
   bool _enter() {
-    // Nothing waits: a busy room would otherwise build the lanes' index every
-    // frame for nothing.
-    if (_pending.isEmpty) return false;
-    // The last scrolling danmaku of each lane, as `_place` needs it: a new one
-    // keeps clear of it. Built once, the messages that enter update it.
-    final laneLast = <int, _Flying>{};
-    for (final item in _items) {
-      if (!item.local && item.fixed == null) laneLast[item.lane] = item;
-    }
+    // Nothing waits, or nothing that waits has its pictures yet: a busy room
+    // would otherwise walk the queue every frame for nothing.
+    if (_pending.isEmpty || _unready >= _pending.length) return false;
     final limit = widget.maxVisible;
     var remote = 0;
     if (limit != null) {
@@ -672,7 +696,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
           for (final item in _items)
             if (!item.local && item.fixed != null) item.lane,
         };
-        final shown = _place(waiting, remote: remote, laneLast: laneLast, held: held);
+        final shown = _place(waiting, remote: remote, held: held);
         if (!shown) {
           lanesFull = true;
           continue;
@@ -687,9 +711,8 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   }
 
   /// [remote] is the count of the platform's danmaku on screen, kept by the
-  /// caller; [laneLast] the last scrolling one of each lane; [held] the lanes
-  /// a standing gift holds.
-  bool _place(_Waiting waiting, {required int remote, required Map<int, _Flying> laneLast, required Set<int> held}) {
+  /// caller; [held] the lanes a standing gift holds.
+  bool _place(_Waiting waiting, {required int remote, required Set<int> held}) {
     final look = widget.look;
     if (widget.maxVisible case final limit? when remote >= limit) return false;
     final lane = look.lane;
@@ -697,6 +720,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final usable = (_size.height * look.area.clamp(0, 1)).clamp(0, _size.height - top - look.bottomMargin).toDouble();
     final lanes = (usable / lane).floor();
     if (lanes <= 0) return false;
+    _syncLanes(lanes);
     final gift = waiting.gift;
     if (gift == LiveGiftTier.precious) return _placeHeld(waiting, top: top, lanes: lanes, held: held);
     // A08.12: a gift takes the lanes clear of the bars while there are any.
@@ -717,22 +741,18 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     // lane has room yet.
     int? chosen;
     _Flying? ahead;
-    var room = double.infinity;
     int? empty;
     final pinned = _pinned;
+    final pinnedLane = pinned != null && !pinned.local && pinned.fixed == null ? pinned.lane : null;
     for (var i = firstLane; i <= lastLane; i++) {
       // D03.4: a pinned danmaku's lane waits until it flies on.
-      if (pinned != null && !pinned.local && pinned.fixed == null && pinned.lane == i) {
-        continue;
-      }
-      final last = laneLast[i];
+      if (i == pinnedLane) continue;
+      final last = _laneLast[i];
       if (last == null) {
         empty ??= i;
         continue;
       }
-      final right = last.right(now, width);
-      if (right <= width - laneGap) {
-        room = right;
+      if (_laneFreeAt[i] <= now) {
         chosen = i;
         ahead = last;
         break;
@@ -742,8 +762,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (chosen == null) return false;
     // 3.x `SpeedStrategy`: a faster one (the speed changed meanwhile) slows
     // down so it does not catch up with the one ahead before that leaves.
-    if (ahead != null && speed > ahead.speed && room > 0) {
-      speed = math.min(speed, ahead.speed * width / room);
+    if (ahead != null) {
+      final room = ahead.right(now, width);
+      if (speed > ahead.speed && room > 0) speed = math.min(speed, ahead.speed * width / room);
     }
     final _Rendered picture;
     if (gift != null) {
@@ -758,8 +779,34 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final y = top + chosen * lane + (lane - picture.height) / 2;
     final item = _Flying(waiting.message, picture, chosen, y, speed, now);
     _items.add(item);
-    laneLast[chosen] = item;
+    _laneLast[chosen] = item;
+    _laneFreeAt[chosen] = _freeAt(item);
     return true;
+  }
+
+  /// When a lane's last message is far enough in that the lane may take the
+  /// next one: it needs its own width plus [laneGap] of travel, whatever the
+  /// screen's width.
+  Duration _freeAt(_Flying item) {
+    final speed = item.speed;
+    if (speed <= 0) return item.start;
+    final px = item.picture.width + laneGap;
+    return item.start + Duration(microseconds: (px / speed * Duration.microsecondsPerSecond).round());
+  }
+
+  /// Builds the lane index for [lanes], when it is missing or stale.
+  void _syncLanes(int lanes) {
+    if (!_lanesStale && _laneLast.length == lanes) return;
+    _lanesStale = false;
+    _laneLast = List<_Flying?>.filled(lanes, null);
+    _laneFreeAt = List<Duration>.filled(lanes, Duration.zero);
+    for (final item in _items) {
+      if (item.local || item.fixed != null) continue;
+      final lane = item.lane;
+      if (lane < 0 || lane >= lanes) continue;
+      _laneLast[lane] = item;
+      _laneFreeAt[lane] = _freeAt(item);
+    }
   }
 
   /// A precious gift (A08.12): it stands centred in the first free place

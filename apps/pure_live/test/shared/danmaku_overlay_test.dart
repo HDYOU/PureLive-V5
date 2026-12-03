@@ -273,6 +273,34 @@ void main() {
     }
   });
 
+  testWidgets('3.x lanes: a lane takes the next one only after its last is its width plus laneGap in', (tester) async {
+    final layer = _Layer(tester);
+    try {
+      await layer.pump();
+      final first = _chat('第一条');
+      layer.messages.add(first);
+      await tester.pump();
+      final firstRect = layer.rect(first);
+      final second = _chat('第二条');
+      layer.messages.add(second);
+      await tester.pump();
+      expect(
+        layer.rect(second).top,
+        closeTo(firstRect.top + const DanmakuLook().lane, 0.5),
+        reason: 'right behind the first in time, the lane is still taken: the next one goes below',
+      );
+      final room = (firstRect.width + DanmakuOverlayState.laneGap) / const DanmakuLook().speed;
+      await layer.run(60, room + 0.1);
+      final third = _chat('第三条');
+      layer.messages.add(third);
+      await tester.pump();
+      expect(layer.rect(third).top, closeTo(firstRect.top, 0.5), reason: 'now the first lane has room again');
+      await layer.close();
+    } finally {
+      await layer.close();
+    }
+  });
+
   testWidgets('D04.5: a standing danmaku paints once, then only when it expires', (tester) async {
     final layer = _Layer(tester);
     try {
