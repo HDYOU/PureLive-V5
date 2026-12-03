@@ -1,0 +1,25 @@
+{
+  "user": {
+    "user": {
+      "id": 12345678,
+      "username": "prettygirl",
+      "status": "public",
+      "isLive": true,
+      "snapshotTimestamp": 1730800000,
+      "statusChangedAt": "2026-11-06T11:43:20Z",
+      "description": "Welcome to my stream!",
+      "topic": null,
+      "userFanClub": null
+    }
+  },
+  "cam": {
+    "streamName": "prettygirl-webcam",
+    "goal": {
+      "description": "Reach 2000 viewers!"
+    },
+    "topic": "prettygirl live",
+    "userFanClub": {
+      "description": "VIP fan club description"
+    }
+  }
+}
