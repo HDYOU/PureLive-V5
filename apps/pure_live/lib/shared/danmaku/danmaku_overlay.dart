@@ -406,6 +406,8 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _refresh = widget.refreshRate ?? View.maybeOf(context)?.display.refreshRate ?? 60;
+    final downloadUrl = LiveUiScope.of(context).imageDownloadUrl;
+    _images.sourceOf = downloadUrl;
   }
 
   @override

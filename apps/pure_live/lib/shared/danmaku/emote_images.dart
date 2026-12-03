@@ -173,6 +173,14 @@ final class _EmoteImages {
   static const width = 384;
   static const loadTimeout = Duration(seconds: 10);
   final VoidCallback _onReady;
+
+  /// The download address of an emoticon's own address: the app's CDN front
+  /// when the overlay is inside the app (set by `DanmakuOverlayState`), the
+  /// address itself outside.
+  String Function(String url) sourceOf = _direct;
+
+  static String _direct(String url) => url;
+
   final LinkedHashMap<String, _EmoteFrames?> _done = LinkedHashMap();
   final Map<String, _EmoteLoad> _loading = {};
   bool _disposed = false;
@@ -258,12 +266,13 @@ final class _EmoteImages {
     if (!load.active || emote.url.isEmpty) return null;
     final manager = AppImageCache.manager;
     if (manager == null) return null;
+    final download = sourceOf(emote.url);
     try {
-      var info = await manager.getFileFromCache(emote.url);
+      var info = await manager.getFileFromCache(download);
       if (!load.active) return null;
       info ??= await manager.downloadFile(
-        emote.url,
-        authHeaders: {...?networkImageHeaders(emote.url), imageDownloadLimitHeader: '$maxEncodedBytes'},
+        download,
+        authHeaders: {...?networkImageHeaders(download), imageDownloadLimitHeader: '$maxEncodedBytes'},
       );
       if (!load.active || await info.file.length() > maxEncodedBytes) return null;
       final bytes = await info.file.readAsBytes();
