@@ -80,6 +80,9 @@ void main() {
       expect(formatPlaybackDecoder(null), '—');
       expect(formatPlaybackDecoder('no'), '软件解码');
       expect(formatPlaybackDecoder('videotoolbox-copy'), 'videotoolbox-copy');
+      // The fvp engine reports libmdk's own decoder name, shown as it is.
+      expect(formatPlaybackDecoder('MediaCodec'), 'MediaCodec');
+      expect(formatPlaybackDecoder('FFmpeg'), 'FFmpeg');
       expect(formatPlaybackCodec('h264'), 'H.264');
       expect(formatPlaybackCodec('hevc'), 'H.265');
       expect(formatPlaybackCodec('av1'), 'AV1');

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fvp/mdk.dart' as mdk;
 import 'package:live_core/live_core.dart';
 import 'package:live_media/live_media.dart';
 import 'package:live_player/live_player.dart';
@@ -69,6 +70,24 @@ void main() {
       // Not probed yet.
       expect(fvpDisplaySizeOf(width: 0, height: 1080), isNull);
       expect(fvpDisplaySizeOf(width: 1920, height: 0), isNull);
+    });
+
+    test('the actual decoder is the name libmdk reports, never the request', () {
+      // libmdk names the decoder it opened in the `decoder.video` event's
+      // detail; the panel's “实际解码” row shows that, so a hardware decoder
+      // that rejected the profile reports the software fallback instead.
+      expect(fvpDecoderOf(const mdk.MediaEvent(0, 'decoder.video', 'MediaCodec')), 'MediaCodec');
+      expect(fvpDecoderOf(const mdk.MediaEvent(0, 'decoder.video', 'FFmpeg')), 'FFmpeg');
+      expect(fvpDecoderOf(const mdk.MediaEvent(0, 'decoder.video', 'VT')), 'VT');
+      // The same category also reports the decoder's output size and a failed
+      // open; neither names a decoder.
+      expect(fvpDecoderOf(const mdk.MediaEvent(0, 'decoder.video', 'size')), isNull);
+      expect(fvpDecoderOf(const mdk.MediaEvent(-1, 'decoder.video', 'open')), isNull);
+      expect(fvpDecoderOf(const mdk.MediaEvent(1, 'decoder.video', 'MediaCodec')), isNull);
+      expect(fvpDecoderOf(const mdk.MediaEvent(0, 'decoder.video', '  ')), isNull);
+      // Other categories name no video decoder.
+      expect(fvpDecoderOf(const mdk.MediaEvent(0, 'decoder.audio', 'FFmpeg')), isNull);
+      expect(fvpDecoderOf(const mdk.MediaEvent(0, 'video', '1st_frame')), isNull);
     });
 
     test('the stored engine name, and mpv for anything else', () {
