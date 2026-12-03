@@ -272,6 +272,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// How long a precious gift stands at the top (A08.12, V03.5 §6.6).
   static const Duration giftHold = Duration(seconds: 4);
 
+  /// How often the layer looks again while only standing danmaku are left:
+  /// they do not move and their pictures do not change until one expires.
+  static const Duration idlePeriod = Duration(milliseconds: 250);
+
   late final Ticker _ticker = createTicker(_tick);
   final List<_Flying> _items = [];
   final Queue<_Waiting> _pending = Queue();
@@ -308,6 +312,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// The ticker's time at the last frame and at the last painting.
   Duration _last = Duration.zero;
   Duration? _paintedAt;
+  Size? _paintedSize;
+
+  /// Lets the ticker run again while only standing danmaku are left.
+  Timer? _idle;
 
   /// A frame came since the ticker started; the last step the clocks moved;
   /// the last frame came with the same time as the one before it (R5).
@@ -512,6 +520,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     return segments;
   }
 
+  /// Whether anything on screen changes without a message entering or
+  /// leaving: a scrolling one, a pin, or a playing emoticon.
+  bool get _moving => _items.any((item) => item.moves);
+
   /// Whether the ticker has work: something moves or a message can enter.
   bool get _busy {
     if (widget.held || !widget.visible) return false;
@@ -538,8 +550,15 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
 
   void _wake() {
     if (!mounted) return;
+    _idle?.cancel();
+    _idle = null;
     _refreshPending();
-    if (_ticker.isActive || !_busy) return;
+    if (_ticker.isActive) {
+      // Muted only while nothing moved; something came in.
+      if (_busy) _ticker.muted = false;
+      return;
+    }
+    if (!_busy) return;
     _last = Duration.zero;
     _ticked = false;
     _step = Duration.zero;
@@ -587,14 +606,31 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (!widget.held) _pending.removeWhere((waiting) => _free - waiting.at > maxPendingAge);
     _refreshPending();
     if (!widget.held && !_size.isEmpty) changed = _enter() || changed;
+    final moving = _moving;
     final painted = _paintedAt;
-    if (painted == null ||
-        (elapsed - painted).inMicroseconds >= _interval - _period / 2 ||
-        (changed && _items.isEmpty)) {
+    final due = painted == null || (elapsed - painted).inMicroseconds >= _interval - _period / 2;
+    // Standing danmaku paint the same picture: only a message entering,
+    // expiring or leaving, or a new layout, needs a frame.
+    if (changed || _paintedSize != _size || (moving && due)) {
       _paintedAt = elapsed;
+      _paintedSize = _size;
       _frame.value++;
     }
-    if (!_busy) _ticker.stop();
+    if (!_busy) {
+      _ticker.stop();
+      _idle?.cancel();
+      _idle = null;
+      return;
+    }
+    if (!moving) {
+      // Only standing danmaku: the ticker keeps its clock and stops calling
+      // back; one frame every [idlePeriod] looks for their expiry.
+      _ticker.muted = true;
+      _idle ??= Timer(idlePeriod, () {
+        _idle = null;
+        if (mounted) _ticker.muted = false;
+      });
+    }
   }
 
   /// Lets waiting messages in: the stale ones go, then at most [perFrame]
@@ -1050,6 +1086,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
 
   @override
   void dispose() {
+    _idle?.cancel();
     _ticker.dispose();
     unawaited(_messages?.cancel());
     unawaited(_retractions?.cancel());
@@ -1359,6 +1396,10 @@ final class _Flying {
   /// The time on its clock when a finger pinned it (D03.4); null while it
   /// flies.
   Duration? _pinnedAt;
+
+  /// Whether it changes on screen by itself: it scrolls, or a playing
+  /// emoticon in it does.
+  bool get moves => fixed == null || picture.animatedSlots.isNotEmpty;
 
   /// Stands where it is from [now] on its clock.
   void pin(Duration now) => _pinnedAt ??= now;

@@ -249,6 +249,33 @@ void main() {
     }
   });
 
+  testWidgets('D04.5: a standing danmaku paints once, then only when it expires', (tester) async {
+    final layer = _Layer(tester);
+    try {
+      await layer.pump();
+      final gift = _flyingGift('丁 送出 火箭 ×1', tier: LiveGiftTier.precious);
+      layer.messages.add(gift);
+      await tester.pump();
+      final rect = layer.rect(gift);
+      final paints = layer.state.paintCount;
+      await layer.run(60, 3.5);
+      expect(
+        layer.state.paintCount,
+        paints,
+        reason: 'a standing danmaku paints the same picture; 60 times a second it must not',
+      );
+      expect(layer.rect(gift), rect, reason: 'it stands still, so its frame is the same');
+      await layer.run(60, 1);
+      expect(layer.state.rectOf(gift), isNull, reason: 'gone after 4 s');
+      expect(layer.state.paintCount, paints + 1, reason: 'one frame clears it');
+      expect(layer.state.flyingCount, 0);
+      expect(tester.binding.transientCallbackCount, 0, reason: 'nothing is left, so no ticker runs');
+      expect(tester.takeException(), isNull);
+    } finally {
+      await layer.close();
+    }
+  });
+
   testWidgets('c1: 3.x lanes of 26 for 16 px, the text in the middle of its lane', (tester) async {
     expect(const DanmakuLook().lane, 26);
     expect(const DanmakuLook(fontSize: 30).lane, 46.5);
