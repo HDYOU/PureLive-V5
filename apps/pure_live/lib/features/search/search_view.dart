@@ -563,6 +563,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                 key: ValueKey('room-${room.identityKey}'),
                 room: room,
                 sourceRooms: rooms,
+                coverWidth: geometry.itemWidth,
                 // "All" mixes platforms: the badge shows which (c14, U.4a c2).
                 mixedPlatforms: _model.selected == 0,
                 onOpen: () => _openRoom(room, playlist: rooms),

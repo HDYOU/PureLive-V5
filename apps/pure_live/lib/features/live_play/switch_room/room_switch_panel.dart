@@ -503,6 +503,9 @@ class _RoomSwitchPanelState extends ConsumerState<RoomSwitchPanel> {
       RoomSwitchLayout.grid => LayoutBuilder(
         builder: (context, constraints) {
           final columns = roomSwitchColumns(constraints.maxWidth);
+          final width =
+              math.max(0, constraints.maxWidth - roomSwitchGridPadding * 2 - roomSwitchGridSpacing * (columns - 1)) /
+              columns;
           final footer = math.max(roomSwitchCardFooter, MediaQuery.textScalerOf(context).scale(12) * 1.34 + 10);
           return GridView.builder(
             key: const ValueKey('switch-grid'),
@@ -525,6 +528,7 @@ class _RoomSwitchPanelState extends ConsumerState<RoomSwitchPanel> {
               return RoomSwitchCard(
                 key: ValueKey('switch-room-${room.platform}-${room.roomId}'),
                 data: data(room),
+                coverWidth: width,
                 footer: footer,
                 showPlatform: mixed,
                 onTap: () => open(room),

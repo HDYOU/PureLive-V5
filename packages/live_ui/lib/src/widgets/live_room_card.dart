@@ -54,11 +54,17 @@ class LiveRoomCard extends StatefulWidget {
     this.onLongPress,
     this.focusNode,
     this.autofocus = false,
+    this.coverWidth,
     super.key,
   });
 
   /// What to show.
   final RoomCardData data;
+
+  /// The cover's logical width, when the caller already knows it (a grid
+  /// cell): the picture decodes at one size, without a `LayoutBuilder` per
+  /// card. Null asks the card's own constraints.
+  final double? coverWidth;
 
   /// How to show it (the card settings of this device).
   final RoomCardAppearance appearance;
@@ -249,20 +255,19 @@ final class _Parts {
     child: Center(child: Icon(AppIcons.coverPlaceholder, size: 24, color: scheme.outline)),
   );
 
-  Widget coverImage() {
+  Widget coverImage(BuildContext context) {
     final url = data.coverUrl?.trim() ?? '';
     if (url.isEmpty) return coverPlaceholder();
+    Widget image(double width) => LiveNetworkImage(
+      url: url,
+      memCacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(240, 720),
+      placeholder: (_) => coverPlaceholder(),
+      error: (_) => coverPlaceholder(),
+    );
+    final width = card.coverWidth;
+    if (width != null) return image(width);
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 240.0;
-        final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(240, 720);
-        return LiveNetworkImage(
-          url: url,
-          memCacheWidth: cacheWidth,
-          placeholder: (_) => coverPlaceholder(),
-          error: (_) => coverPlaceholder(),
-        );
-      },
+      builder: (context, constraints) => image(constraints.maxWidth.isFinite ? constraints.maxWidth : 240.0),
     );
   }
 
@@ -405,7 +410,7 @@ final class _Parts {
             fit: StackFit.expand,
             children: [
               // The only clip of the card (U.4a, performance).
-              ClipRRect(borderRadius: radius, child: coverImage()),
+              ClipRRect(borderRadius: radius, child: coverImage(context)),
               if (data.isOffline && !card.statusPending)
                 DecoratedBox(
                   key: const ValueKey('room-card-offline-dim'),

@@ -152,11 +152,15 @@ class RoomGridCard extends ConsumerWidget {
     this.onOpen,
     this.follow = false,
     this.sourceRooms = const [],
+    this.coverWidth,
     super.key,
   });
 
   /// The room.
   final LiveRoom room;
+
+  /// The grid cell's width: the card's cover decodes at that size.
+  final double? coverWidth;
 
   /// Current visible browsing source offered for explicit batch presets.
   final List<LiveRoom> sourceRooms;
@@ -199,6 +203,7 @@ class RoomGridCard extends ConsumerWidget {
       followed: !follow && (ref.watch(followKeysProvider).value?.contains(room.identityKey) ?? false),
       appearance: appearance,
       dense: dense,
+      coverWidth: coverWidth,
       mixedPlatforms: mixedPlatforms,
       statusPending: statusPending,
       statusPendingLabel: statusPendingLabel,
@@ -731,6 +736,7 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                         key: ValueKey(rooms[index].identityKey),
                         room: rooms[index],
                         sourceRooms: rooms,
+                        coverWidth: geometry.itemWidth,
                         // The feed's rooms go along: the portrait fullscreen
                         // swipes through them (U.2b2).
                         onOpen: () =>

@@ -165,10 +165,15 @@ final class AreaPictures {
 /// image icon on failure, a TV icon without a picture (3.x `AreaCard`).
 class AreaArtwork extends StatelessWidget {
   /// Shows [url] (any form a platform gives).
-  const new({required this.url, super.key});
+  const new({required this.url, this.width, super.key});
 
   /// The picture address.
   final String url;
+
+  /// The logical width the picture is shown at, when the caller knows it
+  /// (an area grid cell): the image decodes at that size, without a
+  /// `LayoutBuilder` per card. Null asks the card's own constraints.
+  final double? width;
 
   @override
   Widget build(BuildContext context) {
@@ -191,29 +196,32 @@ class AreaArtwork extends StatelessWidget {
       child: Center(child: Icon(AppIcons.brokenImage, color: Theme.of(context).disabledColor)),
     );
     final alignment = categoryArtworkAlignment(address);
+    Widget imageAt(double shownWidth) {
+      final decodeWidth = (shownWidth * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 512);
+      final image = LiveNetworkImage(
+        url: address,
+        placeholder: placeholder,
+        error: error,
+        memCacheWidth: decodeWidth,
+        fit: alignment == Alignment.center ? BoxFit.cover : BoxFit.fitWidth,
+      );
+      if (alignment == Alignment.center) return image;
+      // A two-state icon is twice as tall as wide: lay it out at full height
+      // and let the square show the wanted half.
+      return ClipRect(
+        child: OverflowBox(
+          alignment: alignment,
+          minHeight: 0,
+          maxHeight: double.infinity,
+          child: SizedBox(width: shownWidth, child: image),
+        ),
+      );
+    }
+
+    final fixedWidth = width;
+    if (fixedWidth != null) return imageAt(fixedWidth);
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 160.0;
-        final decodeWidth = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 512);
-        final image = LiveNetworkImage(
-          url: address,
-          placeholder: placeholder,
-          error: error,
-          memCacheWidth: decodeWidth,
-          fit: alignment == Alignment.center ? BoxFit.cover : BoxFit.fitWidth,
-        );
-        if (alignment == Alignment.center) return image;
-        // A two-state icon is twice as tall as wide: lay it out at full
-        // height and let the square show the wanted half.
-        return ClipRect(
-          child: OverflowBox(
-            alignment: alignment,
-            minHeight: 0,
-            maxHeight: double.infinity,
-            child: SizedBox(width: width, child: image),
-          ),
-        );
-      },
+      builder: (context, constraints) => imageAt(constraints.maxWidth.isFinite ? constraints.maxWidth : 160.0),
     );
   }
 }

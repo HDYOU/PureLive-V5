@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:live_core/live_core.dart';
 import 'package:live_store/live_store.dart';
@@ -28,10 +30,13 @@ enum AreaCaption {
 /// a long press or right click opens the area dialog (U.4d c6, X3).
 class AreaCard extends ConsumerStatefulWidget {
   /// Shows [area].
-  const new({required this.area, this.caption = AreaCaption.nameOnly, super.key});
+  const new({required this.area, this.caption = AreaCaption.nameOnly, this.artworkWidth, super.key});
 
   /// The area.
   final LiveArea area;
+
+  /// The square picture's logical width, when the grid knows its cell.
+  final double? artworkWidth;
 
   /// The line under the name.
   final AreaCaption caption;
@@ -88,7 +93,7 @@ class _AreaCardState extends ConsumerState<AreaCard> {
                           borderRadius: BorderRadius.circular(15),
                           child: ColoredBox(
                             color: scheme.surfaceContainerLowest,
-                            child: AreaArtwork(url: pictures.pictureFor(area)),
+                            child: AreaArtwork(url: pictures.pictureFor(area), width: widget.artworkWidth),
                           ),
                         ),
                         if (followed)
@@ -273,6 +278,7 @@ class AreaGrid extends ConsumerWidget {
           spacing: spacing.cross,
         );
         final itemWidth = GridColumns.itemWidth(width: width, columns: columns, spacing: spacing.cross);
+        final artworkWidth = MediaQuery.sizeOf(context).width < 600 ? math.min<double>(itemWidth, 72) : itemWidth;
         return GridView.builder(
           key: const ValueKey('area-grid'),
           controller: controller,
@@ -292,6 +298,7 @@ class AreaGrid extends ConsumerWidget {
               key: ValueKey(area.identityKey ?? '${area.platform}:${area.areaType}:${area.areaId}:$index'),
               area: area,
               caption: caption,
+              artworkWidth: artworkWidth,
             );
           },
         );

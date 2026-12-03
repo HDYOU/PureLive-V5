@@ -415,6 +415,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                         key: ValueKey('history-card-${room.identityKey}'),
                         data: policy.cardOf(room),
                         appearance: appearance,
+                        coverWidth: geometry.itemWidth,
                         // The history mixes platforms: an automatic badge shows (U.4a c2).
                         mixedPlatforms: mixed,
                         followed: followed.contains(room.identityKey),

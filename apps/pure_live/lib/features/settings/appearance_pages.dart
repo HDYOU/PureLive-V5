@@ -912,6 +912,7 @@ class _RoomCardSettingsPageState extends ConsumerState<RoomCardSettingsPage> {
                         key: const ValueKey('settings-room-card-preview'),
                         data: sample,
                         appearance: appearance,
+                        coverWidth: width,
                         dense: false,
                       ),
                     ),

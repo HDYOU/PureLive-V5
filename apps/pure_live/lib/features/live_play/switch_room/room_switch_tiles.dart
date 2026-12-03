@@ -192,9 +192,14 @@ class _Marks extends StatelessWidget {
 /// The cover: the picture (or a placeholder), dimmed when off air, the
 /// marks at the top left and, with [title], the title along the bottom.
 class _Cover extends StatelessWidget {
-  const new({required this.data, this.title = false, this.short = false});
+  const new({required this.data, required this.width, this.title = false, this.short = false});
 
   final RoomSwitchTileData data;
+
+  /// The cover's logical width: one decode size for every card of the grid,
+  /// instead of a `LayoutBuilder` per card asking for its own width.
+  final double width;
+
   final bool title;
   final bool short;
 
@@ -212,13 +217,11 @@ class _Cover extends StatelessWidget {
         if (data.cover.isEmpty)
           placeholder(context)
         else
-          LayoutBuilder(
-            builder: (context, constraints) => LiveNetworkImage(
-              url: data.cover,
-              placeholder: placeholder,
-              error: placeholder,
-              memCacheWidth: (constraints.maxWidth * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 720),
-            ),
+          LiveNetworkImage(
+            url: data.cover,
+            placeholder: placeholder,
+            error: placeholder,
+            memCacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 720),
           ),
         if (data.state == RoomSwitchState.offline)
           const ColoredBox(key: ValueKey('switch-dim'), color: OnVideoColors.dim),
@@ -269,6 +272,7 @@ class RoomSwitchCard extends StatelessWidget {
     required this.data,
     required this.onTap,
     required this.onLongPress,
+    required this.coverWidth,
     this.footer = roomSwitchCardFooter,
     this.showPlatform = false,
     super.key,
@@ -276,6 +280,9 @@ class RoomSwitchCard extends StatelessWidget {
 
   /// What it shows.
   final RoomSwitchTileData data;
+
+  /// The grid's cell width: the cover decodes at that size.
+  final double coverWidth;
 
   /// Picks the room.
   final VoidCallback onTap;
@@ -307,7 +314,9 @@ class RoomSwitchCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: _Cover(data: data, title: true)),
+            Expanded(
+              child: _Cover(data: data, width: coverWidth, title: true),
+            ),
             SizedBox(
               height: footer,
               child: Padding(
@@ -376,7 +385,7 @@ class RoomSwitchRow extends StatelessWidget {
               height: 63,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: _Cover(data: data, short: true),
+                child: _Cover(data: data, width: 112, short: true),
               ),
             ),
             const SizedBox(width: 12),
