@@ -637,6 +637,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// enter, in their order. The lanes and the counting are taken once for the
   /// frame, not once per waiting message.
   bool _enter() {
+    // Nothing waits: a busy room would otherwise build the lanes' index every
+    // frame for nothing.
+    if (_pending.isEmpty) return false;
     // The last scrolling danmaku of each lane, as `_place` needs it: a new one
     // keeps clear of it. Built once, the messages that enter update it.
     final laneLast = <int, _Flying>{};
