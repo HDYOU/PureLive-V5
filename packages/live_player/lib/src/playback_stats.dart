@@ -91,8 +91,11 @@ final class PlaybackStats {
   /// as `mdk-N` (the integer `MDK_version`) in its place.
   final String? mpvVersion;
 
-  /// Actual native decoder (`hwdec-current`); `no` is software. A missing
-  /// value is unknown, never inferred from a requested recovery policy.
+  /// The decoder actually in use, for the panel's “实际解码” row. mpv fills
+  /// it from `hwdec-current` (`no` is software); the fvp engine fills it with
+  /// the decoder libmdk opened — `MediaCodec`, `FFmpeg`, `VT`, … — as its
+  /// `decoder.video` event names it. A missing value is unknown, never
+  /// inferred from a requested recovery policy.
   final String? hardwareDecoder;
 
   /// Current requested option (`hwdec`), for comparing a native fallback.

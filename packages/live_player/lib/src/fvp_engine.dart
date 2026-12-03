@@ -112,6 +112,20 @@ List<String> fvpVideoDecoders(FvpPlatform platform, {required bool hardwareDecod
   return hardware;
 }
 
+/// The decoder a libmdk `decoder.video` [event] names, or null when the event
+/// names none. libmdk reports the video decoder it actually opened as the
+/// event's detail (`MediaCodec`, `FFmpeg`, `VT`, …); the same category also
+/// reports the decoder's output size (`size`) and a decoder that failed to
+/// open (`open`, with an error set), and those carry no name. The name is the
+/// decoder in effect, so a hardware decoder that rejected the profile shows
+/// the software fallback that replaced it.
+String? fvpDecoderOf(mdk.MediaEvent event) {
+  if (event.category != 'decoder.video' || event.error != 0) return null;
+  final detail = event.detail.trim();
+  if (detail.isEmpty || detail == 'size' || detail == 'open') return null;
+  return detail;
+}
+
 /// The request headers as libmdk's `avio.headers` value: one
 /// `Name: value\r\n` line each; empty for none.
 String fvpHeaderLines(Map<String, String> headers) =>
@@ -205,6 +219,13 @@ class _PlayerInstance {
   /// reads are zero then), which is exactly when the bandwidth veto needs a
   /// figure, so it falls back to this.
   double? lastReadRate;
+
+  /// The video decoder libmdk actually opened for this source, named by its
+  /// `decoder.video` event (`MediaCodec`, `FFmpeg`, …); null until a decoder
+  /// exists. This is the decoder in effect, not the one [FvpEngineConfig]
+  /// asked for: a hardware decoder that rejected the profile leaves the
+  /// software fallback here.
+  String? decoder;
 
   /// The texture made for this player, held until its first frame is drawn
   /// (the picture already on screen stays up until then).
@@ -492,6 +513,10 @@ final class FvpEngine implements PlayerEngine, PlaybackRate, PlaybackStatsSource
           // did not (libmdk fills `mediaInfo.video` at load), and it is the
           // moment the texture of a switch can be shown without a black gap.
           if (event.category == 'decoder.video') {
+            // libmdk names the decoder it opened in the event's detail; the
+            // same category also carries the decoder's output size and a
+            // failed open, which name none.
+            ins.decoder = fvpDecoderOf(event) ?? ins.decoder;
             ins.hasFrame = true;
             _emitSize(ins);
             _commitTexture(ins);
@@ -1263,6 +1288,10 @@ final class FvpEngine implements PlayerEngine, PlaybackRate, PlaybackStatsSource
         downloadBytesPerSecond: downloadBytesPerSecond,
         frameRate: fps,
         decodedFrames: _decodedFrames(ins, fps),
+        // The panel's “实际解码” row: the decoder libmdk opened, named by its
+        // `decoder.video` event (as `MediaCodec` or `FFmpeg`), null until the
+        // first one exists.
+        hardwareDecoder: ins.decoder,
         mpvVersion: mdkBuild,
       );
     } on Object {
