@@ -62,6 +62,7 @@ MpvEngineConfig tvEngineConfig(SettingsStore settings, {bool allowLiveRewind = t
   volumeGainDb: settings.get(Settings.volumeBoostDb),
   liveRewindEnabled: allowLiveRewind && settings.get(Settings.livePlayRewind),
   liveRewindDiskMiB: settings.get(Settings.livePlayRewindMiB),
+  forceReopenOnResume: settings.get(Settings.forceReopenOnResume),
 );
 
 /// The basic TV room (pure_live_TV `LivePlayPage` and `PlayerKeyScope`;

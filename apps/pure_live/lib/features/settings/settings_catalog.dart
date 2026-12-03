@@ -1668,7 +1668,8 @@ List<SettingsEntry> _build() {
       'kernel_switch',
       (context, entry) => KernelTile(entry: entry),
       desc: 'kernel_switch_subtitle',
-      keywords: ['mpv', '播放器', '内核'],
+      settings: [Settings.playbackEngine],
+      keywords: ['mpv', 'fvp', '播放器', '内核'],
     )
     ..toggle(
       'hard_stop',
@@ -1704,6 +1705,14 @@ List<SettingsEntry> _build() {
       desc: 'enable_rtx_vsr_subtitle',
       keywords: ['NVIDIA', 'RTX', '超分'],
       when: _windows,
+    )
+    ..toggle(
+      'force_reopen_on_resume',
+      'force_reopen_on_resume',
+      Settings.forceReopenOnResume,
+      AppIcons.settingsRefreshOnResume,
+      desc: 'force_reopen_on_resume_subtitle',
+      keywords: ['后台', '恢复', '黑屏'],
     )
     ..group = 'settings_group_network'
     ..add(
@@ -2360,6 +2369,7 @@ const List<Setting<Object>> portraitSettings = [
 /// Settings of the player page's restore: only that page (3.x also reset
 /// the preferred qualities, U.6c P9).
 const List<Setting<Object>> kernelSettings = [
+  Settings.playbackEngine,
   Settings.enableCodec,
   Settings.playerCompatMode,
   Settings.useHardStopOnExit,
@@ -2368,4 +2378,5 @@ const List<Setting<Object>> kernelSettings = [
   Settings.audioOutputDriver,
   Settings.videoHardwareDecoder,
   Settings.enableRtxVsr,
+  Settings.forceReopenOnResume,
 ];

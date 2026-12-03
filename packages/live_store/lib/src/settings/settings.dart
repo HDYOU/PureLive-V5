@@ -391,6 +391,16 @@ abstract final class Settings {
   /// 3.x's player engine; v4 plays everything with mpv, kept for backups.
   static const videoPlayerKey = StringSetting('videoPlayerKey', section: 'player', defaultValue: 'mpv');
 
+  /// Which engine the player builds (G01.3): `mpv` (libmpv, the default) or
+  /// `fvp` (libmdk through fvp), chosen on the player page and read when a
+  /// session is created.
+  static const playbackEngine = StringSetting(
+    'playbackEngine',
+    section: 'player',
+    defaultValue: 'mpv',
+    allowed: {'mpv', 'fvp'},
+  );
+
   /// Preferred quality name on Wi-Fi (`原画`, `蓝光8M`, `蓝光4M`, `超清`, `流畅`).
   static const preferResolution = StringSetting(
     'preferResolution',
@@ -525,6 +535,9 @@ abstract final class Settings {
 
   /// NVIDIA RTX video super resolution.
   static const enableRtxVsr = BoolSetting('enableRtxVsr', section: 'player', defaultValue: false);
+
+  /// Force-reopen the video source when the app resumes from the background.
+  static const forceReopenOnResume = BoolSetting('forceReopenOnResume', section: 'player', defaultValue: false);
 
   /// Hard stop on exit.
   static const useHardStopOnExit = BoolSetting('useHardStopOnExit', section: 'player', defaultValue: false);
@@ -2279,6 +2292,7 @@ abstract final class Settings {
     videoFitIndex,
     videoMirror,
     videoPlayerKey,
+    playbackEngine,
     preferResolution,
     preferResolutionCellular,
     enableCodec,
@@ -2299,6 +2313,7 @@ abstract final class Settings {
     useSystemPip,
     floatOverlayTipShown,
     enableRtxVsr,
+    forceReopenOnResume,
     useHardStopOnExit,
     enablePortraitStreamAdaptation,
     portraitAdaptiveHeight,
