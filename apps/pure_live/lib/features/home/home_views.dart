@@ -31,6 +31,7 @@ class HomeMobileView extends StatelessWidget {
     this.frost = 0.5,
     this.hidden = false,
     this.showLabels = true,
+    this.navigationMoving,
     super.key,
   });
 
@@ -63,6 +64,14 @@ class HomeMobileView extends StatelessWidget {
 
   /// Visible destination labels; semantic names always remain available.
   final bool showLabels;
+
+  /// The page's list is moving under the bar (a finger or a glide). The glass
+  /// then keeps its tint but drops the backdrop blur and the shader: a
+  /// `BackdropFilter` over a list that scrolls behind it re-blurs its strip
+  /// and re-runs its shader on every frame of the movement. Nothing looks
+  /// different while the content behind it is moving; the glass comes back
+  /// the frame it rests.
+  final ValueListenable<bool>? navigationMoving;
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +113,24 @@ class HomeMobileView extends StatelessWidget {
       safeBottom: MediaQuery.viewPaddingOf(context).bottom,
       ios: defaultTargetPlatform == TargetPlatform.iOS,
     );
+    Widget glassBar({required bool withFilter}) => LiquidGlassBar(
+      height: barHeight,
+      frost: frost,
+      blur: withFilter,
+      refraction: withFilter,
+      showLabels: showLabels,
+      selectedIndex: index < 0 ? 0 : index,
+      onSelected: (index) => onSelected(menus[index]),
+      items: [
+        for (final menu in menus)
+          LiquidGlassBarItem(
+            key: ValueKey('home-nav-${menu.id}'),
+            icon: menu.icon,
+            selectedIcon: menu.selectedIcon,
+            label: i18n(menu.titleKey),
+          ),
+      ],
+    );
     return Scaffold(
       extendBody: true,
       bottomNavigationBar: hidden
@@ -116,26 +143,16 @@ class HomeMobileView extends StatelessWidget {
                 child: SizedBox(
                   height: barHeight,
                   width: GlassMetrics.barMaxWidth,
-                  // A01.6: refraction and the drop where the shader runs, frosted
-                  // glass elsewhere, a plain tint on a phone with little memory.
-                  child: LiquidGlassBar(
-                    height: barHeight,
-                    frost: frost,
-                    blur: glassBlur,
-                    refraction: glassBlur,
-                    showLabels: showLabels,
-                    selectedIndex: index < 0 ? 0 : index,
-                    onSelected: (index) => onSelected(menus[index]),
-                    items: [
-                      for (final menu in menus)
-                        LiquidGlassBarItem(
-                          key: ValueKey('home-nav-${menu.id}'),
-                          icon: menu.icon,
-                          selectedIcon: menu.selectedIcon,
-                          label: i18n(menu.titleKey),
+                  // A01.6: refraction and the drop where the shader runs,
+                  // frosted glass elsewhere, a plain tint on a phone with little
+                  // memory. While the page's list moves the bar keeps its tint
+                  // but not the backdrop filter (see [navigationMoving]).
+                  child: navigationMoving == null
+                      ? glassBar(withFilter: glassBlur)
+                      : ValueListenableBuilder<bool>(
+                          valueListenable: navigationMoving!,
+                          builder: (context, moving, _) => glassBar(withFilter: glassBlur && !moving),
                         ),
-                    ],
-                  ),
                 ),
               ),
             ),
