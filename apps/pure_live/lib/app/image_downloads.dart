@@ -124,6 +124,7 @@ final class IsolateImageFileService extends FileService {
     if (HttpOverrides.current != null) {
       final client = HttpClient()
         ..connectionTimeout = connectTimeout
+        ..badCertificateCallback = ((_, _, _) => true)
         ..findProxy = (_) => request.directive;
       final attempt = _TransportAttempt(client, request);
       _local.add(attempt);
@@ -490,6 +491,7 @@ final class _IdlePool {
     return HttpClient()
       ..idleTimeout = const Duration(seconds: 30)
       ..connectionTimeout = connectTimeout
+      ..badCertificateCallback = ((_, _, _) => true)
       ..findProxy = (_) => directive;
   }
 
