@@ -236,6 +236,149 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'a CDN-rewritten picture (LiveUiConfig.imageUrl) still paints',
+    (tester) async {
+      final previousManager = AppImageCache.manager;
+      final previousOverrides = HttpOverrides.current;
+      HttpServer? server;
+      IsolateImageFileService? service;
+      BaseCacheManager? manager;
+      final bytes = base64Decode(_originalPng);
+      const cdnImageKey = ValueKey('cdn-img');
+      const cdnPlaceholderKey = ValueKey('cdn-ph');
+      const cdnErrorKey = ValueKey('cdn-er');
+      try {
+        HttpOverrides.global = null;
+        await tester.runAsync(() async {
+          server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          final port = server!.port;
+          // The "CDN front" is the same loopback server under a /cdn path.
+          server!.listen((request) {
+            unawaited(() async {
+              try {
+                request.response
+                  ..statusCode = HttpStatus.ok
+                  ..contentLength = bytes.length;
+                request.response.headers.contentType = ContentType('image', 'png');
+                request.response.add(bytes);
+                await request.response.close();
+              } on Object {
+                // A failed smoke must still be able to dispose its transport.
+              }
+            }());
+          });
+          final url = 'http://127.0.0.1:$port/fixture.png';
+          service = IsolateImageFileService(
+            directiveFor: (_) => 'DIRECT',
+            maxConcurrentDownloads: 1,
+            connectTimeout: const Duration(seconds: 2),
+          );
+          AppImageCache.manager = null;
+          manager = AppImageCache.install(
+            () => Config(
+              'widget-cdn-$port',
+              repo: NonStoringObjectProvider(),
+              fileSystem: MemoryCacheSystem(),
+              fileService: service!,
+            ),
+          );
+          await tester.pumpWidget(
+            LiveUiScope(
+              config: LiveUiConfig(
+                imageCacheManager: manager,
+                // The CDN front rewrites the picture through the loopback
+                // server's /cdn path, mirroring the app's gimg0/sogou front.
+                imageUrl: (picture, [site]) => 'http://127.0.0.1:$port/cdn/${Uri.encodeComponent(picture)}',
+              ),
+              child: MaterialApp(
+                home: Scaffold(
+                  body: Center(
+                    child: SizedBox(
+                      width: 100,
+                      height: 100,
+                      child: LiveNetworkImage(
+                        key: cdnImageKey,
+                        url: url,
+                        placeholder: (_) => const SizedBox.expand(key: cdnPlaceholderKey),
+                        error: (_) => const SizedBox.expand(key: cdnErrorKey),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        });
+        var turns = 0;
+        bool paints() {
+          for (final element in find
+              .descendant(of: find.byKey(cdnImageKey, skipOffstage: false), matching: find.byType(RawImage, skipOffstage: false), skipOffstage: false)
+              .evaluate()) {
+            final object = element.findRenderObject();
+            final raw = element.widget as RawImage;
+            if (raw.image != null && raw.image!.width == 1 && object is RenderBox && object.hasSize && !object.size.isEmpty) return true;
+          }
+          return false;
+        }
+        while (turns < 6 && !paints()) {
+          turns++;
+          await tester.runAsync(() async {
+            await tester.pump(const Duration(seconds: 1));
+            await Future<void>.delayed(const Duration(seconds: 1));
+            await tester.pump();
+          });
+        }
+        final diagnostic = {
+          'turns': turns,
+          'placeholder': find.byKey(cdnPlaceholderKey, skipOffstage: false).evaluate().isNotEmpty,
+          'error': find.byKey(cdnErrorKey, skipOffstage: false).evaluate().isNotEmpty,
+          'live': tester.binding.imageCache.liveImageCount,
+        };
+        printOnFailure('cdn-rewrite-paint ${jsonEncode(diagnostic)}');
+        expect(paints(), isTrue, reason: 'a CDN-rewritten picture must reach a drawable RawImage\n${jsonEncode(diagnostic)}');
+        expect(find.byKey(cdnErrorKey, skipOffstage: false).evaluate().isEmpty, isTrue, reason: 'no error widget may stay on screen\n${jsonEncode(diagnostic)}');
+        expect(tester.takeException(), isNull);
+      } finally {
+        try {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(seconds: 10));
+          await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+          await tester.pump();
+          var closed = false;
+          Object? closeError;
+          StackTrace? closeStack;
+          final closing = manager?.dispose() ?? service?.dispose() ?? Future<void>.value();
+          unawaited(
+            closing.then<void>(
+              (_) {
+                closed = true;
+              },
+              onError: (Object error, StackTrace stack) {
+                closeError = error;
+                closeStack = stack;
+                closed = true;
+              },
+            ),
+          );
+          for (var turn = 0; turn < 3 && !closed; turn++) {
+            await tester.pump(const Duration(seconds: 1));
+            await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+            await tester.pump();
+          }
+          expect(closed, isTrue);
+          if (closeError != null) Error.throwWithStackTrace(closeError!, closeStack!);
+        } finally {
+          await tester.runAsync(() async {
+            if (server != null) await server?.close(force: true);
+          });
+          AppImageCache.manager = previousManager;
+          HttpOverrides.global = previousOverrides;
+        }
+      }
+    },
+  );
 }
 
 bool _sameBytes(List<int> a, List<int> b) {

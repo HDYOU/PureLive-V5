@@ -401,6 +401,7 @@ class _PureLiveAppState extends ConsumerState<PureLiveApp> with WidgetsBindingOb
       imageCacheManager: AppImageCache.manager,
       imageRequestFactory: AppImageCache.imageRequestFactory,
       imageHeaders: networkImageHeaders,
+      imageUrl: (url, [site]) => imageProxyUrl(settings, url, site: site),
       imageCacheEpoch: imageCacheEpoch.value,
     );
 
