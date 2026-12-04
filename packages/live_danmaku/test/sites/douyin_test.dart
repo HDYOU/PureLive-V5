@@ -622,6 +622,19 @@ void main() {
       });
       expect(decoded.where((frame) => frame.ack != null), hasLength(78));
     });
+
+    test('a method filter decodes only the requested payloads and keeps the envelope count', () {
+      final frame = _pushFrame([
+        ('WebcastChatMessage', _chatPayload('keep', roomId: _args.roomId)),
+        ('WebcastRoomUserSeqMessage', _audiencePayload(total: 7)),
+        ('WebcastLikeMessage', Uint8List.fromList(const [0x0A, 0x05, 0x61])),
+      ]);
+      final decoded = DouyinDanmakuProtocol.decode(frame, roomId: _args.roomId, methods: const {'WebcastChatMessage'});
+      expect(decoded.messages.map((message) => message.message), ['keep']);
+      expect(decoded.envelopes, 3);
+      expect(decoded.errors, isEmpty);
+      expect(decoded.ack, isNotNull);
+    });
   });
 
   group('synthetic frames (S13-vectors) against 3.x', () {

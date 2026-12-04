@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show gzip;
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -129,12 +130,16 @@ abstract final class DouyinDanmakuProtocol {
     return Uri.https('live.douyin.com', '/webcast/im/fetch/', query);
   }
 
+  /// The two envelope methods that carry room information in the public
+  /// initial Response (`WebcastRoomIntroMessage`, `WebcastRoomDataSyncMessage`).
+  static const Set<String> _roomInformationMethods = {'WebcastRoomIntroMessage', 'WebcastRoomDataSyncMessage'};
+
   /// Extracts only typed room information from the public initial Response.
   /// Historical chat, gifts and viewer counters must not be replayed into chat.
   static List<LiveMessage> initialInformation(List<int> bytes, {required String roomId}) {
     if (bytes.isEmpty || bytes.length > 2097152) return const [];
     final frame = (ProtoWriter()..bytes(8, bytes)).toBytes();
-    return decode(frame, roomId: roomId).messages.where((message) => message.type == LiveMessageType.roomInfo).toList();
+    return decode(frame, roomId: roomId, methods: _roomInformationMethods).messages;
   }
 
   /// Decodes one server [frame] for broadcast [roomId] (3.x `decodeMessage`).
@@ -144,7 +149,10 @@ abstract final class DouyinDanmakuProtocol {
   /// message envelopes included), the frame yields nothing, not even the
   /// acknowledgement. Otherwise the acknowledgement comes when `needAck` asks
   /// for it, and each chat or audience message is decoded on its own.
-  static DouyinDanmakuFrame decode(List<int> frame, {required String roomId}) {
+  ///
+  /// [methods] limits the envelope methods whose payloads are decoded (their
+  /// envelope bytes are still validated and counted); null reads all of them.
+  static DouyinDanmakuFrame decode(List<int> frame, {required String roomId, Set<String>? methods}) {
     final ProtoMessage push;
     final ProtoMessage response;
     final List<ProtoMessage> envelopes;
@@ -165,12 +173,14 @@ abstract final class DouyinDanmakuProtocol {
     final errors = <FormatException>[];
     for (final envelope in envelopes) {
       try {
+        final method = envelope.string(1) ?? '';
+        if (methods != null && !methods.contains(method)) continue;
         final payload = envelope.bytes(2) ?? Uint8List(0);
-        if (envelope.string(1) == 'WebcastRoomIntroMessage') {
+        if (method == 'WebcastRoomIntroMessage') {
           messages.addAll(_roomIntro(payload, roomId));
           continue;
         }
-        final message = switch (envelope.string(1)) {
+        final message = switch (method) {
           'WebcastChatMessage' => _chat(payload, envelope.integer(3) ?? 0, roomId),
           'WebcastGiftMessage' => _gift(payload, envelope.integer(3) ?? 0, roomId),
           'WebcastRoomUserSeqMessage' => _online(payload),
@@ -539,7 +549,19 @@ final class DouyinDanmakuConnection extends DanmakuSocketConnection<DouyinDanmak
           !response.isSuccess) {
         return;
       }
-      DouyinDanmakuProtocol.initialInformation(response.bytes, roomId: args.roomId).forEach(session.message);
+      // The public snapshot can carry the whole room history (D04.3): decode
+      // it off the isolate that paints the danmaku, like the chat frames.
+      final information = await Isolate.run(
+        () => DouyinDanmakuProtocol.initialInformation(response.bytes, roomId: args.roomId),
+      );
+      // The room may have been left, refreshed or moved while it was read.
+      if (!session.isActive ||
+          !identical(_initialCancel, cancel) ||
+          !identical(_of(session), broadcast) ||
+          !identical(broadcast.args, args)) {
+        return;
+      }
+      information.forEach(session.message);
     } on Object {
       /* Optional metadata failure must not close a working chat. */
     }

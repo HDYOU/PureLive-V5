@@ -20,6 +20,14 @@ Future<void> flush() async {
   }
 }
 
+Future<void> until(bool Function() done) async {
+  for (var at = 0; at < 400; at++) {
+    if (done()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  fail('timed out waiting for the snapshot to be read');
+}
+
 void main() {
   const args = DouyinDanmakuArgs(webRid: 'sample', roomId: '123', userId: '1234567890', cookie: '');
   test('anonymous public capture preserves actual weekly preview and separate room dynamics', () {
@@ -63,7 +71,12 @@ void main() {
       expect(http.request.url.queryParameters['room_id'], '123');
       if (closeEarly) await connection.close();
       http.response.complete(LiveResponse(status: 200, bytes: recorded(), url: http.request.url));
-      await flush();
+      if (closeEarly) {
+        // Let the isolate finish so a late dispatch would have shown up.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      } else {
+        await until(() => events.whereType<DanmakuReceived>().length == 2);
+      }
       final received = events.whereType<DanmakuReceived>().map((event) => event.message).toList();
       expect(received, hasLength(closeEarly ? 0 : 2));
       expect(events.whereType<DanmakuClosed>(), isEmpty);
