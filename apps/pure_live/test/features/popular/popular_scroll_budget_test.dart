@@ -4,6 +4,33 @@ import 'package:live_core/live_core.dart';
 import 'package:live_net/live_net.dart';
 import 'package:live_ui/live_ui.dart';
 import 'package:pure_live/shared/rooms/room_feed.dart';
+import 'package:pure_live/shared/rooms/room_grid.dart';
+
+/// A cell that mounts its card inside the frame's budget, as `RoomGridCard`
+/// does.
+class _BudgetCell extends StatefulWidget {
+  const new({required this.budget, super.key});
+
+  final GridCellBudget budget;
+
+  @override
+  State<_BudgetCell> createState() => _BudgetCellState();
+}
+
+class _BudgetCellState extends State<_BudgetCell> {
+  bool _mounted = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_mounted && !widget.budget.take(() {
+      if (mounted) setState(() {});
+    })) {
+      return const Text('skeleton', textDirection: TextDirection.ltr);
+    }
+    _mounted = true;
+    return const SizedBox(height: 40, child: Text('card', textDirection: TextDirection.ltr));
+  }
+}
 
 LiveRoom _room(int n, {int heat = 0}) => LiveRoom(
   platform: 'douyu',
@@ -82,6 +109,47 @@ void main() {
       final one = feed.rooms;
       expect(one.length, 1);
       expect(one, isNot(same(both)));
+    });
+  });
+
+  group('GridCellBudget', () {
+    test('a frame mounts four cells', () {
+      expect(gridCellsPerFrame, 4);
+      final budget = GridCellBudget();
+      var asked = 0;
+      for (var i = 0; i < 4; i++) {
+        expect(budget.take(() => asked++), isTrue);
+      }
+      // The fifth is over the frame's budget and comes back for the next.
+      expect(budget.take(() => asked++), isFalse);
+      expect(budget.take(() => asked++), isFalse);
+    });
+
+    testWidgets('the cells over the budget mount on the next frames', (tester) async {
+      final budget = GridCellBudget();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Column(
+            children: [
+              for (var i = 0; i < 12; i++) _BudgetCell(key: ValueKey('cell-$i'), budget: budget),
+            ],
+          ),
+        ),
+      );
+      // One frame mounts four cards; the other eight show the skeleton.
+      expect(find.text('card'), findsNWidgets(4));
+      expect(find.text('skeleton'), findsNWidgets(8));
+      await tester.pump();
+      expect(find.text('card'), findsNWidgets(8));
+      expect(find.text('skeleton'), findsNWidgets(4));
+      await tester.pump();
+      expect(find.text('card'), findsNWidgets(12));
+      expect(find.text('skeleton'), findsNothing);
+      // A cell that mounted once stays mounted: the budget is only for cells
+      // entering the list.
+      await tester.pump();
+      expect(find.text('card'), findsNWidgets(12));
     });
   });
 
