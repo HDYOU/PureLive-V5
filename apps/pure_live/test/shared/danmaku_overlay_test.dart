@@ -1148,26 +1148,68 @@ void main() {
     });
   });
 
-  group('A08.13: the recorded pictures in two generations', () {
-    testWidgets('words drawn again survive a burst of never-seen ones past the old 96', (tester) async {
+  group('A08.13: the recorded pictures: two generations, sized by the setting', () {
+    /// Feeds [count] never-seen messages, a busy chat, then the hot one again.
+    Future<void> burst(WidgetTester tester, _Layer layer, int count) async {
+      for (var i = 0; i < count; i++) {
+        layer.messages.add(_chat('一句话$i'));
+        await tester.pump();
+        await layer.run(60, 0.12);
+      }
+    }
+
+    testWidgets('"同屏最大弹幕条数" 96 keeps twice as many (192): 150 never-seen words do not drop the hot one', (
+      tester,
+    ) async {
       final layer = _Layer(tester);
       try {
-        await layer.pump();
+        await layer.pump(maxVisible: 96);
         layer.messages.add(_chat('666'));
         await tester.pump();
         expect(layer.state.recordCount, 1);
-        // 120 never-seen words, a busy chat: more than the old 96 pictures
-        // kept, so a single generation would have dropped '666' by now.
-        for (var i = 0; i < 120; i++) {
-          layer.messages.add(_chat('一句话$i'));
-          await tester.pump();
-          await layer.run(60, 0.12);
-        }
+        await burst(tester, layer, 150);
         final records = layer.state.recordCount;
-        expect(records, greaterThanOrEqualTo(121), reason: 'the never-seen ones are recorded, none twice');
+        expect(records, greaterThanOrEqualTo(151), reason: 'each never-seen one is recorded once');
         layer.messages.add(_chat('666'));
         await tester.pump();
-        expect(layer.state.recordCount, records, reason: 'still in the cold generation: not recorded again');
+        expect(layer.state.recordCount, records, reason: '192 kept = 2 × 96 on screen: still there');
+      } finally {
+        await layer.close();
+      }
+    });
+
+    testWidgets('a small setting keeps at least 96: 70 never-seen words do not drop the hot one', (tester) async {
+      final layer = _Layer(tester);
+      try {
+        await layer.pump(maxVisible: 20);
+        layer.messages.add(_chat('666'));
+        await tester.pump();
+        await burst(tester, layer, 70);
+        final records = layer.state.recordCount;
+        layer.messages.add(_chat('666'));
+        await tester.pump();
+        expect(layer.state.recordCount, records, reason: '2 × 20 is under the 96 floor');
+      } finally {
+        await layer.close();
+      }
+    });
+
+    testWidgets('turning the setting down drops pictures, never one the screen still draws', (tester) async {
+      final layer = _Layer(tester);
+      try {
+        await layer.pump(maxVisible: 120);
+        for (var i = 0; i < 80; i++) {
+          layer.messages.add(_chat('条目$i'));
+          await tester.pump();
+          await layer.run(60, 0.06);
+        }
+        expect(layer.state.flyingCount, greaterThan(20));
+        await layer.pump(maxVisible: 10);
+        await layer.run(60, 0.3);
+        await layer.pump(maxVisible: 120);
+        await layer.run(60, 0.1);
+        expect(tester.takeException(), isNull, reason: 'a freed picture must not reach the canvas');
+        expect(layer.state.flyingCount, greaterThan(20));
       } finally {
         await layer.close();
       }

@@ -280,7 +280,18 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   final List<_Flying> _items = [];
   final Queue<_Waiting> _pending = Queue();
   final ValueNotifier<int> _frame = ValueNotifier(0);
-  final _Pictures _pictures = _Pictures(hot: 96, cold: 32);
+
+  /// The fewest recorded pictures kept: two for 3.x's default 48 on screen.
+  static const int minPictures = 96;
+
+  /// The most kept whatever the setting says (a recorded picture is some
+  /// tens of KB, at 2K near 200 KB): the setting's top of 120 twice over.
+  static const int maxPictures = 240;
+
+  /// Two recorded pictures for each message the screen may show.
+  int get _pictureCapacity => ((widget.maxVisible ?? maxPictures) * 2).clamp(minPictures, maxPictures);
+
+  late final _Pictures _pictures = _Pictures(_pictureCapacity);
   late final _EmoteImages _images = _EmoteImages(() => scheduleMicrotask(_imagesSettled));
 
   /// One display refresh and the painted interval, in microseconds: a frame
@@ -455,6 +466,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       _listen();
     }
     _syncRate();
+    if (_pictureCapacity != _pictures.capacity) _pictures.resize(_pictureCapacity);
     if (!widget.visible) {
       _clear();
       return;
@@ -1387,63 +1399,84 @@ final class _Rendered {
   }
 }
 
-/// The recorded messages, in two generations: [hot] holds the ones used
-/// most recently (3.x `pictureCacheMaxSize` 96) and [cold] the ones demoted
-/// from it. A message back again is taken from either and put at the front
-/// of [hot], so a burst of never-seen messages has to push [hot] down and
-/// [cold] out before the messages drawn again and again lose their recording.
+/// The recorded messages, in two generations: [_recent] holds the ones used
+/// most recently and [_older] the ones demoted from it. A message back again
+/// is taken from either and put at the front of [_recent], so a burst of
+/// never-seen messages has to push [_recent] down and [_older] out before the
+/// messages drawn again and again lose their recording.
+///
+/// How many are held follows "同屏最大弹幕条数": two for each message the
+/// setting allows on the screen (3.x kept 96 for the default 48), so raising
+/// it keeps more of them and lowering it gives the memory back.
 final class _Pictures {
-  new({required this.hot, required this.cold});
+  new(int capacity) {
+    resize(capacity);
+  }
 
-  /// How many recently used ones are kept.
-  final int hot;
+  /// Three quarters of the pictures, the ones drawn most recently.
+  int _recent = 0;
 
-  /// How many demoted ones still get a look-in (`hot` + `cold` is the most
-  /// pictures held).
-  final int cold;
+  /// The rest: demoted ones, still given a look-in.
+  int _older = 0;
 
-  final LinkedHashMap<Object, _Rendered> _hot = LinkedHashMap();
-  final LinkedHashMap<Object, _Rendered> _cold = LinkedHashMap();
+  /// The most pictures held at once.
+  int get capacity => _recent + _older;
+
+  final LinkedHashMap<Object, _Rendered> _recentMap = LinkedHashMap();
+  final LinkedHashMap<Object, _Rendered> _olderMap = LinkedHashMap();
+
+  /// Takes a new capacity, keeping the three-quarters warm split. Shrinking
+  /// demotes the oldest of [_recentMap] and drops the coldest of
+  /// [_olderMap], never `dispose`ing a picture the screen still draws.
+  void resize(int capacity) {
+    _recent = capacity * 3 ~/ 4;
+    _older = capacity - _recent;
+    while (_recentMap.length > _recent) {
+      final oldest = _recentMap.keys.first;
+      _olderMap[oldest] = _recentMap.remove(oldest)!;
+    }
+    _trimOlder();
+  }
 
   _Rendered take(Object key, _Rendered Function() record) {
-    var rendered = _hot.remove(key);
+    var rendered = _recentMap.remove(key);
     if (rendered == null) {
-      rendered = _cold.remove(key) ?? record();
-      _hot[key] = rendered;
-      while (_hot.length > hot) {
-        final oldest = _hot.keys.first;
-        _cold[oldest] = _hot.remove(oldest)!;
-        _trimCold();
+      rendered = _olderMap.remove(key) ?? record();
+      _recentMap[key] = rendered;
+      while (_recentMap.length > _recent) {
+        final oldest = _recentMap.keys.first;
+        _olderMap[oldest] = _recentMap.remove(oldest)!;
+        _trimOlder();
       }
     } else {
-      _hot[key] = rendered;
+      _recentMap[key] = rendered;
     }
     rendered._users++;
     return rendered;
   }
 
-  void _trimCold() {
-    while (_cold.length > cold) {
-      // The ones still on the screen are being drawn this second: record one
-      // of them again and that is a picture more, not one less.
+  void _trimOlder() {
+    while (_olderMap.length > _older) {
+      // The ones still on the screen are being drawn this second: recording
+      // one of them again is a picture more, not one less.
       Object? victim;
-      for (final key in _cold.keys) {
-        if (_cold[key]!._users == 0) {
+      for (final key in _olderMap.keys) {
+        if (_olderMap[key]!._users == 0) {
           victim = key;
           break;
         }
       }
-      victim ??= _cold.keys.first;
-      _cold.remove(victim)!.evict();
+      victim ??= _olderMap.keys.first;
+      _olderMap.remove(victim)!.evict();
     }
   }
 
   void dispose() {
-    for (final rendered in [..._hot.values, ..._cold.values]) {
+    for (final rendered in [..._recentMap.values, ..._olderMap.values]) {
       rendered.evict();
     }
-    _hot.clear();
-    _cold.clear();
+    _recentMap.clear();
+    _olderMap.clear();
   }
 }
 
