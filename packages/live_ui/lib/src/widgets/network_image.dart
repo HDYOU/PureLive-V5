@@ -124,10 +124,11 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
     _needsSync = false;
     final config = LiveUiScope.of(context);
     // The CDN front (an active [LiveUiConfig.imageUrl]) loads through its
-    // rewritten address; the active-consumer bridge is keyed on the original
-    // address, so a rewritten picture goes through the plain path instead of
-    // the lease, whose url and cacheKey would disagree. A resolver that
-    // answers the address unchanged keeps the managed path.
+    // rewritten address; the cache key stays on the original URL so proxy
+    // on/off share one entry. The active-consumer bridge is keyed on the
+    // original address, so a rewritten picture goes through the plain path
+    // instead of the lease, whose url and cacheKey would disagree. A resolver
+    // that answers the address unchanged keeps the managed path.
     final loadUrl = config.imageUrl?.call(widget.url, widget.site) ?? widget.url;
     final factory = loadUrl == widget.url ? config.imageRequestFactory : null;
     final diskKey = config.imageCacheKey(widget.url, widget.site);

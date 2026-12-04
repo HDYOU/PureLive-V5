@@ -143,6 +143,17 @@ void main() {
     expect(lab.count(path), 2, reason: 'returning to the first epoch should reuse its original disk entry');
   });
 
+  test('the image cache key stays on the original URL even when a CDN front rewrites the load address', () {
+    const original = 'https://img.example.com/pic.png';
+    const cdnFront = 'https://gimg0.baidu.com/gimg/app/pic.png';
+    final config = LiveUiConfig(imageUrl: (url, [site]) => cdnFront);
+    expect(config.imageCacheKey(original), original);
+    expect(config.imageDownloadUrl(original), cdnFront);
+    final epoched = LiveUiConfig(imageCacheEpoch: 1, imageUrl: (url, [site]) => cdnFront);
+    expect(epoched.imageCacheKey(original), '$original#1');
+    expect(epoched.imageDownloadUrl(original), cdnFront);
+  });
+
   test('disposing the installed manager settles held and queued reads with no downloader jobs left', () async {
     final lab = await _OwnershipLab.start(slots: 1);
     addTearDown(lab.close);
