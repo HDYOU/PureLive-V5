@@ -1150,6 +1150,29 @@ void main() {
     });
   });
 
+  testWidgets('a new look lays the lanes out again: no lane index carried over', (tester) async {
+    final layer = _Layer(tester);
+    try {
+      await layer.pump(height: 260);
+      layer.messages.add(_chat('原来的字号'));
+      await tester.pump();
+      final builds = layer.state.laneBuilds;
+      expect(builds, 1);
+      // 260 / 25 and 260 / 26 are both ten lanes: the count alone would not
+      // take the index again, the look has to.
+      await layer.pump(height: 260, look: const DanmakuLook(laneHeight: 25));
+      final next = _chat('新的字号');
+      layer.messages.add(next);
+      await tester.pump();
+      expect(layer.state.laneBuilds, builds + 1, reason: 'the lanes are worked out for the look in force');
+      expect(layer.state.rectOf(next), isNotNull);
+      final tall = const DanmakuLook(laneHeight: 25).lane;
+      expect(layer.rect(next).top % tall, lessThan(tall), reason: 'laid out on the new lanes');
+    } finally {
+      await layer.close();
+    }
+  });
+
   group('A08.14: the counters that decide whether anything enters', () {
     testWidgets('a retraction that empties the waiting queue does not stop the next ones entering', (tester) async {
       final previous = AppImageCache.manager;

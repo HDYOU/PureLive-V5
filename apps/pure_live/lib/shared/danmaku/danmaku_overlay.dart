@@ -335,6 +335,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   List<_Flying?> _laneLast = const [];
   List<Duration> _laneFreeAt = const [];
   bool _lanesStale = true;
+  int _laneBuilds = 0;
 
   /// Waiting messages whose emoticons are not here yet: with all of them like
   /// that nothing can enter, so a frame need not walk the queue at all.
@@ -371,6 +372,11 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// How many times the layer was painted.
   @visibleForTesting
   int get paintCount => _paints;
+
+  /// How many times the lane index was built (a new look or layout takes it
+  /// again).
+  @visibleForTesting
+  int get laneBuilds => _laneBuilds;
 
   /// How many messages were laid out and recorded (the cache saves the rest).
   @visibleForTesting
@@ -474,6 +480,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     }
     _syncRate();
     if (_pictureCapacity != _pictures.capacity) _pictures.resize(_pictureCapacity);
+    // A new look lays the lanes out differently: the index says where each
+    // lane's last message is, so it is taken again for the messages that
+    // come next. The ones on screen keep their place and speed (c2).
+    if (oldWidget.look != widget.look) _lanesStale = true;
     if (!widget.visible) {
       _clear();
       return;
@@ -867,6 +877,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   void _syncLanes(int lanes) {
     if (!_lanesStale && _laneLast.length == lanes) return;
     _lanesStale = false;
+    _laneBuilds++;
     _laneLast = List<_Flying?>.filled(lanes, null);
     _laneFreeAt = List<Duration>.filled(lanes, Duration.zero);
     for (final item in _items) {
