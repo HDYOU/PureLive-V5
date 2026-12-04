@@ -8,6 +8,7 @@ import 'package:live_ui/src/theme/live_theme.dart';
 import 'package:live_ui/src/theme/text_styles.dart';
 import 'package:live_ui/src/theme/tv_colors.dart';
 import 'package:live_ui/src/widgets/avatar.dart';
+import 'package:live_ui/src/widgets/defer_while_scrolling.dart';
 import 'package:live_ui/src/widgets/network_image.dart';
 import 'package:live_ui/src/widgets/overflow_marquee_text.dart';
 import 'package:live_ui/src/widgets/room_card.dart';
@@ -55,6 +56,7 @@ class LiveRoomCard extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.coverWidth,
+    this.deferCover = false,
     super.key,
   });
 
@@ -65,6 +67,12 @@ class LiveRoomCard extends StatefulWidget {
   /// cell): the picture decodes at one size, without a `LayoutBuilder` per
   /// card. Null asks the card's own constraints.
   final double? coverWidth;
+
+  /// Holds the cover's first decode until the list the card is in rests
+  /// ([DeferWhileScrolling]): several covers entering the cache extent at
+  /// once during a glide are the hitch right before it stops. Only the grids
+  /// ask for it; a card built once and left alone does not need it.
+  final bool deferCover;
 
   /// How to show it (the card settings of this device).
   final RoomCardAppearance appearance;
@@ -265,10 +273,13 @@ final class _Parts {
       error: (_) => coverPlaceholder(),
     );
     final width = card.coverWidth;
-    if (width != null) return image(width);
-    return LayoutBuilder(
-      builder: (context, constraints) => image(constraints.maxWidth.isFinite ? constraints.maxWidth : 240.0),
-    );
+    final cover = width != null
+        ? image(width)
+        : LayoutBuilder(
+            builder: (context, constraints) => image(constraints.maxWidth.isFinite ? constraints.maxWidth : 240.0),
+          );
+    if (!card.deferCover) return cover;
+    return DeferWhileScrolling(placeholder: coverPlaceholder(), child: cover);
   }
 
   Widget audienceChip() {

@@ -292,6 +292,9 @@ final class RoomFeed extends ChangeNotifier {
   RoomSource _source;
   List<LiveRoom> _rooms = const [];
   Set<String> _keys = {};
+  int _revision = 0;
+  List<LiveRoom>? _shownRooms;
+  int _shownRevision = -1;
   bool _hasMore = true;
   bool _loaded = false;
   bool _busy = false;
@@ -310,11 +313,23 @@ final class RoomFeed extends ChangeNotifier {
   /// Every room fetched, hidden ones included.
   List<LiveRoom> get allRooms => _rooms;
 
+  /// The rooms fetched change; every read of [rooms] before the next change
+  /// answers the same list. A page that rebuilds several times a second
+  /// (a list settling after a fling, say) filters once, not once per rebuild.
+  int get revision => _revision;
+
   /// The rooms shown.
-  List<LiveRoom> get rooms => [
-    for (final room in _rooms)
-      if (visible(room)) room,
-  ];
+  List<LiveRoom> get rooms {
+    final cached = _shownRooms;
+    if (cached != null && _shownRevision == _revision) return cached;
+    final shown = List<LiveRoom>.unmodifiable([
+      for (final room in _rooms)
+        if (visible(room)) room,
+    ]);
+    _shownRooms = shown;
+    _shownRevision = _revision;
+    return shown;
+  }
 
   /// How many fetched rooms [visible] hides.
   int get hiddenCount => _rooms.length - rooms.length;
@@ -397,7 +412,7 @@ final class RoomFeed extends ChangeNotifier {
         cancel,
         onProgress: () {
           if (generation != _generation) return;
-          _rooms = List.unmodifiable(result.rooms);
+          _setRooms(result.rooms);
           _keys = result.keys;
           _loaded = true;
           _notify();
@@ -439,7 +454,7 @@ final class RoomFeed extends ChangeNotifier {
       final hasMore = await _collect(source, result, count, cancel);
       if (generation != _generation) return;
       _source = source;
-      _rooms = List.unmodifiable(result.rooms);
+      _setRooms(result.rooms);
       _keys = result.keys;
       _hasMore = hasMore;
       _stale = false;
@@ -449,7 +464,7 @@ final class RoomFeed extends ChangeNotifier {
       if (_rooms.isEmpty && result.rooms.isNotEmpty) {
         // Nothing to keep: show what arrived before the failure.
         _source = source;
-        _rooms = List.unmodifiable(result.rooms);
+        _setRooms(result.rooms);
         _keys = result.keys;
         _hasMore = true;
       } else {
@@ -526,8 +541,16 @@ final class RoomFeed extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  void _setRooms(List<LiveRoom> rooms) {
+    _rooms = List.unmodifiable(rooms);
+    _revision++;
+  }
+
   /// Visibility or appearance settings changed.
-  void visibilityChanged() => _notify();
+  void visibilityChanged() {
+    _revision++;
+    _notify();
+  }
 
   @override
   void dispose() {

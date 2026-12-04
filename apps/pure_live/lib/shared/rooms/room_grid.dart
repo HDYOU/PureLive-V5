@@ -204,6 +204,10 @@ class RoomGridCard extends ConsumerWidget {
       appearance: appearance,
       dense: dense,
       coverWidth: coverWidth,
+      // The grid's cards are the ones that enter the cache extent during a
+      // glide; their covers wait for the list to rest (see
+      // [DeferWhileScrolling]).
+      deferCover: true,
       mixedPlatforms: mixedPlatforms,
       statusPending: statusPending,
       statusPendingLabel: statusPendingLabel,
@@ -501,6 +505,17 @@ class RoomFeedView extends ConsumerStatefulWidget {
 /// The lists' physics where there is no pull to refresh (desktop pages).
 const ScrollPhysics _listPhysics = PureLiveScrollPhysics(parent: AlwaysScrollableScrollPhysics());
 
+/// A card as it was built: the room object it was built from (a room the
+/// platform answered again comes as a new object and is built again) and the
+/// width its cover was measured for.
+class _CachedCard {
+  const new({required this.room, required this.coverWidth, required this.card});
+
+  final LiveRoom room;
+  final double? coverWidth;
+  final Widget card;
+}
+
 class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
   final ScrollController _scroll = createPureLiveScrollController();
   final PageFillScheduler _fillScheduler = PageFillScheduler();
@@ -541,6 +556,10 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
   /// the glide rests (see [_feedChanged]).
   bool _rebuildPending = false;
 
+  /// The next rebuild starts the viewport and page fills: the first page, a
+  /// refresh, another platform or page size, another page.
+  bool _fillNext = true;
+
   @override
   void initState() {
     super.initState();
@@ -571,6 +590,7 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
       _pendingAnchor = null;
       _moreAsked = false;
       _fillScheduler.reset();
+      _fillNext = true;
     }
     if (widget.pageSize != null && widget.pageSize != oldWidget.pageSize) {
       _pageSize = widget.pageSize;
@@ -579,31 +599,81 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
         _autoFillFrom = -1;
         _fillScheduler.reset();
       }
+      _fillNext = true;
     }
   }
 
   @override
   void dispose() {
     _feed.removeListener(_feedChanged);
+    _flushTimer?.cancel();
     _scroll.dispose();
     super.dispose();
   }
 
+  /// How long after the list comes to rest the page takes the rooms that
+  /// arrived while it moved. Long enough for the settle frame and the frame
+  /// after it to stay clean; short enough that the new rooms are there before
+  /// the eye looks for them.
+  static const Duration _flushDelay = Duration(milliseconds: 32);
+
+  Timer? _flushTimer;
+
   void _feedChanged() {
     if (!mounted) return;
-    if (_gliding) {
+    if (_gliding || _dragging) {
       // The page rebuilds every card it shows; doing that in the frames of a
       // fling's tail costs the very frames the eye is on there, which reads
-      // as a hitch right where the list comes to rest.
+      // as a hitch right where the list comes to rest. The page takes the
+      // rooms once the list has rested — and not on the frame it rests on:
+      // that frame is the one the eye is watching settle.
       _rebuildPending = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _flushRebuild());
+      _scheduleFlush();
       return;
     }
     _rebuild();
   }
 
-  void _rebuild() {
+  /// Takes the pending rooms once the list is still, a [_flushDelay] later
+  /// (the timer also carries a pending page past a scroll that ends without a
+  /// `ScrollEndNotification`: a `jumpTo`, a layout change, a page taken off
+  /// the tree keeps none of these coming).
+  void _scheduleFlush() {
+    if (_flushTimer != null) return;
+    _flushTimer = Timer(_flushDelay, () {
+      _flushTimer = null;
+      if (!mounted || !_rebuildPending) return;
+      if (_gliding || _dragging) {
+        _scheduleFlush();
+        return;
+      }
+      _rebuildPending = false;
+      _rebuild();
+    });
+  }
+
+  /// The page takes the rooms now: the first page, a refresh, another
+  /// platform, the pull. A list that is still moving takes them later.
+  void _flushRebuild() {
+    if (!mounted || !_rebuildPending) return;
+    if (_gliding || _dragging) {
+      _scheduleFlush();
+      return;
+    }
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _rebuildPending = false;
+    _rebuild();
+  }
+
+  void _rebuild({bool fill = false}) {
+    final fills = fill || _fillNext;
+    _fillNext = false;
     setState(() {});
+    if (!fills) return;
+    // The fills read the viewport's size, so they wait for the frame that
+    // laid it out; a plain rebuild does not repeat them (a short list must
+    // not answer every rebuild with another request).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _fillViewport();
@@ -618,18 +688,22 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
     return _scroll.position.isScrollingNotifier.value && !_dragging;
   }
 
-  void _flushRebuild() {
-    if (!mounted || !_rebuildPending || _gliding) return;
-    _rebuildPending = false;
-    _rebuild();
-  }
-
   /// The list's notifications: the next page near the phone list's end, and
   /// whether a finger or a glide is moving it.
   bool _roomScroll(ScrollNotification notification) {
     if (notification.metrics.axis != Axis.vertical) return false;
-    if (notification is ScrollUpdateNotification && notification.dragDetails != null) {
-      _dragging = true;
+    if (notification is ScrollStartNotification) {
+      // A glide (or a wheel) starting after a drag that a `jumpTo` ended with
+      // no end notification: the finger is not on the list any more.
+      _dragging = notification.dragDetails != null;
+    } else if (notification is ScrollUpdateNotification) {
+      if (notification.dragDetails != null) {
+        _dragging = true;
+      } else if (_dragging) {
+        // The finger left and the list glides on: what moves it now is a
+        // fling, whose frames the page must not rebuild in.
+        _dragging = false;
+      }
     } else if (notification is ScrollEndNotification) {
       _dragging = false;
       _flushRebuild();
@@ -664,6 +738,7 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
   /// A refresh replaces the list, so the end is new: the latch starts over.
   Future<void> _refresh() {
     _moreAsked = false;
+    _fillNext = true;
     return _feed.refresh(count: _firstCount);
   }
 
@@ -721,12 +796,80 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
       _autoFillFrom = -1;
     });
     if (page != _feed.page && _scroll.hasClients) _scroll.jumpTo(0);
+    _fillNext = true;
     unawaited(_feed.goToPage(page, size: capacity));
   }
 
   Future<void> _goToPage(int page) async {
+    _fillNext = true;
     if (_scroll.hasClients) _scroll.jumpTo(0);
     await _feed.goToPage(page, size: _currentPageSize);
+  }
+
+  /// The cards as they were built, per room and per card style: a rebuild
+  /// that only adds rooms under the ones on screen answers the same widget
+  /// instance, and an element handed the same widget does not build again.
+  /// (Each card otherwise re-reads its providers and lays its title and
+  /// chips out again — twenty or thirty cards on a tablet, on the very
+  /// frame the list comes to rest on.)
+  Map<String, _CachedCard> _cards = {};
+  Object? _cardEpoch;
+
+  Map<String, _CachedCard> _cardsFor(Object epoch) {
+    if (_cardEpoch != epoch) {
+      _cards = {};
+      _cardEpoch = epoch;
+    }
+    return _cards;
+  }
+
+  Widget _cardOf(
+    LiveRoom room, {
+    required List<LiveRoom> rooms,
+    required List<LiveRoom> playlist,
+    required double? coverWidth,
+    required Map<String, _CachedCard> cards,
+  }) {
+    final key = room.identityKey;
+    final cached = cards[key];
+    // A room the platform answered again (its title, its audience) comes as
+    // a new object: that card is built again.
+    if (cached != null && identical(cached.room, room) && cached.coverWidth == coverWidth) {
+      return cached.card;
+    }
+    final card = RoomGridCard(
+      key: ValueKey(key),
+      room: room,
+      sourceRooms: rooms,
+      coverWidth: coverWidth,
+      // The portrait fullscreen swipes through the feed's rooms as they are
+      // when the room opens (U.2b2), not the page the card was built on.
+      onOpen: () {
+        final current = _feed.rooms;
+        final opened = current.firstWhere((other) => other.identityKey == key, orElse: () => room);
+        unawaited(AppNavigator.toLiveRoomDetail(liveRoom: opened, playlist: current.isEmpty ? playlist : current));
+      },
+    );
+    cards[key] = _CachedCard(room: room, coverWidth: coverWidth, card: card);
+    return card;
+  }
+
+  /// The room indices for `findChildIndexCallback`, kept while the page it
+  /// describes is unchanged: every rebuild used to allocate the map for all
+  /// fetched rooms again.
+  ({int revision, int page, int size, bool desktop})? _indicesFor;
+  Map<Key, int>? _indices;
+
+  Map<Key, int> _indicesOf(
+    List<LiveRoom> rooms,
+    ({int revision, int page, int size, bool desktop}) page,
+  ) {
+    final cached = _indices;
+    if (cached != null && _indicesFor == page) return cached;
+    final indices = <Key, int>{for (var i = 0; i < rooms.length; i++) ValueKey(rooms[i].identityKey): i};
+    _indicesFor = page;
+    _indices = indices;
+    return indices;
   }
 
   void _setPageSize(int size) {
@@ -805,13 +948,19 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                 apply: _applyAutoCapacity,
               );
             }
-            // A rebuild that keeps most rooms (a room going off air, a
-            // platform's page replaced, the rank moving one) hands the
-            // element of a room that only moved to a new index its cover's
-            // provider instead of building it again: without the lookup the
-            // delegate builds every visible card afresh on each rebuild, and
-            // each of them re-subscribes its `CachedNetworkImage`.
-            final roomIndices = <Key, int>{for (var i = 0; i < rooms.length; i++) ValueKey(rooms[i].identityKey): i};
+            // The cards this build would hand out, kept per room and per
+            // style: the ones already on screen keep their element.
+            final cards = _cardsFor(
+              Object.hash(appearance, fontSizes, spacing, mainSpacing, geometry.itemWidth, prefix, _feed.platform, desktop),
+            );
+            // A room that only moved to a new index keeps its card's element,
+            // cover provider and text layout (the lookup answers its new
+            // index); the list of indices itself is kept between the rebuilds
+            // of one page.
+            final roomIndices = _indicesOf(
+              rooms,
+              (revision: _feed.revision, page: _feed.page, size: pageSize, desktop: desktop),
+            );
             // Back on a home tab after another one, the rooms are where
             // they were (A11.6).
             return KeepScrollPosition(
@@ -827,15 +976,12 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                     sliver: SliverGrid(
                       gridDelegate: geometry.delegate(spacing: spacing, mainSpacing: mainSpacing),
                       delegate: SliverChildBuilderDelegate(
-                        (context, index) => RoomGridCard(
-                          key: ValueKey(rooms[index].identityKey),
-                          room: rooms[index],
-                          sourceRooms: rooms,
+                        (context, index) => _cardOf(
+                          rooms[index],
+                          rooms: rooms,
+                          playlist: shown,
                           coverWidth: geometry.itemWidth,
-                          // The feed's rooms go along: the portrait fullscreen
-                          // swipes through them (U.2b2).
-                          onOpen: () =>
-                              unawaited(AppNavigator.toLiveRoomDetail(liveRoom: rooms[index], playlist: shown)),
+                          cards: cards,
                         ),
                         findChildIndexCallback: (key) => roomIndices[key],
                         // Nothing in a card asks to be kept alive, and each
@@ -875,7 +1021,12 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
               Positioned(
                 right: 16,
                 bottom: 16,
-                child: JumpButtons(controller: _scroll, heroTag: '$prefix-${_feed.platform}'),
+                // A layer of its own: the buttons appear and disappear near
+                // the end of a glide, and a card's own repaint (an audience
+                // count, a chip growing) must not take them along.
+                child: RepaintBoundary(
+                  child: JumpButtons(controller: _scroll, heroTag: '$prefix-${_feed.platform}'),
+                ),
               ),
           ],
         );

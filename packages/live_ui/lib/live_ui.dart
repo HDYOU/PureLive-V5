@@ -35,6 +35,7 @@ export 'src/widgets/avatar.dart';
 export 'src/widgets/card_dialog.dart';
 export 'src/widgets/color_picker.dart';
 export 'src/widgets/count_button.dart';
+export 'src/widgets/defer_while_scrolling.dart';
 export 'src/widgets/dialog_buttons_theme.dart';
 export 'src/widgets/dialog_keys.dart';
 export 'src/widgets/emote_text.dart';

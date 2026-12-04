@@ -185,7 +185,9 @@ void main() {
         expect(spring.mass, 1);
         expect(spring.damping, closeTo(2 * math.sqrt(spring.stiffness), 1e-9));
       }
-      expect(AppMotion.refreshSpring, same(AppMotion.panelSpring));
+      expect(settling(AppMotion.refreshSpring), closeTo(0.24, 0.005));
+      expect(AppMotion.refreshSpring.mass, 1);
+      expect(AppMotion.refreshSpring.damping, closeTo(2 * math.sqrt(AppMotion.refreshSpring.stiffness), 1e-9));
       // A period of 0.4 s.
       expect(2 * math.pi / math.sqrt(AppMotion.overscrollSpring.stiffness), closeTo(0.4, 0.005));
       expect(AppMotion.controlSpring.stiffness, 1400);

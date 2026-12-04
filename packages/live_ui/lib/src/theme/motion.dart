@@ -36,9 +36,12 @@ abstract final class AppMotion {
   static final SpringDescription panelSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 500);
 
   /// The pull-to-refresh header settling at its height, closing and a
-  /// refreshable list springing back from past its ends: [panelSpring]
-  /// (P02). 3.x used Flutter's default scroll spring, about 0.65 s.
-  static final SpringDescription refreshSpring = panelSpring;
+  /// refreshable list springing back from past its ends (P02). 3.x used
+  /// Flutter's default scroll spring, about 0.65 s; [panelSpring] was 0.30 s
+  /// and settles in 0.24 s here — the tail of a list's glide is spent at
+  /// sub-pixel speeds, and the sooner it is over the fewer frames of it the
+  /// eye sees as a stutter.
+  static final SpringDescription refreshSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 750);
 
   /// A drag of a panel ending at least this fast flings it open or shut:
   /// Flutter's bottom sheet and `Dismissible`. The panels 4.0 added used
