@@ -326,6 +326,14 @@ const Map<String, Object> newInV4 = {
    'enableImageProxy': false, // 00-mini-image-proxy: opt-in image CDN front
    'imageProxySites': <String, Object?>{}, // 00-mini-image-proxy: per-site provider
    'imageProxyGlobal': 'none', // 00-mini-image-proxy: global provider
+   'apiProxySites': <String>[], // 00-mini-image-proxy: api forward proxy sites
+   'apiProxyHost': 'proxy.moonchan.xyz',
+   'apiProxyPort': 443,
+   'apiProxyMode': 'moonchan',
+   'apiCfProxyHost': 'proxy.hyou.kdns.fr',
+   'socketProxySites': <String>[],
+   'socketCfProxyHost': 'proxy.hyou.kdns.fr',
+   'socketCfProxyPort': 443,
   'xiaohongshuAccountName': '', // E02.20: nickname tied to the stored cookie.
   'xiaohongshuCookieTag': '', // E02.20: SHA-256 of that cookie; no cookie stored here.
   'twitchLanguages': <String>[], // UPGRADES 8-3
@@ -501,9 +509,11 @@ const Map<String, (num?, num?)> ranges = {
   'autoSyncHoursInterval': (2, 72),
   'webdavAutoBackupHours': (1, 168), // J04.2
   'webdavAutoBackupKeep': (1, 100), // J04.2
-  'proxyPort': (1, 65535),
-  'appProxyPort': (1, 65535),
-  'window_width': (400, 16384),
+   'proxyPort': (1, 65535),
+   'appProxyPort': (1, 65535),
+   'apiProxyPort': (1, 65535),
+   'socketCfProxyPort': (1, 65535),
+   'window_width': (400, 16384),
   'window_height': (300, 16384),
   'windows_pip_width': (0, 16384),
   'windows_pip_height': (0, 16384),

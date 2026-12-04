@@ -276,7 +276,19 @@ DanmakuRegistry buildDanmakuRegistry(PlatformDeps deps, SiteRegistry sites) {
   final settings = deps.store.settings;
   final generic = danmakuHandshake();
   // Only the platforms on dart:io's handshake take the plain one (Q03.1).
-  SocketConnector? connector(String site) => genericDanmakuHandshakeSites.contains(site) ? generic : null;
+  SocketConnector? connector(String site) {
+    final inner = genericDanmakuHandshakeSites.contains(site) ? (generic ?? _defaultSocketConnector) : null;
+    if (inner == null) return null;
+    return socketProxyConnector(
+      inner,
+      site: site,
+      config: () => SocketProxyConfig(
+        sites: settings.get(Settings.socketProxySites).toSet(),
+        cfHost: settings.get(Settings.socketCfProxyHost),
+        port: settings.get(Settings.socketCfProxyPort),
+      ),
+    );
+  }
   final hub = DanmakuConnectionHub();
   final registry = DanmakuRegistry(
     {
@@ -385,6 +397,16 @@ SocketConnector? danmakuHandshake({bool plain = plainDanmakuUserAgent}) => plain
         plainUserAgent: true,
       )
     : null;
+
+/// The default dart:io WebSocket connector, used when no custom handshake
+/// is provided.
+Future<SocketChannel> _defaultSocketConnector(
+  Uri endpoint, {
+  required Map<String, String> headers,
+  required Iterable<String>? protocols,
+  required ProxyRoute route,
+  required Duration connectTimeout,
+}) => connectIoSocket(endpoint, headers: headers, protocols: protocols, route: route, connectTimeout: connectTimeout);
 
 /// Moves 3.x's per-broadcast follows to the streamer (M9
 /// `IdentityMigration`; UPGRADES 17-1, 23-1, Douyin room_id → web_rid):
