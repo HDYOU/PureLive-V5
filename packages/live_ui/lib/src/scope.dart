@@ -218,12 +218,13 @@ final class LiveUiStrings {
 /// image hosts refuse requests without the platform's Referer).
 typedef ImageHeadersResolver = Map<String, String>? Function(String url);
 
-/// The address an image loads through: the app rewrites [url] through its
-/// image CDN front (per-site, then the global fallback), reading the settings
-/// for each picture. [site] is the platform id when the caller knows it
-/// (a room card, the player); null lets the resolver infer it from the host.
-/// A resolver that answers [url] unchanged keeps the managed load path.
-typedef ImageUrlResolver = String? Function(String url, [String? site]);
+  /// The address an image loads through: the app rewrites [url] through its
+  /// image CDN front (per-site, then the global fallback), reading the settings
+  /// for each picture. [site] is the platform id when the caller knows it
+  /// (a room card, the player); null lets the resolver infer it from the host.
+  /// The cache key stays on [url], so proxy on/off share one entry.
+  /// A resolver that answers [url] unchanged keeps the managed load path.
+  typedef ImageUrlResolver = String? Function(String url, [String? site]);
 
 /// What the app tells the shared widgets (3.x read these from the settings
 /// singleton): words, the loading style, and how network images load.
@@ -263,20 +264,20 @@ final class LiveUiConfig {
   final LiveImageRequestFactory? imageRequestFactory;
 
   /// The address an image picture loads through (the app's image CDN front,
-  /// 3.x `networkImageProxy`); null keeps the picture's own address.
+  /// 3.x `networkImageProxy`); null keeps the picture's own address. The cache
+  /// key stays on the picture's own address, so a proxy rewrite does not split
+  /// the cache into two entries.
   final ImageUrlResolver? imageUrl;
 
   /// Bumped when the user clears the image cache, so cached entries are
   /// fetched again under a new key (`imageCacheEpoch`).
   final int imageCacheEpoch;
 
-  /// The cache key of [url]: the address it loads through (the result of
-  /// [imageUrl], or [url] without one), plus `#epoch` once the cache has been
-  /// cleared.
-  String imageCacheKey(String url, [String? site]) {
-    final rewritten = imageUrl?.call(url, site);
-    return imageCacheEpoch == 0 ? rewritten ?? url : '$url#$imageCacheEpoch';
-  }
+  /// The cache key of [url]: the picture's own address, plus `#epoch` once the
+  /// cache has been cleared. The CDN front rewrites the load address, but the
+  /// key stays on the original URL so proxy on/off share the same cache entry.
+  String imageCacheKey(String url, [String? site]) =>
+      imageCacheEpoch == 0 ? url : '$url#$imageCacheEpoch';
 
   /// The address an image picture loads `url` through: the result of
   /// [imageUrl], or `url` without one (for the cache manager of the danmaku
