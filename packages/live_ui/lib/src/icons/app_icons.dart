@@ -1377,6 +1377,32 @@ abstract final class AppIcons {
   /// The player's proxy (on the network page).
   static const IconData settingsStreamProxy = Remix.video_line;
 
+  // ---- settings: image / api / socket proxy (00-mini-image-proxy) ----
+
+  /// The image CDN front switch (a picture through a proxy globe).
+  static const IconData settingsImageProxy = Remix.global_line;
+
+  /// The image CDN front's per-site providers.
+  static const IconData settingsImageProxySites = Remix.code_line;
+
+  /// The API forward-proxy sites.
+  static const IconData settingsApiProxy = Remix.share_box_line;
+
+  /// The API forward-proxy host and port.
+  static const IconData settingsApiProxyHost = Remix.links_line;
+
+  /// The API forward-proxy mode.
+  static const IconData settingsApiProxyMode = Remix.swap_box_line;
+
+  /// The API Cloudflare Workers host.
+  static const IconData settingsApiProxyCfHost = Remix.cloud_line;
+
+  /// The danmaku socket proxy sites.
+  static const IconData settingsSocketProxy = Remix.discuss_line;
+
+  /// The danmaku socket proxy's Cloudflare Workers host.
+  static const IconData settingsSocketProxyHost = Remix.cloud_line;
+
   // ---- settings: data (3.x cache_data_settings_page.dart,
   // local_config_preveiw.dart; U.6e) ----
 
