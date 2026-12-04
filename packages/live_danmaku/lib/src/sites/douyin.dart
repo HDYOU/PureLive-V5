@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'dart:io' show gzip;
 import 'dart:isolate';
 import 'dart:math';
@@ -155,7 +156,7 @@ abstract final class DouyinDanmakuProtocol {
   static DouyinDanmakuFrame decode(List<int> frame, {required String roomId, Set<String>? methods}) {
     final ProtoMessage push;
     final ProtoMessage response;
-    final List<ProtoMessage> envelopes;
+    final List<_Envelope> envelopes;
     try {
       // The headers are read (and must be readable), then ignored.
       push = ProtoMessage.decode(frame)..messages(5);
@@ -164,7 +165,13 @@ abstract final class DouyinDanmakuProtocol {
           (push.string(6) ?? '').toLowerCase() == 'gzip' ||
           (payload.length >= 2 && payload[0] == 0x1F && payload[1] == 0x8B);
       response = ProtoMessage.decode(gzipped ? gzip.decode(payload) : payload);
-      envelopes = response.messages(1);
+      // Envelopes of methods that are not decoded are still validated and
+      // counted, but their payloads are never read as protobuf again.
+      envelopes = [
+        for (final field in response.fields)
+          if (field.number == 1 && field.wireType == ProtoMessage.lengthDelimitedType)
+            _readEnvelope(field.value as Uint8List, methods),
+      ];
       response.messages(7);
     } on FormatException catch (error) {
       return (ack: null, messages: const [], envelopes: 0, errors: [error]);
@@ -173,16 +180,16 @@ abstract final class DouyinDanmakuProtocol {
     final errors = <FormatException>[];
     for (final envelope in envelopes) {
       try {
-        final method = envelope.string(1) ?? '';
+        final method = envelope.method;
         if (methods != null && !methods.contains(method)) continue;
-        final payload = envelope.bytes(2) ?? Uint8List(0);
+        final payload = envelope.payload ?? Uint8List(0);
         if (method == 'WebcastRoomIntroMessage') {
           messages.addAll(_roomIntro(payload, roomId));
           continue;
         }
         final message = switch (method) {
-          'WebcastChatMessage' => _chat(payload, envelope.integer(3) ?? 0, roomId),
-          'WebcastGiftMessage' => _gift(payload, envelope.integer(3) ?? 0, roomId),
+          'WebcastChatMessage' => _chat(payload, envelope.messageId, roomId),
+          'WebcastGiftMessage' => _gift(payload, envelope.messageId, roomId),
           'WebcastRoomUserSeqMessage' => _online(payload),
           'WebcastRoomDataSyncMessage' => _broadcastInfo(payload, roomId),
           _ => null,
@@ -693,4 +700,43 @@ final class _DouyinFrameDecoder {
   const new(this.roomId);
   final String roomId;
   DouyinDanmakuFrame call(List<int> bytes) => DouyinDanmakuProtocol.decode(bytes, roomId: roomId);
+}
+
+/// The three fields of one `Message` envelope the decoder uses (`method 1`,
+/// `payload 2`, `msgId 3`), read without the field list of a whole
+/// [ProtoMessage]. A busy Douyin frame can carry a thousand envelopes of
+/// which only a few are chat (D04.3), so the other payloads are not retained.
+_Envelope _readEnvelope(Uint8List bytes, Set<String>? methods) {
+  var method = '';
+  var messageId = 0;
+  Uint8List? pending;
+  ProtoMessage.scan(bytes, (field) {
+    if (field.wireType == ProtoMessage.lengthDelimitedType) {
+      if (field.number == 1) {
+        method = utf8.decode(field.value as Uint8List, allowMalformed: true);
+      } else if (field.number == 2) {
+        pending = field.value as Uint8List;
+      }
+    } else if (field.number == 3 && field.wireType == ProtoMessage.varintType) {
+      messageId = field.value as int;
+    }
+  });
+  final wanted = _envelopePayloadMethods.contains(method) && (methods == null || methods.contains(method));
+  return _Envelope(method, wanted ? pending : null, messageId);
+}
+
+const Set<String> _envelopePayloadMethods = {
+  'WebcastChatMessage',
+  'WebcastGiftMessage',
+  'WebcastRoomUserSeqMessage',
+  'WebcastRoomDataSyncMessage',
+  'WebcastRoomIntroMessage',
+};
+
+final class _Envelope {
+  const new(this.method, this.payload, this.messageId);
+
+  final String method;
+  final Uint8List? payload;
+  final int messageId;
 }

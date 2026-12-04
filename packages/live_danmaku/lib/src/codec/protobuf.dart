@@ -30,14 +30,21 @@ final class ProtoMessage {
 
   /// Reads [bytes] one level deep.
   factory decode(List<int> bytes) {
-    final reader = _Reader(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
     final fields = <ProtoField>[];
+    scan(bytes, fields.add);
+    return ProtoMessage(fields);
+  }
+
+  /// Reads [bytes] one level deep and visits every field in wire order, with
+  /// the same validation as [ProtoMessage.decode], without building a field list first.
+  /// Useful when only a few fields of a large repeated message are needed.
+  static void scan(List<int> bytes, void Function(ProtoField field) visit) {
+    final reader = _Reader(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
     while (!reader.atEnd) {
       final (number, wireType) = reader.tag();
       if (wireType == _endGroup) throw const FormatException('Protobuf group end without a start');
-      fields.add((number: number, wireType: wireType, value: reader.value(number, wireType)));
+      visit((number: number, wireType: wireType, value: reader.value(number, wireType)));
     }
-    return ProtoMessage(fields);
   }
 
   /// Fields in wire order.

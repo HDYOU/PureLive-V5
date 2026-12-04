@@ -490,6 +490,19 @@ void main() {
       expect(() => ProtoMessage.decode(const [0x2B, 0x08, 0x01]), throwsFormatException, reason: 'no end');
     });
 
+    test('scan visits every field in wire order with the same validation as decode', () {
+      final visited = <(int, int, Object)>[];
+      ProtoMessage.scan(const [0x08, 0x01, 0x12, 0x02, 0x61, 0x62], (field) {
+        visited.add((field.number, field.wireType, field.value));
+      });
+      expect(visited, hasLength(2));
+      expect(visited[0].$1, 1);
+      expect(visited[0].$3, 1);
+      expect(visited[1].$1, 2);
+      expect(visited[1].$3 as Uint8List, [0x61, 0x62]);
+      expect(() => ProtoMessage.scan(const [0x0A, 0x05, 0x61], (field) {}), throwsFormatException);
+    });
+
     test("3.x's runtime: last value wins, other wire types are ignored, messages merge, bools read 32 bits", () {
       final bytes = [
         ...(ProtoWriter()
