@@ -5,6 +5,7 @@ import 'package:live_ui/src/icons/platform_logo.dart';
 import 'package:live_ui/src/scope.dart';
 import 'package:live_ui/src/theme/live_colors.dart';
 import 'package:live_ui/src/theme/live_theme.dart';
+import 'package:live_ui/src/theme/motion.dart';
 import 'package:live_ui/src/theme/text_styles.dart';
 import 'package:live_ui/src/theme/tv_colors.dart';
 import 'package:live_ui/src/widgets/avatar.dart';
@@ -271,6 +272,9 @@ final class _Parts {
       memCacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(240, 720),
       placeholder: (_) => coverPlaceholder(),
       error: (_) => coverPlaceholder(),
+      // A cover arriving where a grey block was: fading it in keeps the grid
+      // from blinking as its cells mount and decode.
+      fadeIn: AppMotion.coverFade,
     );
     final width = card.coverWidth;
     final cover = width != null

@@ -136,60 +136,6 @@ int pageFillCount({required double height, required double extent, required int 
 /// timer of its own.
 final Provider<DateTime Function()> roomClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
-/// At most this many grid cells mount their card in one frame; the rest show
-/// the card's skeleton and mount on the next frames.
-///
-/// Cells enter the list a row at a time — two to six of them on one frame,
-/// exactly where the list comes to rest. Each card reads four providers,
-/// subscribes a cover and lays its title and chips out; four at a time keeps
-/// that under a frame on a mid-range tablet, and the skeletons look like the
-/// cards arriving rather than a stutter.
-const int gridCellsPerFrame = 4;
-
-/// The grid's cache extent, in pixels: enough to build the next row before
-/// it enters the viewport, and few enough that a glide does not pay for rows
-/// it never reaches (a tablet's row is about 260 high, a phone's 200).
-const double gridCacheExtent = 150;
-
-/// The cells one frame may mount ([gridCellsPerFrame]); a cell over it shows
-/// the skeleton and asks again on the next frame.
-final class GridCellBudget {
-  /// A budget of [limit] cells a frame.
-  new({this.limit = gridCellsPerFrame});
-
-  /// The cells one frame may mount.
-  final int limit;
-
-  int _used = 0;
-  bool _resetScheduled = false;
-  final Set<VoidCallback> _waiting = {};
-
-  /// Uses one of the frame's cells; false when the frame is full, in which
-  /// case [again] runs on the next frame (the cell shows the skeleton now).
-  bool take(VoidCallback again) {
-    if (!_resetScheduled) {
-      _resetScheduled = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _resetScheduled = false;
-        _used = 0;
-        final waiting = _waiting.toList();
-        _waiting.clear();
-        // Draining the frame starts the next one: the denied cells mount
-        // there, four more each frame.
-        for (final wake in waiting) {
-          wake();
-        }
-      });
-    }
-    if (_used >= limit) {
-      _waiting.add(again);
-      return false;
-    }
-    _used++;
-    return true;
-  }
-}
-
 /// The card of [room] with the page's settings: opens the room on tap and
 /// the card dialog on long press or right click (U.4a). A live room with a
 /// start time says how long it is on air after the streamer, on every page
@@ -266,7 +212,12 @@ class _RoomGridCardState extends ConsumerState<RoomGridCard> {
       if (budget != null && !budget.take(() {
         if (mounted) setState(() {});
       })) {
-        return RoomCardSkeleton(appearance: watchCardAppearance(ref), dense: widget.dense);
+        return FadeSwitcher(
+          child: KeyedSubtree(
+            key: const ValueKey('grid-card-skeleton'),
+            child: RoomCardSkeleton(appearance: watchCardAppearance(ref), dense: widget.dense),
+          ),
+        );
       }
       _admitted = true;
     }
@@ -303,13 +254,17 @@ class _RoomGridCardState extends ConsumerState<RoomGridCard> {
         ),
       ),
     );
-    if (!bell) return card;
-    return Stack(
-      children: [
-        card,
-        const Positioned(top: 6, right: 6, child: IgnorePointer(child: RoomLiveAlertBell())),
-      ],
-    );
+    final content = bell
+        ? Stack(
+            children: [
+              card,
+              const Positioned(top: 6, right: 6, child: IgnorePointer(child: RoomLiveAlertBell())),
+            ],
+          )
+        : card;
+    // The card takes the skeleton's place with the cover's own fade: a grid
+    // that mounts four a frame would otherwise blink its cells in.
+    return FadeSwitcher(child: KeyedSubtree(key: const ValueKey('grid-card'), child: content));
   }
 }
 
@@ -1056,7 +1011,7 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                 physics: physics,
                 // The next row is built before it enters the viewport, and
                 // the rows a glide passes are not (gridCacheExtent).
-                scrollCacheExtent: const ScrollCacheExtent.pixels(gridCacheExtent),
+                scrollCacheExtent: gridScrollCacheExtent,
                 semanticChildCount: rooms.length,
                 slivers: [
                   SliverPadding(

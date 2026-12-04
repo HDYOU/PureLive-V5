@@ -4,7 +4,6 @@ import 'package:live_core/live_core.dart';
 import 'package:live_net/live_net.dart';
 import 'package:live_ui/live_ui.dart';
 import 'package:pure_live/shared/rooms/room_feed.dart';
-import 'package:pure_live/shared/rooms/room_grid.dart';
 
 /// A cell that mounts its card inside the frame's budget, as `RoomGridCard`
 /// does.

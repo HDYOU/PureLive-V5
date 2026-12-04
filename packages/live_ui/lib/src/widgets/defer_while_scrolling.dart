@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:live_ui/src/widgets/fade_switcher.dart';
 
 /// Shows [placeholder] until the enclosing scrollable comes to rest, then
 /// [child].
@@ -57,5 +58,10 @@ class _DeferWhileScrollingState extends State<DeferWhileScrolling> {
   }
 
   @override
-  Widget build(BuildContext context) => _showing ? widget.child : widget.placeholder;
+  Widget build(BuildContext context) => FadeSwitcher(
+    child: KeyedSubtree(
+      key: ValueKey(_showing),
+      child: _showing ? widget.child : widget.placeholder,
+    ),
+  );
 }

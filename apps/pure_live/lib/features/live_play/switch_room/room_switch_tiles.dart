@@ -221,6 +221,7 @@ class _Cover extends StatelessWidget {
             url: data.cover,
             placeholder: placeholder,
             error: placeholder,
+            fadeIn: AppMotion.coverFade,
             memCacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 720),
           ),
         if (data.state == RoomSwitchState.offline)

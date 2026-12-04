@@ -589,6 +589,7 @@ class _RoomSwitchPanelState extends ConsumerState<RoomSwitchPanel> {
             key: const ValueKey('switch-grid'),
             controller: _scroll,
             physics: const PureLiveScrollPhysics(),
+            scrollCacheExtent: gridScrollCacheExtent,
             semanticChildCount: rooms.length,
             slivers: [
               SliverPadding(

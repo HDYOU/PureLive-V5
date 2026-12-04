@@ -392,6 +392,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
           builder: (context, physics) => CustomScrollView(
             key: const ValueKey('history-grid'),
             physics: physics,
+            scrollCacheExtent: gridScrollCacheExtent,
             slivers: [
               for (final (section, sectionRooms) in sections) ...[
                 SliverToBoxAdapter(
@@ -416,6 +417,9 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                         data: policy.cardOf(room),
                         appearance: appearance,
                         coverWidth: geometry.itemWidth,
+                        // The section's covers decode once the list rests, as
+                        // in the other grids.
+                        deferCover: true,
                         // The history mixes platforms: an automatic badge shows (U.4a c2).
                         mixedPlatforms: mixed,
                         followed: followed.contains(room.identityKey),

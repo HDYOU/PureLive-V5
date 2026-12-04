@@ -704,6 +704,7 @@ class _FollowGridState extends ConsumerState<_FollowGrid> {
                 return GridView.builder(
                   key: PageStorageKey('favorite-rows-${widget.platform}'),
                   controller: _scroll,
+                  scrollCacheExtent: gridScrollCacheExtent,
                   padding: const EdgeInsets.all(roomGridPadding).withGlassBar(context),
                   physics: physics,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

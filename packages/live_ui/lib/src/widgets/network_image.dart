@@ -19,6 +19,7 @@ class LiveNetworkImage extends StatefulWidget {
     this.imageBuilder,
     this.fit = BoxFit.cover,
     this.filterQuality = FilterQuality.low,
+    this.fadeIn = Duration.zero,
     super.key,
   });
 
@@ -47,6 +48,11 @@ class LiveNetworkImage extends StatefulWidget {
   /// How the decoded picture is scaled to the box (a tiny decode drawn
   /// large with [FilterQuality.medium] reads as a soft blur).
   final FilterQuality filterQuality;
+
+  /// How long the decoded picture takes to fade in over its placeholder.
+  /// Covers ask for `AppMotion.coverFade`; everything else keeps its old
+  /// instant swap.
+  final Duration fadeIn;
 
   @override
   State<LiveNetworkImage> createState() => _LiveNetworkImageState();
@@ -230,7 +236,7 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
       memCacheHeight: widget.memCacheHeight,
       imageBuilder: widget.imageBuilder,
       filterQuality: widget.filterQuality,
-      fadeInDuration: Duration.zero,
+      fadeInDuration: widget.fadeIn,
       fadeOutDuration: Duration.zero,
       useOldImageOnUrlChange: true,
       placeholder: (context, _) => widget.placeholder(context),

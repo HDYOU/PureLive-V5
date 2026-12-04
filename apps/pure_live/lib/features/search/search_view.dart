@@ -87,6 +87,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
   final TextEditingController _text = TextEditingController();
   final FocusNode _focus = FocusNode();
   final ScrollController _scroll = createPureLiveScrollController();
+
+  /// The room results mount four cards a frame, as the other grids do.
+  final GridCellBudget _budget = GridCellBudget();
   final List<StreamSubscription<Object>> _subscriptions = [];
   bool _preferRealOnline = false;
   Set<String> _realOnline = const {};
@@ -404,6 +407,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
               key: const ValueKey('search-content'),
               controller: _scroll,
               physics: const PureLiveScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+              scrollCacheExtent: gridScrollCacheExtent,
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
                 SliverFloatingHeader(
@@ -563,6 +567,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                 key: ValueKey('room-${room.identityKey}'),
                 room: room,
                 sourceRooms: rooms,
+                budget: _budget,
                 coverWidth: geometry.itemWidth,
                 // "All" mixes platforms: the badge shows which (c14, U.4a c2).
                 mixedPlatforms: _model.selected == 0,

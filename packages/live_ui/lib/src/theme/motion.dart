@@ -35,6 +35,11 @@ abstract final class AppMotion {
   /// fling. It settles in about 0.3 s.
   static final SpringDescription panelSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 500);
 
+  /// A cover or a cell fading in where there was a placeholder: the grids
+  /// mount four cells a frame and decode their covers at rest, and without a
+  /// fade the swap reads as a blink.
+  static const Duration coverFade = Duration(milliseconds: 180);
+
   /// The pull-to-refresh header settling at its height, closing and a
   /// refreshable list springing back from past its ends (P02). 3.x used
   /// Flutter's default scroll spring, about 0.65 s; [panelSpring] was 0.30 s
