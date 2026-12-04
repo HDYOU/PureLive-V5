@@ -123,6 +123,7 @@ final class _Layer {
     EmoteTable emotes = EmoteTable.empty,
     EdgeInsets giftClearance = EdgeInsets.zero,
     Color? color,
+    Color? Function(LiveMessage message)? markedUserColor,
     Key? boundaryKey,
   }) => tester.pumpWidget(
     Directionality(
@@ -146,6 +147,7 @@ final class _Layer {
               emotes: emotes,
               giftClearance: giftClearance,
               color: color,
+              markedUserColor: markedUserColor,
             ),
           ),
         ),
@@ -1145,6 +1147,97 @@ void main() {
 
     test('the frame: thicker for a precious gift, so the tiers differ without their colour', () {
       expect(giftFrameWidth(LiveGiftTier.precious), greaterThan(giftFrameWidth(LiveGiftTier.valuable)));
+    });
+  });
+
+  group('A08.14: the counters that decide whether anything enters', () {
+    testWidgets('a retraction that empties the waiting queue does not stop the next ones entering', (tester) async {
+      final previous = AppImageCache.manager;
+      addTearDown(() => AppImageCache.manager = previous);
+      final service = _BlockedImageService(_animatedGif);
+      AppImageCache.manager = CacheManager(
+        Config(
+          'unready-retract',
+          repo: NonStoringObjectProvider(),
+          fileSystem: MemoryCacheSystem(),
+          fileService: service,
+        ),
+      );
+      const url = 'https://emotes.example/blocked.gif';
+      final layer = _Layer(tester);
+      try {
+        await layer.pump(emotes: EmoteTable.of(const {'[wait]': (asset: '', url: url)}));
+        final blocked = _chat('好[wait]', id: 'b1');
+        layer.messages.add(blocked);
+        await tester.pump();
+        expect(layer.state.pendingCount, 1);
+        expect(layer.state.rectOf(blocked), isNull);
+        layer.retractions.add(const LiveRetraction.message('b1'));
+        await tester.pump();
+        expect(layer.state.pendingCount, 0);
+        final next = _chat('撤回之后来的');
+        layer.messages.add(next);
+        await tester.pump();
+        await layer.run(60, 0.1);
+        expect(layer.state.rectOf(next), isNotNull, reason: 'one unready left counted blocks every entry for good');
+        service.released.complete();
+      } finally {
+        await layer.close();
+        await tester.pump(const Duration(seconds: 11));
+      }
+    });
+
+    testWidgets('pausing empties the waiting queue; playing again still lets the next one in', (tester) async {
+      final previous = AppImageCache.manager;
+      addTearDown(() => AppImageCache.manager = previous);
+      final service = _BlockedImageService(_animatedGif);
+      AppImageCache.manager = CacheManager(
+        Config(
+          'unready-pause',
+          repo: NonStoringObjectProvider(),
+          fileSystem: MemoryCacheSystem(),
+          fileService: service,
+        ),
+      );
+      const url = 'https://emotes.example/blocked.gif';
+      final layer = _Layer(tester);
+      try {
+        await layer.pump(emotes: EmoteTable.of(const {'[wait]': (asset: '', url: url)}));
+        layer.messages.add(_chat('好[wait]'));
+        await tester.pump();
+        expect(layer.state.pendingCount, 1);
+        await layer.pump(running: false);
+        expect(layer.state.pendingCount, 0);
+        await layer.pump();
+        final next = _chat('继续播放之后来的');
+        layer.messages.add(next);
+        await tester.pump();
+        await layer.run(60, 0.1);
+        expect(layer.state.rectOf(next), isNotNull, reason: 'the pause dropped its unready count too');
+        service.released.complete();
+      } finally {
+        await layer.close();
+        await tester.pump(const Duration(seconds: 11));
+      }
+    });
+
+    testWidgets('the marked user is looked up once per message, not once per use', (tester) async {
+      var calls = 0;
+      final layer = _Layer(tester);
+      try {
+        await layer.pump(
+          markedUserColor: (message) {
+            calls++;
+            return const Color(0xFF00FF00);
+          },
+        );
+        layer.messages.add(_chat('标记的用户'));
+        await tester.pump();
+        expect(calls, 1, reason: 'the star and the ink share the one lookup');
+        expect(layer.state.lastTextStyle!.color, const Color(0xFF00FF00));
+      } finally {
+        await layer.close();
+      }
     });
   });
 
