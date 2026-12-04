@@ -560,15 +560,63 @@ class _ChatListState extends ConsumerState<ChatList> {
         ?hint,
         Expanded(
           key: const ValueKey('live-play-chat-body'),
-          child: ValueListenableBuilder<List<ChatLine>>(
-            valueListenable: _shown,
-            builder: (context, lines, _) =>
-                _content(style, lines, names: names, yuan: yuan, sizing: sizing, marks: marks),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: ValueListenableBuilder<List<ChatLine>>(
+                  valueListenable: _shown,
+                  builder: (context, lines, _) =>
+                      _content(style, lines, names: names, yuan: yuan, sizing: sizing, marks: marks),
+                ),
+              ),
+              // Beside the list rather than inside it: a batch of lines
+              // rebuilds and repaints the list, and the button (a layer of
+              // its own) is left alone; the count alone updates it.
+              if (!_following)
+                Positioned(
+                  right: 12 + widget.buttonInset,
+                  bottom: 12,
+                  child: ValueListenableBuilder<List<ChatLine>>(
+                    valueListenable: _shown,
+                    builder: (context, lines, button) =>
+                        _showsList(lines) ? (button ?? const SizedBox.shrink()) : const SizedBox.shrink(),
+                    child: _newMessages(Theme.of(context).colorScheme),
+                  ),
+                ),
+            ],
           ),
         ),
       ],
     );
   }
+
+  /// Whether [lines] leave the list itself on screen; only then is the way
+  /// back to its bottom worth offering (the empty states replace it).
+  bool _showsList(List<ChatLine> lines) =>
+      lines.any((line) => line.kind != ChatLineKind.system) || _emptyState(lines) == null;
+
+  /// "N 条新弹幕" / "回到底部", the way back to the newest line.
+  Widget _newMessages(ColorScheme scheme) => RepaintBoundary(
+    // Its own layer, and its own text: the count changes with every batch of
+    // lines while nothing else about the button does.
+    key: const ValueKey('live-play-new-messages-paint'),
+    child: FilledButton.icon(
+      key: const ValueKey('live-play-new-messages'),
+      style: FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        backgroundColor: scheme.primary,
+        foregroundColor: scheme.onPrimary,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      icon: const Icon(AppIcons.newMessages, size: 18),
+      label: ValueListenableBuilder<int>(
+        valueListenable: _unseen,
+        builder: (context, unseen, _) =>
+            Text(unseen > 0 ? i18n('danmaku_new_messages', args: {'count': '$unseen'}) : i18n('scroll_to_bottom')),
+      ),
+      onPressed: _toBottom,
+    ),
+  );
 
   Widget _content(
     ChatListStyle style,
@@ -585,75 +633,48 @@ class _ChatListState extends ConsumerState<ChatList> {
       if (empty != null) return empty;
     }
     final count = lines.length;
-    final scheme = Theme.of(context).colorScheme;
     final controller = widget.controller;
     final room = GiftLineRoom(platform: controller.site.id, streamer: controller.room.nick);
     return Listener(
       onPointerDown: (_) => widget.onTouched?.call(),
-      child: Stack(
-        children: [
-          NotificationListener<ScrollNotification>(
-            onNotification: _onScrollNotification,
-            // Its own layer: a line coming in repaints this list, not the
-            // picture, the flying danmaku and the strip above it.
-            child: RepaintBoundary(
-              key: const ValueKey('live-play-chat-paint'),
-              child: ListView.builder(
-                key: const ValueKey('live-play-chat'),
-                controller: _scroll,
-                // B08: the newest line is index 0 at the bottom; new lines
-                // come in under the others without a jump.
-                reverse: true,
-                // No line off screen is worth building or laying out: the
-                // default 250 px built four to eight lines nobody saw.
-                scrollCacheExtent: const ScrollCacheExtent.pixels(0),
-                padding: EdgeInsets.symmetric(horizontal: style == ChatListStyle.card ? 6 : 16, vertical: 6),
-                itemCount: count,
-                // Nothing in a line is worth keeping off screen, and the
-                // keep-alive wrappers were built again for every line on
-                // every new batch (3.x turned them off too).
-                addAutomaticKeepAlives: false,
-                // A line keeps its element when lines come in under it.
-                findChildIndexCallback: (key) {
-                  if (key is! ValueKey<int>) return null;
-                  final at = _indexOfId(lines, key.value);
-                  return at < 0 ? null : count - 1 - at;
-                },
-                itemBuilder: (context, index) => _view(
-                  lines[count - 1 - index],
-                  style,
-                  names: names,
-                  room: room,
-                  yuan: yuan,
-                  sizing: sizing,
-                  marks: marks,
-                ),
-              ),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        // Its own layer: a line coming in repaints this list, not the
+        // picture, the flying danmaku and the strip above it.
+        child: RepaintBoundary(
+          key: const ValueKey('live-play-chat-paint'),
+          child: ListView.builder(
+            key: const ValueKey('live-play-chat'),
+            controller: _scroll,
+            // B08: the newest line is index 0 at the bottom; new lines
+            // come in under the others without a jump.
+            reverse: true,
+            // No line off screen is worth building or laying out: the
+            // default 250 px built four to eight lines nobody saw.
+            scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+            padding: EdgeInsets.symmetric(horizontal: style == ChatListStyle.card ? 6 : 16, vertical: 6),
+            itemCount: count,
+            // Nothing in a line is worth keeping off screen, and the
+            // keep-alive wrappers were built again for every line on
+            // every new batch (3.x turned them off too).
+            addAutomaticKeepAlives: false,
+            // A line keeps its element when lines come in under it.
+            findChildIndexCallback: (key) {
+              if (key is! ValueKey<int>) return null;
+              final at = _indexOfId(lines, key.value);
+              return at < 0 ? null : count - 1 - at;
+            },
+            itemBuilder: (context, index) => _view(
+              lines[count - 1 - index],
+              style,
+              names: names,
+              room: room,
+              yuan: yuan,
+              sizing: sizing,
+              marks: marks,
             ),
           ),
-          if (!_following)
-            Positioned(
-              right: 12 + widget.buttonInset,
-              bottom: 12,
-              child: FilledButton.icon(
-                key: const ValueKey('live-play-new-messages'),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  backgroundColor: scheme.primary,
-                  foregroundColor: scheme.onPrimary,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                icon: const Icon(AppIcons.newMessages, size: 18),
-                label: ValueListenableBuilder<int>(
-                  valueListenable: _unseen,
-                  builder: (context, unseen, _) => Text(
-                    unseen > 0 ? i18n('danmaku_new_messages', args: {'count': '$unseen'}) : i18n('scroll_to_bottom'),
-                  ),
-                ),
-                onPressed: _toBottom,
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }

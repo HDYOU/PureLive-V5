@@ -160,6 +160,44 @@ void main() {
     await _close(tester, room);
   });
 
+  testWidgets('held: the way back to the bottom is a layer of its own, and the lines leave it alone', (tester) async {
+    final room = await _pump(tester);
+    _chat(room.danmaku, 60);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.drag(find.byKey(const ValueKey('live-play-chat')), const Offset(0, 300));
+    for (var f = 0; f < 3; f++) {
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    const button = ValueKey('live-play-new-messages');
+    expect(find.byKey(button), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-play-new-messages-paint')), findsOneWidget, reason: 'its own layer');
+    var buttonBuilds = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget.key == button) buttonBuilds++;
+    };
+    try {
+      for (var f = 0; f < 20; f++) {
+        _chat(room.danmaku, 3);
+        await tester.pump(const Duration(microseconds: 16667));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    // Only its words move: the button itself keeps its build (and the count
+    // in it is what the lines change).
+    expect(buttonBuilds, 0, reason: 'a batch of lines rebuilds the list, not the button');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.descendant(of: find.byKey(button), matching: find.byType(Text)), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(button), matching: find.textContaining('条新弹幕')),
+      findsOneWidget,
+      reason: 'the count still comes in',
+    );
+    await _close(tester, room);
+  });
+
   testWidgets('another tab: the list keeps its lines, not its rebuilds', (tester) async {
     final room = await _pump(tester, size: const Size(1280, 800));
     await tester.tap(find.byType(Tab).at(2));
