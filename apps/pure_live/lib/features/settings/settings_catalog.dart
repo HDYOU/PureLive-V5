@@ -1918,11 +1918,84 @@ List<SettingsEntry> _build() {
       'player_proxy',
       'enable_player_proxy',
       (context, entry) => ProxyEditorTile(entry: entry, proxy: ProxySettings.player),
-      desc: 'enable_player_proxy_desc',
-      settings: [Settings.enableProxy, Settings.proxyHost, Settings.proxyPort],
-      keywords: ['代理', 'proxy', 'HTTP'],
-    )
-    // The custom receiver page also participates in the settings search.
+       desc: 'enable_player_proxy_desc',
+       settings: [Settings.enableProxy, Settings.proxyHost, Settings.proxyPort],
+       keywords: ['代理', 'proxy', 'HTTP'],
+     )
+     // Image CDN proxy (00-mini-image-proxy): rewrite image hosts to a
+     // reachable CDN per platform; off by default.
+     ..group = 'image_proxy_group_title'
+     ..add(
+       'image_proxy',
+       'image_proxy_title',
+       (context, entry) => ImageProxyTile(entry: entry),
+       desc: 'image_proxy_desc',
+       settings: [Settings.enableImageProxy, Settings.imageProxySites, Settings.imageProxyGlobal],
+       keywords: ['图片', '代理', 'CDN', 'image'],
+     )
+     ..add(
+       'image_proxy_sites',
+       'image_proxy_sites_title',
+       (context, entry) => ImageProxySitesTile(entry: entry),
+       desc: 'image_proxy_sites_desc',
+       settings: [Settings.imageProxySites, Settings.imageProxyGlobal],
+       keywords: ['图片', '代理', 'CDN', 'image', '站点'],
+     )
+     // API forward proxy (00-mini-image-proxy): send API requests through a
+     // forwarder; off by default.
+     ..group = 'api_proxy_group_title'
+     ..add(
+       'api_proxy_sites',
+       'api_proxy_sites_title',
+       (context, entry) => ApiProxySitesTile(entry: entry),
+       desc: 'api_proxy_sites_desc',
+       settings: [Settings.apiProxySites],
+       keywords: ['API', '代理', '接口'],
+     )
+     ..add(
+       'api_proxy_mode',
+       'api_proxy_mode_title',
+       (context, entry) => ApiProxyModeTile(entry: entry),
+       desc: 'api_proxy_mode_desc',
+       settings: [Settings.apiProxyMode, Settings.apiCfProxyHost],
+       keywords: ['API', '代理', '模式'],
+     )
+     ..add(
+       'api_proxy_host',
+       'api_proxy_host_title',
+       (context, entry) => ApiProxyHostTile(entry: entry),
+       desc: 'api_proxy_host_desc',
+       settings: [Settings.apiProxyHost, Settings.apiProxyPort],
+       keywords: ['API', '代理', '地址'],
+     )
+     ..add(
+       'api_cf_proxy_host',
+       'api_cf_proxy_host_title',
+       (context, entry) => ApiCfProxyHostTile(entry: entry),
+       desc: 'api_cf_proxy_host_desc',
+       settings: [Settings.apiCfProxyHost],
+       keywords: ['API', '代理', 'cloudflare'],
+     )
+     // Danmaku socket proxy (00-mini-image-proxy): forward the danmaku
+     // socket through a proxy; off by default.
+     ..group = 'socket_proxy_group_title'
+     ..add(
+       'socket_proxy_sites',
+       'socket_proxy_sites_title',
+       (context, entry) => SocketProxySitesTile(entry: entry),
+       desc: 'socket_proxy_sites_desc',
+       settings: [Settings.socketProxySites],
+       keywords: ['弹幕', '代理', 'socket'],
+     )
+     ..add(
+       'socket_cf_proxy_host',
+       'socket_cf_proxy_host_title',
+       (context, entry) => SocketCfProxyHostTile(entry: entry),
+       desc: 'socket_cf_proxy_host_desc',
+       settings: [Settings.socketCfProxyHost, Settings.socketCfProxyPort],
+       keywords: ['弹幕', '代理', 'cloudflare'],
+     )
+     // The custom receiver page also participates in the settings search.
     ..section = SettingsSection.playbackRemote
     ..group = '_remote_control'
     ..link(
