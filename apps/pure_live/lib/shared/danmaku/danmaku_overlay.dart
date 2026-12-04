@@ -254,7 +254,7 @@ abstract interface class DanmakuHitTarget {
 
 /// Canvas presentation and hit testing of the horizontal flying layer.
 class DanmakuOverlayState extends State<DanmakuOverlay>
-    with SingleTickerProviderStateMixin
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver
     implements DanmakuHitTarget {
   /// 3.x's waiting line: at most 120 messages, none older than 5 s.
   static const int maxPending = 120;
@@ -353,6 +353,18 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   bool _ticked = false;
   Duration _step = Duration.zero;
   bool _repeated = false;
+
+  /// The frame before this one came so much earlier that the gap is a stall,
+  /// not a step (a window that lost focus, an engine that stopped drawing).
+  bool _stalled = false;
+
+  /// The gap after which a frame is a stall: twice the idle wake, and never
+  /// below three painted intervals (a low cap paints slowly on purpose).
+  Duration get _stallAfter => Duration(
+    microseconds: idlePeriod.inMicroseconds * 2 > (_interval * 3).round()
+        ? idlePeriod.inMicroseconds * 2
+        : (_interval * 3).round(),
+  );
   int _paints = 0;
   int _records = 0;
   TextStyle? _lastStyle;
@@ -453,7 +465,20 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _listen();
+  }
+
+  /// A window that comes back has to be drawn again whatever the gate says:
+  /// the layer's last raster may still be on screen (the trail a focus loss
+  /// leaves over a picture that kept playing).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    _paintedAt = null;
+    _paintedSize = null;
+    _frame.value++;
+    _wake();
   }
 
   @override
@@ -678,6 +703,16 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         _repeated = false;
         if (_step > Duration.zero && delta > _step) delta = _step;
       }
+      // A frame this late is not a step of the animation but a stall: the
+      // window lost focus, or the engine stopped drawing. Counting the gap
+      // would move every danmaku off the screen in a single step (the trail
+      // a focus loss leaves), and expire the whole waiting line at once.
+      // The clocks run on from where the last frame left them, as when the
+      // picture pauses.
+      if (delta > _stallAfter) {
+        _stalled = true;
+        delta = Duration.zero;
+      }
       if (delta > Duration.zero) _step = delta;
     }
     if (!widget.held) {
@@ -713,11 +748,16 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (changed) _lanesStale = true;
     if (!widget.held && !_size.isEmpty) changed = _enter() || changed;
     final moving = _moving;
+    // The frame after a stall paints whatever the gate says: the layer's last
+    // raster may still be on screen (a focus loss leaves it there), and only
+    // a paint clears it.
+    final stalled = _stalled;
+    _stalled = false;
     final painted = _paintedAt;
     final due = painted == null || (elapsed - painted).inMicroseconds >= _interval - _period / 2;
     // Standing danmaku paint the same picture: only a message entering,
     // expiring or leaving, or a new layout, needs a frame.
-    if (changed || _paintedSize != _size || (moving && due)) {
+    if (stalled || changed || _paintedSize != _size || (moving && due)) {
       _paintedAt = elapsed;
       _paintedSize = _size;
       _frame.value++;
@@ -1221,6 +1261,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _idle?.cancel();
     _ticker.dispose();
     unawaited(_messages?.cancel());

@@ -742,7 +742,9 @@ void main() {
       await tester.pump();
     }
     expect(layer.state.rectOf(message), isNotNull);
-    await tester.pump(const Duration(seconds: 1));
+    // One second of display frames, not one frame a second later: a gap
+    // that size is a stall now, and the clocks pause through it (D04.6).
+    await layer.run(60, 1);
     expect(await _colourAt(tester, boundary, layer.rect(message).center), 0x0000ff);
     expect(layer.state.emoteResources['frames'], 2);
     await layer.close();
@@ -1326,6 +1328,49 @@ void main() {
         await layer.run(60, 0.1);
         expect(tester.takeException(), isNull, reason: 'a freed picture must not reach the canvas');
         expect(layer.state.flyingCount, greaterThan(20));
+      } finally {
+        await layer.close();
+      }
+    });
+  });
+
+  group('D04.6: a window that loses focus', () {
+    testWidgets('a frame this late is a stall: the clocks pause instead of leaping', (tester) async {
+      final layer = _Layer(tester);
+      try {
+        await layer.pump();
+        final message = _chat('窗口失焦');
+        layer.messages.add(message);
+        await tester.pump();
+        await layer.run(60, 0.1);
+        final before = layer.rect(message);
+        final paints = layer.state.paintCount;
+        // The engine draws nothing for two seconds (an unfocused window), then
+        // one frame comes: 120 px/s would carry it 240 px to the right.
+        await tester.pump(const Duration(seconds: 2));
+        final after = layer.rect(message);
+        expect(after, isNotNull, reason: 'the two seconds did not expire it');
+        expect((after.left - before.left).abs(), lessThan(4), reason: 'the gap is not a step of the animation');
+        expect(layer.state.paintCount, greaterThan(paints), reason: 'the frame after the stall paints');
+      } finally {
+        await layer.close();
+      }
+    });
+
+    testWidgets('a window that comes back is painted again, whatever the gate says', (tester) async {
+      final layer = _Layer(tester);
+      try {
+        await layer.pump();
+        layer.messages.add(_flyingGift('礼物 x1', tier: LiveGiftTier.precious));
+        await tester.pump();
+        await layer.run(60, 0.2);
+        final paints = layer.state.paintCount;
+        // Only a standing gift is left: nothing moves, nothing enters, so the
+        // gate alone would keep the last raster — the trail a focus loss leaves.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(layer.state.paintCount, paints + 1, reason: 'coming back paints once');
       } finally {
         await layer.close();
       }
