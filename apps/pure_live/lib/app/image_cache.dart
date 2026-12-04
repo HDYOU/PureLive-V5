@@ -6,7 +6,6 @@ import 'package:live_store/live_store.dart';
 import 'package:live_ui/live_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:pure_live/app/image_downloads.dart';
-import 'package:pure_live/shared/images.dart';
 
 /// The platform name image requests are routed under
 /// ([ProxyPolicy.routeFor]); the app proxy does not tell platforms apart.
@@ -22,22 +21,16 @@ const String appImageCacheKey = 'pureLiveImages';
 /// `IOFileSystem` layout).
 Directory appImageCacheFolder(Directory temporary) => Directory(p.join(temporary.path, appImageCacheKey));
 
-/// Rewrites [url] through the user's image CDN front (per-site, then the
-/// global fallback) from [settings]; the original URL when the proxy switch
-/// is off or no provider is set.
-String proxyedImageUrl(SettingsStore settings, String url) => imageProxyUrl(settings, url);
-
 /// flutter_cache_manager's download service (3.x
 /// `CustomImageCacheManager._createManager`): on an isolate of its own
-/// (R01.3), through the app proxy of [proxy] and, when enabled, the user's
-/// image CDN front of [settings], read for each image so a changed setting
-/// applies to the next one; idle connections close after 30 s. The
-/// directive is [ProxyRoute.directive] as is: Android resolves anything
+/// (R01.3), through the app proxy of [proxy]; idle connections close after
+/// 30 s. The image CDN front is applied at the widget layer via
+/// `LiveUiConfig.imageUrl` so the disk key and the loaded address agree.
+/// The directive is [ProxyRoute.directive] as is: Android resolves anything
 /// else in it as a host name.
 FileService imageFileService(ProxyPolicy proxy, SettingsStore settings) =>
     IsolateImageFileService(
       directiveFor: (url) => proxy.routeFor(imageProxySite, url).directive,
-      urlFor: (raw) => proxyedImageUrl(settings, raw),
     );
 
 /// The image cache's rules (3.x): 30 minutes before a file is asked for
