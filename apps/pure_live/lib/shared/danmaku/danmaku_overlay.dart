@@ -280,7 +280,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   final List<_Flying> _items = [];
   final Queue<_Waiting> _pending = Queue();
   final ValueNotifier<int> _frame = ValueNotifier(0);
-  final _Pictures _pictures = _Pictures(96);
+  final _Pictures _pictures = _Pictures(hot: 96, cold: 32);
   late final _EmoteImages _images = _EmoteImages(() => scheduleMicrotask(_imagesSettled));
 
   /// One display refresh and the painted interval, in microseconds: a frame
@@ -1387,29 +1387,63 @@ final class _Rendered {
   }
 }
 
-/// The recorded messages, the most recently used kept (3.x
-/// `pictureCacheMaxSize` 96).
+/// The recorded messages, in two generations: [hot] holds the ones used
+/// most recently (3.x `pictureCacheMaxSize` 96) and [cold] the ones demoted
+/// from it. A message back again is taken from either and put at the front
+/// of [hot], so a burst of never-seen messages has to push [hot] down and
+/// [cold] out before the messages drawn again and again lose their recording.
 final class _Pictures {
-  new(this.capacity);
+  new({required this.hot, required this.cold});
 
-  final int capacity;
-  final LinkedHashMap<Object, _Rendered> _map = LinkedHashMap();
+  /// How many recently used ones are kept.
+  final int hot;
+
+  /// How many demoted ones still get a look-in (`hot` + `cold` is the most
+  /// pictures held).
+  final int cold;
+
+  final LinkedHashMap<Object, _Rendered> _hot = LinkedHashMap();
+  final LinkedHashMap<Object, _Rendered> _cold = LinkedHashMap();
 
   _Rendered take(Object key, _Rendered Function() record) {
-    final rendered = _map.remove(key) ?? record();
-    _map[key] = rendered;
-    rendered._users++;
-    while (_map.length > capacity) {
-      _map.remove(_map.keys.first)!.evict();
+    var rendered = _hot.remove(key);
+    if (rendered == null) {
+      rendered = _cold.remove(key) ?? record();
+      _hot[key] = rendered;
+      while (_hot.length > hot) {
+        final oldest = _hot.keys.first;
+        _cold[oldest] = _hot.remove(oldest)!;
+        _trimCold();
+      }
+    } else {
+      _hot[key] = rendered;
     }
+    rendered._users++;
     return rendered;
   }
 
+  void _trimCold() {
+    while (_cold.length > cold) {
+      // The ones still on the screen are being drawn this second: record one
+      // of them again and that is a picture more, not one less.
+      Object? victim;
+      for (final key in _cold.keys) {
+        if (_cold[key]!._users == 0) {
+          victim = key;
+          break;
+        }
+      }
+      victim ??= _cold.keys.first;
+      _cold.remove(victim)!.evict();
+    }
+  }
+
   void dispose() {
-    for (final rendered in _map.values) {
+    for (final rendered in [..._hot.values, ..._cold.values]) {
       rendered.evict();
     }
-    _map.clear();
+    _hot.clear();
+    _cold.clear();
   }
 }
 

@@ -1147,6 +1147,32 @@ void main() {
       expect(giftFrameWidth(LiveGiftTier.precious), greaterThan(giftFrameWidth(LiveGiftTier.valuable)));
     });
   });
+
+  group('A08.13: the recorded pictures in two generations', () {
+    testWidgets('words drawn again survive a burst of never-seen ones past the old 96', (tester) async {
+      final layer = _Layer(tester);
+      try {
+        await layer.pump();
+        layer.messages.add(_chat('666'));
+        await tester.pump();
+        expect(layer.state.recordCount, 1);
+        // 120 never-seen words, a busy chat: more than the old 96 pictures
+        // kept, so a single generation would have dropped '666' by now.
+        for (var i = 0; i < 120; i++) {
+          layer.messages.add(_chat('一句话$i'));
+          await tester.pump();
+          await layer.run(60, 0.12);
+        }
+        final records = layer.state.recordCount;
+        expect(records, greaterThanOrEqualTo(121), reason: 'the never-seen ones are recorded, none twice');
+        layer.messages.add(_chat('666'));
+        await tester.pump();
+        expect(layer.state.recordCount, records, reason: 'still in the cold generation: not recorded again');
+      } finally {
+        await layer.close();
+      }
+    });
+  });
 }
 
 /// A gift as the room's gate hands it to the flying layer: its words, a
