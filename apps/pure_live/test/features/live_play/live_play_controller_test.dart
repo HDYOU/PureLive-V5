@@ -290,14 +290,8 @@ void main() {
     await settle();
     expect(controller.vipCount, 4699);
     expect(controller.guardCount, 144);
-    expect(
-      audienceFigures(
-        controller.room,
-        vipCount: controller.vipCount,
-        guardCount: controller.guardCount,
-      ).map((figure) => (figure.label, figure.value)),
-      containsAll([('贵宾', '4699'), ('守护', '144')]),
-    );
+    final figures = audienceFigures(controller.room, vipCount: controller.vipCount, guardCount: controller.guardCount);
+    expect(figures.map((figure) => (figure.label, figure.value)).take(2), [('守护', '144'), ('贵宾', '4699')]);
     expect(controller.room.hasRealOnlineCount, isFalse);
     controller.dispose();
   });
