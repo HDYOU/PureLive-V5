@@ -163,6 +163,8 @@
     "audience_niconico_detail": "Zeigt die Gesamtaufrufe der Sendung, nicht die aktuellen Zuschauer.",
     "audience_nobles": "VIPs",
     "audience_guards": "Wächter",
+    "audience_diamond_fans": "Diamant-Fans",
+    "audience_fleet": "Große Fahrt",
     "audience_online": "Online",
     "audience_online_platforms": "Schalter für gleichzeitige Zuschauer je Plattform",
     "audience_picarto_detail": "Aktuelle Zuschauer und Gesamtaufrufe werden getrennt angezeigt.",

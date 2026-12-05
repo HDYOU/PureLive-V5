@@ -356,7 +356,9 @@ extension _RoomDanmakuOps on LiveRoomController {
       return;
     }
     if (data is LiveGuardCount) {
-      if (_room.platform == SiteIds.huya &&
+      if ((_room.platform == SiteIds.douyu ||
+              _room.platform == SiteIds.bilibili ||
+              _room.platform == SiteIds.huya) &&
           _room.isLiveNow &&
           _danmakuStage &&
           data.value >= 0 &&

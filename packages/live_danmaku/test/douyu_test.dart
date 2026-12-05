@@ -173,7 +173,8 @@ List<DanmakuEvent> _record(DanmakuConnection connection) {
 /// The messages of [events] of the kinds 3.x reported (gifts are new, M4.D).
 List<LiveMessage> _messages(List<DanmakuEvent> events) => [
   for (final event in events)
-    if (event is DanmakuReceived && event.message.type != LiveMessageType.gift) event.message,
+    if (event is DanmakuReceived && event.message.type != LiveMessageType.gift && event.message.data is! LiveGuardCount)
+      event.message,
 ];
 
 Future<void> _wait(Duration duration) => Future<void>.delayed(duration);
@@ -339,6 +340,21 @@ void main() {
       expect((oni('vn@=0/rid@=1/list@=/').single.data! as LiveVipCount).value, 0);
     });
 
+    test('dfnum is the 钻粉 count in the guard figure; another room or no count gives nothing', () {
+      List<LiveMessage> dfnum(String fields) => DouyuDanmakuProtocol.decode(
+        DouyuDanmakuProtocol.packet('type@=dfnum/$fields', type: DouyuDanmakuProtocol.serverPacketType),
+        roomId: '1',
+      );
+      final fans = dfnum('dfc@=29/rid@=1/').single;
+      expect((fans.type, fans.userName, fans.message), (LiveMessageType.online, '', ''));
+      expect((fans.data! as LiveGuardCount).value, 29);
+      expect(dfnum('dfc@=29/rid@=2/'), isEmpty);
+      expect(dfnum('dfc@=/rid@=1/'), isEmpty);
+      expect(dfnum('dfc@=abc/rid@=1/'), isEmpty);
+      expect(dfnum('dfc@=-1/rid@=1/'), isEmpty);
+      expect((dfnum('dfc@=0/rid@=1/').single.data! as LiveGuardCount).value, 0);
+    });
+
     test('PR 28: a mute from another room is ignored without losing the next message', () {
       final bytes = [
         ...DouyuDanmakuProtocol.packet(
@@ -429,7 +445,8 @@ void main() {
                 return false;
               },
             ))
-              if (message.type != LiveMessageType.gift) {'frame': index, ..._project(message)},
+              if (message.type != LiveMessageType.gift && message.data is! LiveGuardCount)
+                {'frame': index, ..._project(message)},
       ];
       final expected = _recordedMessages;
       expect(decoded, hasLength(_recordedCount));
@@ -462,7 +479,7 @@ void main() {
               roomId: _roomId,
               filterSuspectedAutomated: () => true,
             ))
-              if (message.type != LiveMessageType.gift) message.messageId,
+              if (message.type != LiveMessageType.gift && message.data is! LiveGuardCount) message.messageId,
       ];
       expect(kept, _recorded['keptWithFilter']);
     });

@@ -163,6 +163,8 @@
     "audience_niconico_detail": "Показывает общее число просмотров передачи, а не текущих зрителей.",
     "audience_nobles": "VIP",
     "audience_guards": "Стражи",
+    "audience_diamond_fans": "Бриллиантовые фанаты",
+    "audience_fleet": "Большое плавание",
     "audience_online": "Онлайн",
     "audience_online_platforms": "Переключатели одновременных зрителей по платформам",
     "audience_picarto_detail": "Текущие зрители и общее число просмотров показываются отдельно.",

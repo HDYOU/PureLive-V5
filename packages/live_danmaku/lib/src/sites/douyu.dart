@@ -206,6 +206,7 @@ abstract final class DouyuDanmakuProtocol {
           'comm_chatmsg' => _belongsToRoom(fields, roomId) ? _superChat(fields, roomId) : null,
           'dgb' => gift(fields, roomId, gifts: gifts),
           'oni' => _vip(fields, roomId),
+          'dfnum' => _diamondFans(fields, roomId),
           'newblackres' => _ban(fields, roomId),
           _ => null,
         };
@@ -294,6 +295,23 @@ abstract final class DouyuDanmakuProtocol {
       message: '',
       color: LiveMessageColor.white,
       data: LiveVipCount(value: count),
+    );
+  }
+
+  /// `dfnum`: the room's 钻粉 count (`dfc`), reported in the guard figure
+  /// beside the VIP count (斗鱼's 钻粉 is a paid fan group, not a noble).
+  /// Another room's packet and a missing or non-numeric count give nothing.
+  static LiveMessage? _diamondFans(Map<String, String> fields, String roomId) {
+    final packetRoomId = fields['rid'] ?? '';
+    if (packetRoomId.isNotEmpty && roomId.isNotEmpty && packetRoomId != roomId) return null;
+    final count = int.tryParse((fields['dfc'] ?? '').trim());
+    if (count == null || count < 0) return null;
+    return LiveMessage(
+      type: LiveMessageType.online,
+      userName: '',
+      message: '',
+      color: LiveMessageColor.white,
+      data: LiveGuardCount(value: count),
     );
   }
 

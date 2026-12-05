@@ -296,6 +296,54 @@ void main() {
     controller.dispose();
   });
 
+  test('Douyu shows the 钻粉 total in the guard slot, before VIPs', () async {
+    final controller = controllerFor(FakeSite(liveRoom(platform: SiteIds.douyu)));
+    await controller.start();
+    await settle();
+    final fans = DouyuDanmakuProtocol.decode(
+      DouyuDanmakuProtocol.packet('type@=dfnum/dfc@=29/rid@=1/', type: DouyuDanmakuProtocol.serverPacketType),
+      roomId: '1',
+    ).single;
+    danmaku
+      ..emit(DanmakuReceived(fans))
+      ..emit(
+        DanmakuReceived(
+          DouyuDanmakuProtocol.decode(
+            DouyuDanmakuProtocol.packet('type@=oni/vn@=17000/rid@=1/', type: DouyuDanmakuProtocol.serverPacketType),
+            roomId: '1',
+          ).single,
+        ),
+      );
+    await settle();
+    expect(controller.guardCount, 29);
+    final figures = audienceFigures(controller.room, vipCount: controller.vipCount, guardCount: controller.guardCount);
+    expect(figures.map((figure) => (figure.label, figure.value)).take(2), [('钻粉', '29'), ('贵宾', '17000')]);
+    controller.dispose();
+  });
+
+  test('Bilibili shows the 大航海 total in the guard slot', () async {
+    final controller = controllerFor(FakeSite(liveRoom()));
+    await controller.start();
+    await settle();
+    danmaku.emit(
+      const DanmakuReceived(
+        LiveMessage(
+          type: LiveMessageType.online,
+          userName: '',
+          message: '',
+          color: LiveMessageColor.white,
+          data: LiveGuardCount(value: 42),
+        ),
+      ),
+    );
+    await settle();
+    expect(controller.guardCount, 42);
+    final figures = audienceFigures(controller.room, guardCount: controller.guardCount);
+    expect(figures.first.label, '大航海');
+    expect(figures.first.value, '42');
+    controller.dispose();
+  });
+
   for (final heat in ['', '0', '12345']) {
     test('PR94: VIP count never becomes real online viewers or a card rank ($heat)', () async {
       final detail = liveRoom(platform: SiteIds.douyu).copyWith(popularity: heat, watching: heat);

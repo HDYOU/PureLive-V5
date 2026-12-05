@@ -163,6 +163,8 @@
     "audience_niconico_detail": "프로그램의 총 조회수를 표시합니다(현재 시청자 수 아님).",
     "audience_nobles": "VIP",
     "audience_guards": "수호",
+    "audience_diamond_fans": "다이아 팬",
+    "audience_fleet": "대항해",
     "audience_online": "온라인",
     "audience_online_platforms": "플랫폼별 동시 시청자 스위치",
     "audience_picarto_detail": "현재 시청자 수와 총 조회수를 따로 표시합니다.",

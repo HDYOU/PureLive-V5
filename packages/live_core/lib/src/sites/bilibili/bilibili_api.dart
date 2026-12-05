@@ -45,6 +45,7 @@ final class BilibiliDanmakuArgs {
     required this.headers,
     this.refresh,
     this.giftCatalog,
+    this.guardCount,
   });
 
   /// Long room id.
@@ -73,6 +74,10 @@ final class BilibiliDanmakuArgs {
   /// gifts whose packet has no picture or price; the site keeps it for
   /// every room. Null in tests and when there is none.
   final Future<BilibiliGiftCatalog> Function()? giftCatalog;
+
+  /// Reads the room's 大航海 total (the guard figure); null when the
+  /// streamer uid is unknown.
+  final Future<int?> Function()? guardCount;
 }
 
 /// One gift of [BilibiliGiftCatalog] (`giftPanel/giftConfig`'s
@@ -451,6 +456,15 @@ abstract final class BilibiliApi {
         notice: notice == null ? '' : decodeHtmlEntities(notice),
       ),
     );
+  }
+
+  /// `xlive/app-room/v2/guardTab/topListNew`: the room's 大航海 total
+  /// (`data.info.num`), the guard count the room page's 大航海 tab shows.
+  static int guardCount(String body, {int status = 200}) {
+    final root = _checked(body, status: status, what: 'guardTab/topListNew');
+    final count = jsonInt(_object(_object(root['data'])?['info'])?['num']);
+    if (count == null) throw const ApiChanged(_site, 'guardTab/topListNew: data.info.num is missing');
+    return count < 0 ? 0 : count;
   }
 
   /// `room/v1/Room/get_info`: whether the room is live.

@@ -163,6 +163,8 @@
     "audience_niconico_detail": "番組の累計視聴数を表示します（現在の視聴者数ではありません）。",
     "audience_nobles": "貴賓",
     "audience_guards": "守護",
+    "audience_diamond_fans": "ダイヤファン",
+    "audience_fleet": "大航海",
     "audience_online": "オンライン",
     "audience_online_platforms": "同時視聴者数のプラットフォーム別スイッチ",
     "audience_picarto_detail": "現在の視聴者数と累計視聴数を別々に表示します。",

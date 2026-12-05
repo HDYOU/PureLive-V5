@@ -163,6 +163,8 @@
     "audience_niconico_detail": "Affiche les vues totales du programme, pas les spectateurs actuels.",
     "audience_nobles": "VIPs",
     "audience_guards": "Gardiens",
+    "audience_diamond_fans": "Fans diamant",
+    "audience_fleet": "Grande flotte",
     "audience_online": "En ligne",
     "audience_online_platforms": "Interrupteurs de spectateurs simultanés par plateforme",
     "audience_picarto_detail": "Spectateurs actuels et vues totales sont affichés séparément.",
