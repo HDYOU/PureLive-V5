@@ -51,19 +51,19 @@ List<AudienceFigure> audienceFigures(LiveRoom room, {int? vipCount, int? guardCo
   AudienceFigure figure(AudienceMetricType type, String value) => (type: type, value: value, label: null, icon: null);
 
   return [
-    if ((room.platform == SiteIds.douyu || room.platform == SiteIds.huya) && vipCount != null && vipCount >= 0)
-      (
-        type: AudienceMetricType.unknown,
-        value: '$vipCount',
-        label: i18n('audience_nobles'),
-        icon: AppIcons.audienceOnline,
-      ),
     if (room.platform == SiteIds.huya && guardCount != null && guardCount >= 0)
       (
         type: AudienceMetricType.unknown,
         value: '$guardCount',
         label: i18n('audience_guards'),
         icon: AppIcons.audienceGuards,
+      ),
+    if ((room.platform == SiteIds.douyu || room.platform == SiteIds.huya) && vipCount != null && vipCount >= 0)
+      (
+        type: AudienceMetricType.unknown,
+        value: '$vipCount',
+        label: i18n('audience_nobles'),
+        icon: AppIcons.audienceOnline,
       ),
     if (room.hasRealOnlineCount) figure(AudienceMetricType.onlineViewers, room.effectiveOnlineViewers),
     if (hasAudienceValue(room.effectivePopularity)) figure(AudienceMetricType.popularity, room.effectivePopularity),
