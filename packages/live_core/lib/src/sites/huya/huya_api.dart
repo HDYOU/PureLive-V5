@@ -67,11 +67,18 @@ typedef HuyaTokenWindow = ({DateTime refreshAt, DateTime invalidAt});
 /// What the danmaku connection needs to join one room (3.x
 /// `HuyaDanmakuArgs`): the streamer uid whose `live:`/`chat:` groups are
 /// registered, and the channel ids. [topSid] is the headline message
-/// board's `lPid`; [superChats] reads that board.
+/// board's `lPid`; [superChats] reads that board, [roomCounts] the room's
+/// VIP and guard totals.
 @immutable
 final class HuyaDanmakuArgs {
   /// Creates the arguments.
-  const new({required this.uid, required this.topSid, required this.subSid, this.superChats});
+  const new({
+    required this.uid,
+    required this.topSid,
+    required this.subSid,
+    this.superChats,
+    this.roomCounts,
+  });
 
   /// Streamer uid (`profileInfo.uid`).
   final int uid;
@@ -85,6 +92,9 @@ final class HuyaDanmakuArgs {
   /// Reads the headline message board (super chats); null when [topSid]
   /// is 0, as 3.x skipped the board then.
   final Future<List<LiveSuperChatMessage>> Function()? superChats;
+
+  /// Reads the room's VIP and guard totals; null when [topSid] is 0.
+  final Future<({int vip, int guard})?> Function()? roomCounts;
 
   /// The JSON 3.x printed for these arguments.
   @override
@@ -1144,6 +1154,54 @@ abstract final class HuyaApi {
       ),
     },
   ).encode();
+
+  /// `liveui.getVipBarListStat` (`VipListStatReq`: 0 tUserId, 1 lPid): the
+  /// room's VIP total, the figure the web room's 贵宾 tab shows (not the
+  /// first page's item count).
+  static Uint8List vipCountRequest(int topSid, {required HuyaUserId userId}) => WupPacket(
+    servant: 'liveui',
+    function: 'getVipBarListStat',
+    params: {
+      'tReq': WupPacket.structParam(
+        (writer) => writer
+          ..writeStruct(0, userId.writeTo)
+          ..writeInt(1, topSid),
+      ),
+    },
+  ).encode();
+
+  /// The `getVipBarListStat` answer: tag 2 `iTotalNum` (the total including
+  /// pages beyond the first), else tag 1 `iTotal`.
+  static int vipCountResponse(List<int> bytes, {int status = 200}) {
+    final packet = _wup(bytes, status: status, what: 'getVipBarListStat');
+    if (packet.code != 0) throw ApiChanged(_site, 'getVipBarListStat code ${packet.code}');
+    final rsp = _decoded(() => packet.struct('tRsp'), 'getVipBarListStat');
+    if (rsp == null) throw const ApiChanged(_site, 'getVipBarListStat: no tRsp');
+    return max(0, rsp.integer(2) ?? rsp.integer(1) ?? 0);
+  }
+
+  /// `wupui.getGuardianCount` (`GetGuardianCountReq`: 0 tId, 1 lPid): the
+  /// room's guard total, the figure the web room's 守护 tab shows.
+  static Uint8List guardCountRequest(int topSid, {required HuyaUserId userId}) => WupPacket(
+    servant: 'wupui',
+    function: 'getGuardianCount',
+    params: {
+      'tReq': WupPacket.structParam(
+        (writer) => writer
+          ..writeStruct(0, userId.writeTo)
+          ..writeInt(1, topSid),
+      ),
+    },
+  ).encode();
+
+  /// The `getGuardianCount` answer: `tRsp` tag 0 `iCount`.
+  static int guardCountResponse(List<int> bytes, {int status = 200}) {
+    final packet = _wup(bytes, status: status, what: 'getGuardianCount');
+    if (packet.code != 0) throw ApiChanged(_site, 'getGuardianCount code ${packet.code}');
+    final rsp = _decoded(() => packet.struct('tRsp'), 'getGuardianCount');
+    if (rsp == null) throw const ApiChanged(_site, 'getGuardianCount: no tRsp');
+    return max(0, rsp.integer(0) ?? 0);
+  }
 
   /// The headline message board (3.x `getHuyaSuperChatMessageList` with
   /// `first: true`, the only form 3.x called): `tRsp` tag 1 is the panel

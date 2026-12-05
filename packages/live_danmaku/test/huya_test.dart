@@ -282,11 +282,16 @@ Uint8List _chat(String text) => _serverFrame({
   'chat': {'uid': 7, 'nick': 'A', 'content': text},
 });
 
-HuyaDanmakuArgs _args({Future<List<LiveSuperChatMessage>> Function()? superChats, int uid = 0}) => HuyaDanmakuArgs(
+HuyaDanmakuArgs _args({
+  Future<List<LiveSuperChatMessage>> Function()? superChats,
+  Future<({int vip, int guard})?> Function()? roomCounts,
+  int uid = 0,
+}) => HuyaDanmakuArgs(
   uid: uid == 0 ? _uid : uid,
   topSid: uid == 0 ? _uid : uid,
   subSid: uid == 0 ? _uid : uid,
   superChats: superChats,
+  roomCounts: roomCounts,
 );
 
 /// A board entry (3.x's test helper).
@@ -836,6 +841,27 @@ void main() {
       expect(_messages(events).map((message) => message.type), [LiveMessageType.superChat, LiveMessageType.chat]);
       expect(_superChats(events).single.messageId, 'huya:31');
       expect(fetches, 0);
+      await connection.close();
+    });
+
+    test('room counts: one fetch on open reports the VIP then the guard total', () async {
+      var fetches = 0;
+      final connector = _Connector();
+      final connection = HuyaDanmakuConnection(connector: connector.call, now: () => now);
+      final events = _record(connection);
+      await connection.connect(
+        _args(
+          roomCounts: () async {
+            fetches++;
+            return (vip: 4699, guard: 144);
+          },
+        ),
+      );
+      await _until(() => _messages(events).length == 2);
+      final counts = [for (final message in _messages(events)) message.data];
+      expect(counts[0], isA<LiveVipCount>().having((count) => count.value, 'value', 4699));
+      expect(counts[1], isA<LiveGuardCount>().having((count) => count.value, 'value', 144));
+      expect(fetches, 1);
       await connection.close();
     });
 

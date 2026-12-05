@@ -378,12 +378,15 @@ final class HuyaDanmakuConnection extends DanmakuSocketConnection<HuyaDanmakuArg
   int _uid = 0;
   int _subSid = 0;
   _HuyaSuperChats? _superChats;
+  ({DanmakuRun run, Future<({int vip, int guard})?> Function() fetch})? _counts;
 
   @override
   Future<DanmakuSocketTarget> target(HuyaDanmakuArgs args, DanmakuRun run) async {
     _uid = args.uid;
     _subSid = args.subSid;
     _superChats = _HuyaSuperChats(run, args.superChats);
+    final fetch = args.roomCounts;
+    _counts = fetch == null ? null : (run: run, fetch: fetch);
     return DanmakuSocketTarget(endpoints: HuyaDanmakuProtocol.endpoints);
   }
 
@@ -395,6 +398,35 @@ final class HuyaDanmakuConnection extends DanmakuSocketConnection<HuyaDanmakuArg
       ..ready()
       ..send(HuyaDanmakuProtocol.register(_uid, subSid: _subSid))
       ..heartbeat();
+    unawaited(_reportRoomCounts(session));
+  }
+
+  /// Reports the room's VIP and guard totals as figures, once per open
+  /// socket. Both are auxiliary: a failed or slow fetch reports nothing.
+  Future<void> _reportRoomCounts(DanmakuSocketSession session) async {
+    final counts = _counts;
+    if (counts == null) return;
+    final figures = await counts.fetch();
+    if (figures == null || !counts.run.isActive || !session.run.isActive) return;
+    session
+      ..message(
+        LiveMessage(
+          type: LiveMessageType.online,
+          userName: '',
+          message: '',
+          color: LiveMessageColor.white,
+          data: LiveVipCount(value: figures.vip),
+        ),
+      )
+      ..message(
+        LiveMessage(
+          type: LiveMessageType.online,
+          userName: '',
+          message: '',
+          color: LiveMessageColor.white,
+          data: LiveGuardCount(value: figures.guard),
+        ),
+      );
   }
 
   @override

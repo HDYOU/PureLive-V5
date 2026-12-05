@@ -1283,6 +1283,51 @@ void main() {
     });
   });
 
+  group('room counts', () {
+    Uint8List answer(String function, void Function(TarsWriter) fields) => WupPacket(
+      servant: function.startsWith('getVip') ? 'liveui' : 'wupui',
+      function: function,
+      params: {'tRsp': WupPacket.structParam(fields)},
+    ).encode();
+
+    test('getVipBarListStat reads iTotalNum, then iTotal; the request carries the viewer and channel', () {
+      const user = HuyaUserId(uid: 1471513054799, huyaUa: HuyaApi.hysdkUserAgent, cookie: 'yyuid=1471513054799');
+      final request = WupPacket.decode(HuyaApi.vipCountRequest(1199549221152, userId: user));
+      expect((request.servant, request.function), ('liveui', 'getVipBarListStat'));
+      expect(request.struct('tReq')!.integer(1), 1199549221152);
+      expect(request.struct('tReq')!.struct(0)!.integer(0), 1471513054799);
+
+      expect(
+        HuyaApi.vipCountResponse(
+          answer(
+            'getVipBarListStat',
+            (writer) => writer
+              ..writeInt(1, 4680)
+              ..writeInt(2, 4699),
+          ),
+        ),
+        4699,
+      );
+      expect(HuyaApi.vipCountResponse(answer('getVipBarListStat', (writer) => writer..writeInt(1, 4680))), 4680);
+      expect(HuyaApi.vipCountResponse(answer('getVipBarListStat', (writer) => writer..writeInt(1, -1))), 0);
+    });
+
+    test('getGuardianCount reads iCount and refuses a non-zero return code', () {
+      const user = HuyaUserId(uid: 1471513054799, huyaUa: HuyaApi.hysdkUserAgent, cookie: 'yyuid=1471513054799');
+      final request = WupPacket.decode(HuyaApi.guardCountRequest(1199549221152, userId: user));
+      expect((request.servant, request.function), ('wupui', 'getGuardianCount'));
+      expect(request.struct('tReq')!.integer(1), 1199549221152);
+
+      expect(HuyaApi.guardCountResponse(answer('getGuardianCount', (writer) => writer..writeInt(0, 144))), 144);
+      final refused = WupPacket(
+        servant: 'wupui',
+        function: 'getGuardianCount',
+        params: {'': WupPacket.intParam(905)},
+      ).encode();
+      expect(() => HuyaApi.guardCountResponse(refused), throwsA(isA<ApiChanged>()));
+    });
+  });
+
   group('identity and helpers', () {
     test('yyuid only from an exact cookie field above 0', () {
       expect(HuyaApi.viewerUidFromCookie('foo=1; yyuid=1400123456789; bar=2'), 1400123456789);
