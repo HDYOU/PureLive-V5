@@ -160,6 +160,7 @@
     "audience_mode_online_desc": "Ordena por espectadores concurrentes solo las salas activadas con un valor explícito; las demás conservan la etiqueta de su métrica original",
     "audience_niconico_detail": "Muestra las vistas totales del programa, no los espectadores actuales.",
     "audience_nobles": "VIPs",
+    "audience_guards": "Guardianes",
     "audience_online": "En línea",
     "audience_online_platforms": "Interruptores de espectadores concurrentes por plataforma",
     "audience_picarto_detail": "Los espectadores actuales y las vistas totales se muestran por separado.",

@@ -260,6 +260,48 @@ void main() {
     controller.dispose();
   });
 
+  test('Huya keeps VIP and guard totals as separate labelled figures', () async {
+    final controller = controllerFor(FakeSite(liveRoom(platform: SiteIds.huya)));
+    await controller.start();
+    await settle();
+    danmaku
+      ..emit(
+        const DanmakuReceived(
+          LiveMessage(
+            type: LiveMessageType.online,
+            userName: '',
+            message: '',
+            color: LiveMessageColor.white,
+            data: LiveVipCount(value: 4699),
+          ),
+        ),
+      )
+      ..emit(
+        const DanmakuReceived(
+          LiveMessage(
+            type: LiveMessageType.online,
+            userName: '',
+            message: '',
+            color: LiveMessageColor.white,
+            data: LiveGuardCount(value: 144),
+          ),
+        ),
+      );
+    await settle();
+    expect(controller.vipCount, 4699);
+    expect(controller.guardCount, 144);
+    expect(
+      audienceFigures(
+        controller.room,
+        vipCount: controller.vipCount,
+        guardCount: controller.guardCount,
+      ).map((figure) => (figure.label, figure.value)),
+      containsAll([('贵宾', '4699'), ('守护', '144')]),
+    );
+    expect(controller.room.hasRealOnlineCount, isFalse);
+    controller.dispose();
+  });
+
   for (final heat in ['', '0', '12345']) {
     test('PR94: VIP count never becomes real online viewers or a card rank ($heat)', () async {
       final detail = liveRoom(platform: SiteIds.douyu).copyWith(popularity: heat, watching: heat);

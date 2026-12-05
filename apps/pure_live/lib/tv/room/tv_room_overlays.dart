@@ -228,7 +228,7 @@ class TvRoomControls extends StatelessWidget {
     final quality = qualities.isEmpty ? null : qualities[controller.qualityIndex.clamp(0, qualities.length - 1)];
     final title = room.title.trim();
     final figures = [
-      for (final figure in audienceFigures(room, vipCount: controller.vipCount))
+      for (final figure in audienceFigures(room, vipCount: controller.vipCount, guardCount: controller.guardCount))
         '${figure.label ?? audienceLabel(figure.type)} ${readableAudience(figure.value)}',
     ];
     return Container(

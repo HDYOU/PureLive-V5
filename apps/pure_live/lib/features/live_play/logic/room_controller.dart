@@ -671,6 +671,11 @@ class LiveRoomController extends ChangeNotifier {
   /// A VIP count received in this room session, separate from real viewers.
   int? get vipCount => _vipCount;
 
+  int? _guardCount;
+
+  /// A guard count received in this room session, separate from real viewers.
+  int? get guardCount => _guardCount;
+
   /// Where the page is.
   RoomStage get stage => _stage;
 
@@ -1049,6 +1054,7 @@ class LiveRoomController extends ChangeNotifier {
     _carousel = false;
     _stage = RoomStage.loading;
     _vipCount = null;
+    _guardCount = null;
     _failure = null;
     _catchup = null;
     _notify();
@@ -1113,6 +1119,7 @@ class LiveRoomController extends ChangeNotifier {
     // are fetched.
     _stage = RoomStage.loading;
     _vipCount = null;
+    _guardCount = null;
     _failure = null;
     _notify();
     await _startStream(epoch);
@@ -1686,7 +1693,10 @@ class LiveRoomController extends ChangeNotifier {
         fetched.broadcastId != null &&
         fetched.broadcastId != _room.broadcastId &&
         fetched.danmakuData == null;
-    if (newBroadcast || !fetched.isLiveNow) _vipCount = null;
+    if (newBroadcast || !fetched.isLiveNow) {
+      _vipCount = null;
+      _guardCount = null;
+    }
     if (playing && !reload) _sawOffline = !fetched.isPlayableNow;
     _room = _room.mergeFrom(fetched).withAudienceFallbackFrom(_room);
     _notify();
@@ -1995,12 +2005,23 @@ class LiveRoomController extends ChangeNotifier {
   /// An audience figure from the danmaku (3.x `updateRuntimeAudience`).
   void _applyAudience(Object? data) {
     if (data is LiveVipCount) {
-      if (_room.platform == SiteIds.douyu &&
+      if ((_room.platform == SiteIds.douyu || _room.platform == SiteIds.huya) &&
           _room.isLiveNow &&
           _danmakuStage &&
           data.value >= 0 &&
           _vipCount != data.value) {
         _vipCount = data.value;
+        _notify();
+      }
+      return;
+    }
+    if (data is LiveGuardCount) {
+      if (_room.platform == SiteIds.huya &&
+          _room.isLiveNow &&
+          _danmakuStage &&
+          data.value >= 0 &&
+          _guardCount != data.value) {
+        _guardCount = data.value;
         _notify();
       }
       return;

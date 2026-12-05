@@ -160,6 +160,7 @@
     "audience_mode_online_desc": "Rank by concurrent viewers only for enabled rooms with an explicit value; other rooms retain their source metric label",
     "audience_niconico_detail": "Shows total views of the programme, not viewers now.",
     "audience_nobles": "VIPs",
+    "audience_guards": "Guards",
     "audience_online": "Online",
     "audience_online_platforms": "Concurrent-viewer platform switches",
     "audience_picarto_detail": "Viewers now and total views show apart.",

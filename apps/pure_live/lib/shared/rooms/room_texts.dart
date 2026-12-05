@@ -42,16 +42,23 @@ typedef AudienceFigure = ({AudienceMetricType type, String value, String? label,
 /// concurrent viewers first, then heat, then cumulative viewers. 3.x showed
 /// one number whose label depended on a setting, so Bilibili's heat and its
 /// new online count (C-1) could not be told apart.
-List<AudienceFigure> audienceFigures(LiveRoom room, {int? vipCount}) {
+List<AudienceFigure> audienceFigures(LiveRoom room, {int? vipCount, int? guardCount}) {
   AudienceFigure figure(AudienceMetricType type, String value) => (type: type, value: value, label: null, icon: null);
 
   return [
-    if (room.platform == SiteIds.douyu && vipCount != null && vipCount >= 0)
+    if ((room.platform == SiteIds.douyu || room.platform == SiteIds.huya) && vipCount != null && vipCount >= 0)
       (
         type: AudienceMetricType.unknown,
         value: '$vipCount',
         label: i18n('audience_nobles'),
         icon: AppIcons.audienceOnline,
+      ),
+    if (room.platform == SiteIds.huya && guardCount != null && guardCount >= 0)
+      (
+        type: AudienceMetricType.unknown,
+        value: '$guardCount',
+        label: i18n('audience_guards'),
+        icon: AppIcons.audienceGuards,
       ),
     if (room.hasRealOnlineCount) figure(AudienceMetricType.onlineViewers, room.effectiveOnlineViewers),
     if (hasAudienceValue(room.effectivePopularity)) figure(AudienceMetricType.popularity, room.effectivePopularity),

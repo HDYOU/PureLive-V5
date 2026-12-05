@@ -160,6 +160,7 @@
     "audience_mode_online_desc": "Sortiert nur aktivierte Räume mit ausdrücklichem Wert nach gleichzeitigen Zuschauern; andere Räume behalten die Bezeichnung ihres ursprünglichen Werts",
     "audience_niconico_detail": "Zeigt die Gesamtaufrufe der Sendung, nicht die aktuellen Zuschauer.",
     "audience_nobles": "VIPs",
+    "audience_guards": "Wächter",
     "audience_online": "Online",
     "audience_online_platforms": "Schalter für gleichzeitige Zuschauer je Plattform",
     "audience_picarto_detail": "Aktuelle Zuschauer und Gesamtaufrufe werden getrennt angezeigt.",

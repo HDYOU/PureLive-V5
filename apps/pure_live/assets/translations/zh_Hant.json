@@ -160,6 +160,7 @@
     "audience_mode_online_desc": "只對已開啟且返回明確併發人數的平臺按線上人數顯示和排行；其餘房間保留原始口徑標籤",
     "audience_niconico_detail": "顯示的是節目的累計觀看數，不是同時線上人數。",
     "audience_nobles": "貴賓",
+    "audience_guards": "守護",
     "audience_online": "線上",
     "audience_online_platforms": "真實線上平臺開關",
     "audience_picarto_detail": "線上人數和累計觀看分開顯示。",
