@@ -396,18 +396,18 @@ bool _isOnlineViewers(Map<String, Object?> effect) => switch (effect) {
 };
 
 /// [effects] as 3.x had them: without the online viewers (C-1), and
-/// without what B06 added to chats ([_withoutB06]).
+/// without what 3.x did not read on chats ([_withoutB06]).
 List<Map<String, Object?>> _as3x(List<Map<String, Object?>> effects) => [
   for (final effect in effects)
     if (!_isOnlineViewers(effect)) _withoutB06(effect),
 ];
 
-/// [effect] without what task B06 added to a chat, which 3.x did not read:
-/// the fan badge (`fansName`, `fansLevel`) and the avatar (`data`, a
-/// [DanmakuSender]). The B06 tests check them.
+/// [effect] without what 3.x did not read on a chat: the fan badge
+/// (`fansName`, `fansLevel`), the avatar (`data`, a [DanmakuSender], B06)
+/// and the user level (UL, added later). The dedicated tests check them.
 Map<String, Object?> _withoutB06(Map<String, Object?> effect) => switch (effect) {
   {'message': final Map<String, Object?> message} when message['type'] == 'chat' => {
-    'message': {...message, 'fansName': '', 'fansLevel': '', 'data': null},
+    'message': {...message, 'userLevel': '', 'fansName': '', 'fansLevel': '', 'data': null},
   },
   _ => effect,
 };
@@ -746,6 +746,28 @@ void main() {
         // The old shape (rich user as JSON text, no medal) and none at all.
         expect(one(_danmu('旧')).fansName, '');
         expect(one(_danmu('旧')).data, isNull);
+      });
+
+      test('the user level is UL (info[4][0], the spending level); zero is explicit', () {
+        LiveMessage one(Object? level, {bool include = true}) => chats({
+          'cmd': 'DANMU_MSG',
+          'info': [
+            <Object?>[0, 1, 25, 0xFFFFFF, 1790519893202, 1790519804, 0, '8z3o13gj', 0, 0, 0, '', 0, '{}', '{}', null],
+            '你好',
+            [1000, '观众'],
+            <Object?>[],
+            [if (include) level],
+          ],
+        }).single;
+        final level = one(42);
+        expect((level.userLevel, level.userLevelValue), ('42', 42));
+        final zero = one(0);
+        expect((zero.userLevel, zero.userLevelValue), ('', 0), reason: 'UL 0 is known, but has no level text');
+        expect((one(null).userLevel, one(null).userLevelValue), ('', null));
+        expect((one(-1).userLevel, one(-1).userLevelValue), ('', null));
+        expect((one(42, include: false).userLevel, one(42, include: false).userLevelValue), ('', null));
+        expect((one('42').userLevel, one('42').userLevelValue), ('42', 42));
+        expect((one([42]).userLevel, one([42]).userLevelValue), ('', null), reason: 'info[4][0] is not a number');
       });
 
       test('the avatar: user.base.face (else origin_info.face), https, 96 × 96 on hdslb.com', () {
@@ -1528,14 +1550,15 @@ void main() {
       expect(messages.where((message) => message['type'] == 'chat'), hasLength(66));
       expect(online.where((kind) => kind == 'popularity'), hasLength(4));
       expect(online.where((kind) => kind == 'totalViewers'), hasLength(3));
-      // B06: the fan badge and the avatar, which 3.x did not read.
+      // B06: the fan badge and the avatar, which 3.x did not read; the
+      // user level's UL is read now too.
       expect(messages.firstWhere((message) => message['type'] == 'chat'), {
         'type': 'chat',
         'userName': '观***',
         'userId': '0',
         'message': '我吗',
         'color': '#ffffff',
-        'userLevel': '',
+        'userLevel': '11',
         'fansLevel': '22',
         'fansName': '小路泥',
         'isLocal': false,
