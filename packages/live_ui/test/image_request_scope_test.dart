@@ -85,18 +85,21 @@ Future<_Images> _images(WidgetTester tester, String name) async {
   return manager;
 }
 
-Widget _picture(String id, {Duration fadeInDuration = Duration.zero}) => SizedBox(
-  width: 80,
-  height: 60,
-  child: LiveNetworkImage(
-    key: ValueKey(id),
-    url: 'http://images.test/shared',
-    memCacheWidth: 40,
-    fadeInDuration: fadeInDuration,
-    placeholder: (_) => const Text('waiting'),
-    error: (_) => const Text('failed'),
-  ),
-);
+Widget _picture(String id, {Duration fadeInDuration = Duration.zero, VoidCallback? onLoaded, VoidCallback? onFailed}) =>
+    SizedBox(
+      width: 80,
+      height: 60,
+      child: LiveNetworkImage(
+        key: ValueKey(id),
+        url: 'http://images.test/shared',
+        memCacheWidth: 40,
+        fadeInDuration: fadeInDuration,
+        onLoaded: onLoaded,
+        onFailed: onFailed,
+        placeholder: (_) => const Text('waiting'),
+        error: (_) => const Text('failed'),
+      ),
+    );
 
 Widget _host(
   _Owners owners,
@@ -154,6 +157,35 @@ void main() {
     await _decode(tester);
     expect(owners.active, 1);
     expect(images.calls, 1, reason: 'decoded memory image remains reusable');
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(owners.active, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an offstage cover still loads and reports its frame', (tester) async {
+    final owners = _Owners('offstage');
+    final images = await _images(tester, 'offstage');
+    var loaded = 0;
+    await tester.pumpWidget(_host(owners, images, Offstage(child: _picture('offstage', onLoaded: () => loaded++))));
+    await _decode(tester);
+    expect(loaded, 1);
+    expect(images.calls, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(owners.active, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a ready frame is reported once after decode', (tester) async {
+    final owners = _Owners('ready');
+    final images = await _images(tester, 'ready');
+    var loaded = 0;
+    var failed = 0;
+    await tester.pumpWidget(
+      _host(owners, images, _picture('ready', onLoaded: () => loaded++, onFailed: () => failed++)),
+    );
+    await _decode(tester);
+    expect(loaded, 1);
+    expect(failed, 0);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(owners.active, 0);
     expect(tester.takeException(), isNull);

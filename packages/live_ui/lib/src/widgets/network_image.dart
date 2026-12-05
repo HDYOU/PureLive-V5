@@ -21,6 +21,8 @@ class LiveNetworkImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.filterQuality = FilterQuality.low,
     this.fadeInDuration = Duration.zero,
+    this.onLoaded,
+    this.onFailed,
     super.key,
   });
 
@@ -53,6 +55,12 @@ class LiveNetworkImage extends StatefulWidget {
   /// Fades the loaded picture in; zero shows it at once (the default).
   final Duration fadeInDuration;
 
+  /// Called the first time a frame of the picture is ready; null skips it.
+  final VoidCallback? onLoaded;
+
+  /// Called when loading fails and the error widget is shown.
+  final VoidCallback? onFailed;
+
   @override
   State<LiveNetworkImage> createState() => _LiveNetworkImageState();
 }
@@ -68,6 +76,8 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
   bool _managedActive = false;
   bool _needsSync = true;
   bool _retryUsed = false;
+  bool _loadedReported = false;
+  bool _failedReported = false;
   int _requestGeneration = 0;
   int _childGeneration = 0;
   Timer? _retryTimer;
@@ -136,6 +146,8 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
       _cancelRetry();
       _requestGeneration++;
       _retryUsed = false;
+      _loadedReported = false;
+      _failedReported = false;
     }
     if (factory == null) {
       _release();
@@ -211,6 +223,26 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
     lease.dispose();
   }
 
+  void _reportLoaded() {
+    if (_loadedReported) return;
+    _loadedReported = true;
+    final callback = widget.onLoaded;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) callback();
+    });
+  }
+
+  void _reportFailed() {
+    if (_failedReported) return;
+    _failedReported = true;
+    final callback = widget.onFailed;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) callback();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_needsSync) _syncRequest();
@@ -233,13 +265,23 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
       fit: widget.fit,
       memCacheWidth: widget.memCacheWidth,
       memCacheHeight: widget.memCacheHeight,
-      imageBuilder: widget.imageBuilder,
+      imageBuilder: (context, image) {
+        _reportLoaded();
+        final builder = widget.imageBuilder;
+        if (builder != null) return builder(context, image);
+        // OctoImage already resolved the resized provider for its own frame
+        // callback; build from the same resized key so the picture is not
+        // fetched and decoded a second time.
+        final resized = ResizeImage.resizeIfNeeded(widget.memCacheWidth, widget.memCacheHeight, image);
+        return Image(image: resized, fit: widget.fit, filterQuality: widget.filterQuality);
+      },
       filterQuality: widget.filterQuality,
       fadeInDuration: widget.fadeInDuration,
       fadeOutDuration: Duration.zero,
       useOldImageOnUrlChange: true,
       placeholder: (context, _) => widget.placeholder(context),
       errorWidget: (context, _, error) {
+        _reportFailed();
         if (lease != null) _scheduleRetry(lease, generation, error, cacheKey, headers);
         return widget.error(context);
       },

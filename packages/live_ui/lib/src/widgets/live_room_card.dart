@@ -55,6 +55,8 @@ class LiveRoomCard extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.coverFadeInDuration = Duration.zero,
+    this.onCoverReady,
+    this.onCoverFailed,
     super.key,
   });
 
@@ -106,6 +108,12 @@ class LiveRoomCard extends StatefulWidget {
 
   /// Fades the cover in after it loads; zero shows it at once (3.x's cards).
   final Duration coverFadeInDuration;
+
+  /// Called when the cover's first frame is ready; null skips it.
+  final VoidCallback? onCoverReady;
+
+  /// Called when the cover fails; null skips it.
+  final VoidCallback? onCoverFailed;
 
   /// Whether the platform badge shows with [appearance] in a list that
   /// [mixedPlatforms] or not.
@@ -264,6 +272,8 @@ final class _Parts {
           url: url,
           memCacheWidth: cacheWidth,
           fadeInDuration: card.coverFadeInDuration,
+          onLoaded: card.onCoverReady,
+          onFailed: card.onCoverFailed,
           placeholder: (_) => coverPlaceholder(),
           error: (_) => coverPlaceholder(),
         );

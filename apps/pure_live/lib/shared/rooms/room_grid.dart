@@ -246,6 +246,48 @@ class _RoomGridCardState extends ConsumerState<RoomGridCard> {
   /// The cell's card is on screen (it was inside the budget's frame).
   bool _admitted = false;
 
+  /// The cover has a frame ready; the card replaces the skeleton only then.
+  bool _coverReady = false;
+  Timer? _coverTimer;
+
+  /// A slow cover must not turn into a permanent skeleton (see [_startCover]).
+  static const Duration _coverTimeout = Duration(milliseconds: 500);
+
+  String get _coverUrl => widget.room.cover.trim();
+
+  void _startCover() {
+    _coverTimer?.cancel();
+    if (_coverUrl.isEmpty) {
+      _coverReady = true;
+      return;
+    }
+    _coverTimer = Timer(_coverTimeout, () {
+      if (mounted && !_coverReady) setState(() => _coverReady = true);
+    });
+  }
+
+  void _markCoverReady() {
+    if (!mounted || _coverReady) return;
+    _coverTimer?.cancel();
+    setState(() => _coverReady = true);
+  }
+
+  @override
+  void didUpdateWidget(RoomGridCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.room.cover.trim() != _coverUrl) {
+      _coverTimer?.cancel();
+      _coverReady = false;
+      if (_admitted) _startCover();
+    }
+  }
+
+  @override
+  void dispose() {
+    _coverTimer?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final room = widget.room;
@@ -258,6 +300,7 @@ class _RoomGridCardState extends ConsumerState<RoomGridCard> {
         return RoomCardSkeleton(appearance: watchCardAppearance(ref), dense: widget.dense);
       }
       _admitted = true;
+      _startCover();
     }
     final policy = watchAudiencePolicy(ref);
     final appearance = watchCardAppearance(ref);
@@ -279,6 +322,10 @@ class _RoomGridCardState extends ConsumerState<RoomGridCard> {
       // The grid mounts cards in batches; a short fade keeps the covers from
       // popping in one by one as each decode finishes.
       coverFadeInDuration: const Duration(milliseconds: 150),
+      // The cover request runs while the card is offstage; the cell reveals
+      // the whole card only once a frame is ready (or the timeout fires).
+      onCoverReady: _markCoverReady,
+      onCoverFailed: _markCoverReady,
       onTap: widget.onOpen ?? () => unawaited(AppNavigator.toLiveRoomDetail(liveRoom: room)),
       onLongPress: () => unawaited(
         showRoomMenu(
@@ -290,11 +337,21 @@ class _RoomGridCardState extends ConsumerState<RoomGridCard> {
         ),
       ),
     );
-    if (!bell) return card;
+    final content = bell
+        ? Stack(
+            children: [
+              card,
+              const Positioned(top: 6, right: 6, child: IgnorePointer(child: RoomLiveAlertBell())),
+            ],
+          )
+        : card;
+    // Build the real card behind the skeleton so its cover, text and badges
+    // settle offstage; the grid only paints a complete card.
     return Stack(
+      fit: StackFit.expand,
       children: [
-        card,
-        const Positioned(top: 6, right: 6, child: IgnorePointer(child: RoomLiveAlertBell())),
+        if (!_coverReady) RoomCardSkeleton(appearance: appearance, dense: widget.dense),
+        Offstage(offstage: !_coverReady, child: content),
       ],
     );
   }
