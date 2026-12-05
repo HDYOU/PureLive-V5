@@ -432,6 +432,11 @@ class LiveRoomController extends ChangeNotifier {
   /// A VIP count received in this room session, separate from real viewers.
   int? get vipCount => _vipCount;
 
+  int? _guardCount;
+
+  /// A guard count received in this room session, separate from real viewers.
+  int? get guardCount => _guardCount;
+
   /// Where the page is.
   RoomStage get stage => _stage;
 

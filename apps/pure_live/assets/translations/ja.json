@@ -162,6 +162,7 @@
     "audience_mode_online_desc": "明示的な値がある有効な配信のみ同時視聴者数で並べ、他の配信は元の指標ラベルを維持します",
     "audience_niconico_detail": "番組の累計視聴数を表示します（現在の視聴者数ではありません）。",
     "audience_nobles": "貴賓",
+    "audience_guards": "守護",
     "audience_online": "オンライン",
     "audience_online_platforms": "同時視聴者数のプラットフォーム別スイッチ",
     "audience_picarto_detail": "現在の視聴者数と累計視聴数を別々に表示します。",

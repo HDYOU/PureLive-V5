@@ -33,6 +33,7 @@ extension _RoomPlaybackOps on LiveRoomController {
     _carousel = false;
     _stage = RoomStage.loading;
     _vipCount = null;
+    _guardCount = null;
     _failure = null;
     _catchup = null;
     _notify();
@@ -82,6 +83,7 @@ extension _RoomPlaybackOps on LiveRoomController {
     // are fetched.
     _stage = RoomStage.loading;
     _vipCount = null;
+    _guardCount = null;
     _failure = null;
     _notify();
     await _startStream(epoch);
@@ -676,7 +678,10 @@ extension _RoomPlaybackOps on LiveRoomController {
         fetched.broadcastId != null &&
         fetched.broadcastId != _room.broadcastId &&
         fetched.danmakuData == null;
-    if (newBroadcast || !fetched.isLiveNow) _vipCount = null;
+    if (newBroadcast || !fetched.isLiveNow) {
+      _vipCount = null;
+      _guardCount = null;
+    }
     if (playing && !reload) _sawOffline = !fetched.isPlayableNow;
     _room = _room.mergeFrom(fetched).withAudienceFallbackFrom(_room);
     _notify();

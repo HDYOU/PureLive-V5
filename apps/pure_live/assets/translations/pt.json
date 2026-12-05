@@ -162,6 +162,7 @@
     "audience_mode_online_desc": "Ordena por espectadores simultâneos apenas as salas ativadas com valor explícito; as outras mantêm o rótulo da métrica original",
     "audience_niconico_detail": "Mostra o total de visualizações do programa, não os espectadores atuais.",
     "audience_nobles": "VIPs",
+    "audience_guards": "Guardiões",
     "audience_online": "Online",
     "audience_online_platforms": "Interruptores de espectadores simultâneos por plataforma",
     "audience_picarto_detail": "Espectadores atuais e total de visualizações são mostrados separadamente.",

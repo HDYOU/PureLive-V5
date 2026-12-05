@@ -162,6 +162,7 @@
     "audience_mode_online_desc": "Ordina per spettatori simultanei solo le stanze attivate con un valore esplicito; le altre mantengono l’etichetta della metrica originale",
     "audience_niconico_detail": "Mostra le visualizzazioni totali del programma, non gli spettatori attuali.",
     "audience_nobles": "VIP",
+    "audience_guards": "Guardiani",
     "audience_online": "Online",
     "audience_online_platforms": "Interruttori degli spettatori simultanei per piattaforma",
     "audience_picarto_detail": "Spettatori attuali e visualizzazioni totali sono mostrati separatamente.",

@@ -162,6 +162,7 @@
     "audience_mode_online_desc": "Mengurutkan berdasarkan penonton serentak hanya untuk ruang yang diaktifkan dengan nilai eksplisit; ruang lain tetap memakai label metrik aslinya",
     "audience_niconico_detail": "Menampilkan total tayangan acara, bukan penonton saat ini.",
     "audience_nobles": "VIP",
+    "audience_guards": "Penjaga",
     "audience_online": "Online",
     "audience_online_platforms": "Sakelar penonton serentak per platform",
     "audience_picarto_detail": "Penonton saat ini dan total tayangan ditampilkan terpisah.",

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:math';
 
 import 'package:live_core/src/json.dart';
@@ -24,6 +25,10 @@ const _tokenTimeout = Duration(seconds: 8);
 /// The message board is auxiliary to playback (3.x: 2 s per phase, 3 s
 /// overall).
 const _boardTimeout = Duration(seconds: 3);
+
+/// VIP and guard totals are auxiliary to playback too; one timeout covers
+/// both WUP calls.
+const _countsTimeout = Duration(seconds: 3);
 
 final RegExp _controlCharacters = RegExp(r'[\u0000-\u001F\u007F]');
 final RegExp _number = RegExp(r'^\d{1,19}$');
@@ -340,6 +345,7 @@ final class HuyaSite extends LiveSite
         topSid: topSid,
         subSid: profile.subSid,
         superChats: topSid > 0 ? () => messageBoard(topSid) : null,
+        roomCounts: topSid > 0 ? () => roomCounts(topSid) : null,
       ),
     );
   }
@@ -387,6 +393,60 @@ final class HuyaSite extends LiveSite
       ),
     );
     return HuyaApi.superChats(response.bytes, now: _now(), status: response.status);
+  }
+
+  /// `getVipBarListStat` and `getGuardianCount` for [topSid], the room's
+  /// VIP and guard totals. Null when the viewer identity or either answer
+  /// is unavailable: these figures are auxiliary and never fail the room.
+  Future<({int vip, int guard})?> roomCounts(int topSid) async {
+    if (topSid <= 0) return null;
+    final uid = await _viewerUid();
+    final userId = HuyaUserId(
+      uid: uid,
+      huyaUa: HuyaApi.hysdkUserAgent,
+      cookie: 'yyuid=$uid',
+    );
+    try {
+      final replies = await Future.wait([
+        _send(
+          LiveRequest(
+            site: _site,
+            url: Uri.https(_wupHost, '/'),
+            method: 'POST',
+            headers: const {
+              'content-type': 'application/x-wup',
+              'origin': _web,
+              'referer': _web,
+              'user-agent': HuyaApi.hysdkUserAgent,
+            },
+            body: HuyaApi.vipCountRequest(topSid, userId: userId),
+            timeout: _countsTimeout,
+          ),
+        ),
+        _send(
+          LiveRequest(
+            site: _site,
+            url: Uri.https(_wupHost, '/'),
+            method: 'POST',
+            headers: const {
+              'content-type': 'application/x-wup',
+              'origin': _web,
+              'referer': _web,
+              'user-agent': HuyaApi.hysdkUserAgent,
+            },
+            body: HuyaApi.guardCountRequest(topSid, userId: userId),
+            timeout: _countsTimeout,
+          ),
+        ),
+      ]);
+      return (
+        vip: HuyaApi.vipCountResponse(replies[0].bytes, status: replies[0].status),
+        guard: HuyaApi.guardCountResponse(replies[1].bytes, status: replies[1].status),
+      );
+    } on Object catch (error) {
+      developer.log('Huya room counts unavailable', name: 'LiveCore', error: error);
+      return null;
+    }
   }
 
   // Streams -------------------------------------------------------------------

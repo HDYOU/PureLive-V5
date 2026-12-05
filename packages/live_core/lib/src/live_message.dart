@@ -130,6 +130,18 @@ final class LiveVipCount {
   final int value;
 }
 
+/// The current room's guard count; not a concurrent-viewer measurement.
+/// Kept separately from [LiveVipCount] so the two platform figures can
+/// differ without either affecting viewer rankings.
+@immutable
+final class LiveGuardCount {
+  /// Creates a guard update.
+  const new({required this.value});
+
+  /// The non-negative guard count supplied by the platform.
+  final int value;
+}
+
 /// Where a locally composed danmaku flies.
 enum LiveMessagePlacement {
   /// Scrolling.

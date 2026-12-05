@@ -345,12 +345,23 @@ extension _RoomDanmakuOps on LiveRoomController {
   /// An audience figure from the danmaku (3.x `updateRuntimeAudience`).
   void _applyAudience(Object? data) {
     if (data is LiveVipCount) {
-      if (_room.platform == SiteIds.douyu &&
+      if ((_room.platform == SiteIds.douyu || _room.platform == SiteIds.huya) &&
           _room.isLiveNow &&
           _danmakuStage &&
           data.value >= 0 &&
           _vipCount != data.value) {
         _vipCount = data.value;
+        _notify();
+      }
+      return;
+    }
+    if (data is LiveGuardCount) {
+      if (_room.platform == SiteIds.huya &&
+          _room.isLiveNow &&
+          _danmakuStage &&
+          data.value >= 0 &&
+          _guardCount != data.value) {
+        _guardCount = data.value;
         _notify();
       }
       return;
