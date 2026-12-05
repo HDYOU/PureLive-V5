@@ -6,6 +6,10 @@ permissions:
 
 on:
   push:
+    # 只在主线分支上跑：任何临时分支的推送都不该动 master / 发版
+    branches:
+      - main
+      - master
     paths:
       - ".github/workflows/my_sync_upstream.yml"
   schedule:
@@ -105,7 +109,8 @@ jobs:
           if [ "$count" -eq 0 ]; then
             final_tag="$base_tag"
           else
-            final_tag="$base_tag.$count.pre.$count"
+            # final_tag="$base_tag.$count.pre.$count"
+            final_tag="$base_tag"
           fi
 
           echo "final_tag=$final_tag"
