@@ -643,9 +643,10 @@ abstract final class BilibiliDanmakuProtocol {
   /// `DANMU_MSG`: text `info[1]`, colour `info[0][3]` (0 is white), time
   /// `info[0][4]` (milliseconds above 1e11, else seconds), id
   /// `bilibili:` + `info[0][5]`, user id `info[2][0]`, name from
-  /// [_userName], pictures from [emotes], fan badge from [_medal] and the
-  /// avatar (a [DanmakuSender] in `data`) from [_avatar] (B06). A chat
-  /// without its user list is not shown.
+  /// [_userName], user level (UL, the spending level) from `info[4][0]`,
+  /// pictures from [emotes], fan badge from [_medal] and the avatar (a
+  /// [DanmakuSender] in `data`) from [_avatar] (B06). A chat without its
+  /// user list is not shown.
   static LiveMessage? _chat(Map<String, dynamic> notice) {
     final info = notice['info'];
     if (info is! List || info.length < 3) return null;
@@ -668,12 +669,17 @@ abstract final class BilibiliDanmakuProtocol {
     final rich = meta.length > 15 ? _json(meta[15]) : null;
     final medal = _medal(rich, info.length > 3 ? info[3] : null);
     final avatar = _avatar(rich);
+    final levelRow = info.length > 4 ? info[4] : null;
+    final rawLevel = levelRow is List && levelRow.isNotEmpty ? jsonInt(levelRow[0]) : null;
+    final level = rawLevel != null && rawLevel >= 0 ? rawLevel : null;
     return LiveMessage(
       type: LiveMessageType.chat,
       userName: _userName(notice, rich, user[1]?.toString() ?? ''),
       userId: user[0]?.toString() ?? '',
       message: '${info[1]}',
       color: color == 0 ? LiveMessageColor.white : LiveMessageColor.numberToColor(color),
+      userLevel: level != null && level > 0 ? '$level' : '',
+      userLevelValue: level,
       fansName: medal.name,
       fansLevel: medal.level,
       fansColors: _medalColors(rich, info.length > 3 ? info[3] : null),
