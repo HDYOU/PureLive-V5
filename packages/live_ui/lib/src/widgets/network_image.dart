@@ -7,7 +7,8 @@ import 'package:live_ui/src/widgets/image_request_scope.dart';
 
 /// A cached network image the way 3.x's cards and avatars loaded theirs:
 /// the cache manager, headers and cache epoch of [LiveUiScope], a decode
-/// width, no fade, and the old picture kept while a new address loads.
+/// width, a fade when asked for, and the old picture kept while a new address
+/// loads.
 class LiveNetworkImage extends StatefulWidget {
   /// Loads [url] (non-empty).
   const new({
@@ -19,6 +20,7 @@ class LiveNetworkImage extends StatefulWidget {
     this.imageBuilder,
     this.fit = BoxFit.cover,
     this.filterQuality = FilterQuality.low,
+    this.fadeInDuration = Duration.zero,
     super.key,
   });
 
@@ -47,6 +49,9 @@ class LiveNetworkImage extends StatefulWidget {
   /// How the decoded picture is scaled to the box (a tiny decode drawn
   /// large with [FilterQuality.medium] reads as a soft blur).
   final FilterQuality filterQuality;
+
+  /// Fades the loaded picture in; zero shows it at once (the default).
+  final Duration fadeInDuration;
 
   @override
   State<LiveNetworkImage> createState() => _LiveNetworkImageState();
@@ -230,7 +235,7 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
       memCacheHeight: widget.memCacheHeight,
       imageBuilder: widget.imageBuilder,
       filterQuality: widget.filterQuality,
-      fadeInDuration: Duration.zero,
+      fadeInDuration: widget.fadeInDuration,
       fadeOutDuration: Duration.zero,
       useOldImageOnUrlChange: true,
       placeholder: (context, _) => widget.placeholder(context),

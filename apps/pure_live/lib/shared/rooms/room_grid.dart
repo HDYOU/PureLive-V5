@@ -276,6 +276,9 @@ class _RoomGridCardState extends ConsumerState<RoomGridCard> {
       mixedPlatforms: widget.mixedPlatforms,
       statusPending: widget.statusPending,
       statusPendingLabel: widget.statusPendingLabel,
+      // The grid mounts cards in batches; a short fade keeps the covers from
+      // popping in one by one as each decode finishes.
+      coverFadeInDuration: const Duration(milliseconds: 150),
       onTap: widget.onOpen ?? () => unawaited(AppNavigator.toLiveRoomDetail(liveRoom: room)),
       onLongPress: () => unawaited(
         showRoomMenu(

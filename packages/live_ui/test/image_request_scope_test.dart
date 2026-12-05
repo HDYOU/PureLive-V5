@@ -85,13 +85,14 @@ Future<_Images> _images(WidgetTester tester, String name) async {
   return manager;
 }
 
-Widget _picture(String id) => SizedBox(
+Widget _picture(String id, {Duration fadeInDuration = Duration.zero}) => SizedBox(
   width: 80,
   height: 60,
   child: LiveNetworkImage(
     key: ValueKey(id),
     url: 'http://images.test/shared',
     memCacheWidth: 40,
+    fadeInDuration: fadeInDuration,
     placeholder: (_) => const Text('waiting'),
     error: (_) => const Text('failed'),
   ),
@@ -153,6 +154,20 @@ void main() {
     await _decode(tester);
     expect(owners.active, 1);
     expect(images.calls, 1, reason: 'decoded memory image remains reusable');
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(owners.active, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the cover fade is opt-in and reaches CachedNetworkImage', (tester) async {
+    final owners = _Owners('fade');
+    final images = await _images(tester, 'fade');
+    await tester.pumpWidget(_host(owners, images, _picture('fade', fadeInDuration: const Duration(milliseconds: 150))));
+    await _decode(tester);
+    expect(
+      tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage)).fadeInDuration,
+      const Duration(milliseconds: 150),
+    );
     await tester.pumpWidget(const SizedBox.shrink());
     expect(owners.active, 0);
     expect(tester.takeException(), isNull);
