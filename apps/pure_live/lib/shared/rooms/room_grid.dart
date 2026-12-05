@@ -133,11 +133,64 @@ int pageFillCount({required double height, required double extent, required int 
 /// timer of its own.
 final Provider<DateTime Function()> roomClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
-/// The card of [room] with the page's settings: opens the room on tap and
-/// the card dialog on long press or right click (U.4a). A live room with a
-/// start time says how long it is on air after the streamer, on every page
-/// (follows, popular, area rooms, search; 7-9, 10-3, 25-12, 33-7).
-class RoomGridCard extends ConsumerWidget {
+/// At most this many grid cells mount their card in one frame; the rest show
+/// the card's static skeleton and ask again on the next frame.
+///
+/// A row enters the list all at once. Each card reads providers, subscribes a
+/// cover and lays out its text; on a tablet six covers resolving on the frame
+/// where a glide ends is the hitch that is left after feed rebuilds no longer
+/// happen there.
+const int gridCellsPerFrame = 4;
+
+/// The grid's cache extent, in pixels: enough to build the next row before it
+/// enters the viewport, few enough that a glide does not pay for rows it never
+/// reaches. A tablet row is about 180 px high.
+const double gridCacheExtent = 150;
+
+/// The cells one frame may mount ([gridCellsPerFrame]); a cell over it shows
+/// the skeleton and asks again on the next frame.
+final class GridCellBudget {
+  /// A budget of [limit] cells a frame.
+  new({this.limit = gridCellsPerFrame});
+
+  /// The cells one frame may mount.
+  final int limit;
+
+  int _used = 0;
+  bool _resetScheduled = false;
+  final Set<VoidCallback> _waiting = {};
+
+  /// Uses one of the frame's cells; false when the frame is full, in which
+  /// case [again] runs on the next frame (the cell shows the skeleton now).
+  bool take(VoidCallback again) {
+    if (!_resetScheduled) {
+      _resetScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _resetScheduled = false;
+        _used = 0;
+        final waiting = _waiting.toList();
+        _waiting.clear();
+        // Draining the frame starts the next one: the denied cells mount there,
+        // four more each frame.
+        for (final wake in waiting) {
+          wake();
+        }
+      });
+    }
+    if (_used >= limit) {
+      _waiting.add(again);
+      return false;
+    }
+    _used++;
+    return true;
+  }
+}
+
+/// The card of [room] with the page's settings: opens the room on tap and the
+/// card dialog on long press or right click (U.4a). A live room with a start
+/// time says how long it is on air after the streamer, on every page (follows,
+/// popular, area rooms, search; 7-9, 10-3, 25-12, 33-7).
+class RoomGridCard extends ConsumerStatefulWidget {
   /// Creates the card.
   const new({
     required this.room,
@@ -149,6 +202,7 @@ class RoomGridCard extends ConsumerWidget {
     this.onOpen,
     this.follow = false,
     this.sourceRooms = const [],
+    this.budget,
     super.key,
   });
 
@@ -180,32 +234,55 @@ class RoomGridCard extends ConsumerWidget {
   /// Opens the room; null opens it as a page.
   final VoidCallback? onOpen;
 
+  /// How many cells may mount in one frame; null mounts at once (every page
+  /// but the grids).
+  final GridCellBudget? budget;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RoomGridCard> createState() => _RoomGridCardState();
+}
+
+class _RoomGridCardState extends ConsumerState<RoomGridCard> {
+  /// The cell's card is on screen (it was inside the budget's frame).
+  bool _admitted = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final room = widget.room;
+    final budget = widget.budget;
+    if (!_admitted) {
+      if (budget != null &&
+          !budget.take(() {
+            if (mounted) setState(() {});
+          })) {
+        return RoomCardSkeleton(appearance: watchCardAppearance(ref), dense: widget.dense);
+      }
+      _admitted = true;
+    }
     final policy = watchAudiencePolicy(ref);
     final appearance = watchCardAppearance(ref);
-    final alerts = follow && liveAlertsAvailable;
+    final alerts = widget.follow && liveAlertsAvailable;
     final bell =
         alerts &&
         watchSetting(ref, Settings.liveAlertEnabled) &&
         watchSetting(ref, Settings.liveAlertRoomKeys).contains(room.identityKey);
     final store = ref.read(storeProvider);
     final card = LiveRoomCard(
-      data: policy.cardOf(room, now: now ?? ref.read(roomClockProvider)()),
+      data: policy.cardOf(room, now: widget.now ?? ref.read(roomClockProvider)()),
       // Issue #10: on every other page a followed room has its heart.
-      followed: !follow && (ref.watch(followKeysProvider).value?.contains(room.identityKey) ?? false),
+      followed: !widget.follow && (ref.watch(followKeysProvider).value?.contains(room.identityKey) ?? false),
       appearance: appearance,
-      dense: dense,
-      mixedPlatforms: mixedPlatforms,
-      statusPending: statusPending,
-      statusPendingLabel: statusPendingLabel,
-      onTap: onOpen ?? () => unawaited(AppNavigator.toLiveRoomDetail(liveRoom: room)),
+      dense: widget.dense,
+      mixedPlatforms: widget.mixedPlatforms,
+      statusPending: widget.statusPending,
+      statusPendingLabel: widget.statusPendingLabel,
+      onTap: widget.onOpen ?? () => unawaited(AppNavigator.toLiveRoomDetail(liveRoom: room)),
       onLongPress: () => unawaited(
         showRoomMenu(
           context,
           store: store,
           room: room,
-          sourceRooms: sourceRooms,
+          sourceRooms: widget.sourceRooms,
           actions: [if (alerts) roomLiveAlertAction(context, store: store, room: room)],
         ),
       ),
@@ -501,6 +578,17 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
   int? _pendingAnchor;
   int _autoFillFrom = -1;
   bool _opened = false;
+  final GridCellBudget _budget = GridCellBudget();
+
+  /// A feed change arrived while the list was moving: the page takes it once
+  /// the list rests (see [_feedChanged]).
+  bool _rebuildPending = false;
+
+  Timer? _feedRebuildTimer;
+
+  /// How long the page waits after the list stops before taking the pending
+  /// rooms: long enough for the settle frame to stay clean.
+  static const Duration _feedRebuildDelay = Duration(milliseconds: 32);
 
   RoomFeed get _feed => widget.feed;
 
@@ -547,12 +635,46 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
   @override
   void dispose() {
     _feed.removeListener(_feedChanged);
+    _feedRebuildTimer?.cancel();
     _scroll.dispose();
     super.dispose();
   }
 
+  /// Whether the list is moving (a drag, a fling or a wheel's glide). Rebuilding
+  /// every card it shows during those frames costs the frames the eye is on,
+  /// which reads as a hitch where the list comes to rest.
+  bool get _listMoving => _scroll.hasClients && _scroll.position.isScrollingNotifier.value;
+
   void _feedChanged() {
     if (!mounted) return;
+    if (_listMoving) {
+      _rebuildPending = true;
+      _scheduleFeedRebuild();
+      return;
+    }
+    _rebuildFromFeed();
+  }
+
+  /// Takes the pending rooms once the list has been still for
+  /// [_feedRebuildDelay]. The timer also carries a pending page past a scroll
+  /// that ends without a notification (a jump, a layout change).
+  void _scheduleFeedRebuild() {
+    if (_feedRebuildTimer != null) return;
+    _feedRebuildTimer = Timer(_feedRebuildDelay, () {
+      _feedRebuildTimer = null;
+      if (!mounted || !_rebuildPending) return;
+      if (_listMoving) {
+        _scheduleFeedRebuild();
+        return;
+      }
+      _rebuildFromFeed();
+    });
+  }
+
+  void _rebuildFromFeed() {
+    _feedRebuildTimer?.cancel();
+    _feedRebuildTimer = null;
+    _rebuildPending = false;
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -717,6 +839,9 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                 key: ValueKey('$prefix-grid'),
                 controller: _scroll,
                 physics: physics,
+                // The next row is built before it enters the viewport, and the
+                // rows a glide passes over are not (gridCacheExtent).
+                scrollCacheExtent: const ScrollCacheExtent.pixels(gridCacheExtent),
                 semanticChildCount: rooms.length,
                 slivers: [
                   SliverPadding(
@@ -728,6 +853,7 @@ class _RoomFeedViewState extends ConsumerState<RoomFeedView> {
                         key: ValueKey(rooms[index].identityKey),
                         room: rooms[index],
                         sourceRooms: rooms,
+                        budget: _budget,
                         // The feed's rooms go along: the portrait fullscreen
                         // swipes through them (U.2b2).
                         onOpen: () =>
