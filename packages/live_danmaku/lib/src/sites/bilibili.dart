@@ -136,6 +136,7 @@ final class BilibiliDanmakuConnection extends DanmakuSocketConnection<BilibiliDa
   final Duration _credentialRetryDelay;
   final Random _random;
   _Credentials? _credentials;
+  ({DanmakuRun run, Future<int?> Function() fetch})? _guardCount;
 
   /// Whether Bilibili masked [name] (`**` or `＊＊`, guests see names like
   /// `观***`): the room page tells the user once per session that logging in
@@ -164,8 +165,28 @@ final class BilibiliDanmakuConnection extends DanmakuSocketConnection<BilibiliDa
       }
     }
     final credentials = _credentials = _Credentials(run, current);
+    final guardCount = current.guardCount;
+    _guardCount = guardCount == null ? null : (run: run, fetch: guardCount);
     unawaited(_loadGifts(credentials));
     return _target(current);
+  }
+
+  /// Reports the room's 大航海 total as the guard figure, once per open
+  /// socket. Auxiliary: a failed fetch reports nothing.
+  Future<void> _reportGuardCount(DanmakuSocketSession session) async {
+    final guard = _guardCount;
+    if (guard == null) return;
+    final count = await guard.fetch();
+    if (count == null || count < 0 || !guard.run.isActive || !session.run.isActive) return;
+    session.message(
+      LiveMessage(
+        type: LiveMessageType.online,
+        userName: '',
+        message: '',
+        color: LiveMessageColor.white,
+        data: LiveGuardCount(value: count),
+      ),
+    );
   }
 
   /// The gift table (D07.4) for [credentials]' run, asked for once as it
@@ -199,6 +220,7 @@ final class BilibiliDanmakuConnection extends DanmakuSocketConnection<BilibiliDa
     final credentials = _of(session);
     if (credentials == null) return;
     session.send(BilibiliDanmakuProtocol.auth(credentials.args, queueUuid: BilibiliDanmakuProtocol.queueUuid(_random)));
+    unawaited(_reportGuardCount(session));
   }
 
   @override

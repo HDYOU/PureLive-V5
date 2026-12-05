@@ -929,4 +929,13 @@ https://d1--cn-gotcha209.bilivideo.com/b/index.m3u8?qn=400
       expect(BilibiliApi.streamNames(fmp4), ['live_57bf9_SkzVmrf_27l4b_2500']);
     });
   });
+
+  group('大航海 count', () {
+    test('reads data.info.num and refuses a missing count', () {
+      expect(BilibiliApi.guardCount('{"code":0,"data":{"info":{"num":42}}}'), 42);
+      expect(BilibiliApi.guardCount('{"code":0,"data":{"info":{"num":-1}}}'), 0);
+      expect(() => BilibiliApi.guardCount('{"code":0,"data":{"info":{}}}'), throwsA(isA<ApiChanged>()));
+      expect(() => BilibiliApi.guardCount('{"code":-400,"message":"bad"}'), throwsA(isA<ApiChanged>()));
+    });
+  });
 }

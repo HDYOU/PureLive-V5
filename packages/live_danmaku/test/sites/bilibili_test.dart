@@ -107,6 +107,7 @@ BilibiliDanmakuArgs _args({
   List<Uri>? servers,
   Map<String, String> headers = _headers,
   Future<BilibiliDanmakuArgs> Function()? refresh,
+  Future<int?> Function()? guardCount,
 }) => BilibiliDanmakuArgs(
   roomId: 5050,
   uid: 0,
@@ -115,6 +116,7 @@ BilibiliDanmakuArgs _args({
   buvid: 'buvid-fixture',
   headers: headers,
   refresh: refresh,
+  guardCount: guardCount,
 );
 
 Uint8List _packet(int operation, List<int> body, {int version = 0}) {
@@ -217,6 +219,11 @@ Map<String, Object?> _danmu(String text) => {
 int _operation(List<int> packet) => ByteData.sublistView(Uint8List.fromList(packet)).getUint32(8);
 
 Object? _body(List<int> packet) => jsonDecode(utf8.decode(packet.sublist(16)));
+
+List<LiveMessage> _messages(List<DanmakuEvent> events) => [
+  for (final event in events)
+    if (event is DanmakuReceived) event.message,
+];
 
 List<DanmakuEvent> _record(DanmakuConnection connection) {
   final events = <DanmakuEvent>[];
@@ -1651,6 +1658,26 @@ void main() {
       final registry = DanmakuRegistry({SiteIds.bilibili: BilibiliDanmakuConnection.new});
       expect(registry.connectionFor('bilibili'), isA<BilibiliDanmakuConnection>());
       await expectLater(connection.connect('not bilibili args'), throwsArgumentError);
+    });
+
+    test('大航海: one fetch on open reports the guard total as a figure', () async {
+      final connector = _Connector();
+      final connection = BilibiliDanmakuConnection(connector: connector.call, policy: _quiet);
+      final events = _record(connection);
+      var fetches = 0;
+      await connection.connect(
+        _args(
+          guardCount: () async {
+            fetches++;
+            return 42;
+          },
+        ),
+      );
+      await _until(() => _messages(events).any((message) => message.data is LiveGuardCount));
+      final guard = _messages(events).where((message) => message.data is LiveGuardCount).single;
+      expect((guard.data! as LiveGuardCount).value, 42);
+      expect(fetches, 1);
+      await connection.close();
     });
 
     test("handshake: first endpoint with the credentials' headers, auth, ready only on the reply", () async {

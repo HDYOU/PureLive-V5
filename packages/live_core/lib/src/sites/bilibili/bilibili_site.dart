@@ -409,9 +409,9 @@ final class BilibiliSite extends LiveSite
     final longId = _longId(room);
     BilibiliDanmakuArgs args;
     try {
-      args = await danmakuArgs(longId, maxAttempts: 1);
+      args = await danmakuArgs(longId, maxAttempts: 1, ruid: room.userId);
     } on SiteError {
-      args = await _emptyDanmakuArgs(longId);
+      args = await _emptyDanmakuArgs(longId, ruid: room.userId);
     }
     return room.copyWith(danmakuData: args);
   }
@@ -705,7 +705,7 @@ final class BilibiliSite extends LiveSite
   /// Danmaku credentials for the long room id: signed `getDanmuInfo`, tried
   /// up to [maxAttempts] times, 180 ms × attempt apart, renewing the WBI
   /// keys on the second and fourth attempts.
-  Future<BilibiliDanmakuArgs> danmakuArgs(String longId, {int maxAttempts = 4}) async {
+  Future<BilibiliDanmakuArgs> danmakuArgs(String longId, {int maxAttempts = 4, String? ruid}) async {
     final numeric = int.tryParse(longId);
     if (numeric == null || numeric <= 0) throw NotFound(_site, 'room id $longId is not a number');
     SiteError? last;
@@ -723,8 +723,9 @@ final class BilibiliSite extends LiveSite
           servers: result.value.servers,
           buvid: _cookieField(result.cookie, 'buvid3') ?? '',
           headers: BilibiliApi.mediaHeaders(longId, cookie: result.cookie),
-          refresh: () => danmakuArgs(longId),
+          refresh: () => danmakuArgs(longId, ruid: ruid),
           giftCatalog: giftCatalog,
+          guardCount: ruid == null ? null : () => roomGuardCount(longId, ruid),
         );
       } on SiteError catch (error) {
         last = error;
@@ -734,7 +735,7 @@ final class BilibiliSite extends LiveSite
     throw last!;
   }
 
-  Future<BilibiliDanmakuArgs> _emptyDanmakuArgs(String longId) async {
+  Future<BilibiliDanmakuArgs> _emptyDanmakuArgs(String longId, {String? ruid}) async {
     final session = _current();
     final cookie = await _cookie(session);
     return BilibiliDanmakuArgs(
@@ -744,9 +745,38 @@ final class BilibiliSite extends LiveSite
       servers: [Uri.parse(BilibiliApi.danmakuGateway)],
       buvid: _cookieField(cookie, 'buvid3') ?? '',
       headers: BilibiliApi.mediaHeaders(longId, cookie: cookie),
-      refresh: () => danmakuArgs(longId),
+      refresh: () => danmakuArgs(longId, ruid: ruid),
       giftCatalog: giftCatalog,
+      guardCount: ruid == null ? null : () => roomGuardCount(longId, ruid),
     );
+  }
+
+  /// The room's 大航海 total (`guardTab/topListNew`, `data.info.num`);
+  /// auxiliary, so any failure gives null rather than failing the room.
+  Future<int?> roomGuardCount(String longId, String ruid) async {
+    final streamer = int.tryParse(ruid.trim());
+    if (streamer == null || streamer <= 0) return null;
+    try {
+      final response = await _send(
+        LiveRequest(
+          site: _site,
+          url: Uri.https(_liveApi, '/xlive/app-room/v2/guardTab/topListNew', {
+            'roomid': longId,
+            'ruid': '$streamer',
+            'page': '1',
+            'page_size': '1',
+          }),
+          headers: const {
+            'user-agent': BilibiliApi.userAgent,
+            'referer': 'https://live.bilibili.com/',
+          },
+          timeout: const Duration(seconds: 3),
+        ),
+      );
+      return BilibiliApi.guardCount(response.text, status: response.status);
+    } on Object {
+      return null;
+    }
   }
 
   int _uid(_Session session) => session.verifiedUid > 0 ? session.verifiedUid : _storedUid();
