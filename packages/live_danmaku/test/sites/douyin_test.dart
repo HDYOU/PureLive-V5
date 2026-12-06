@@ -290,21 +290,28 @@ Uint8List _pushFrame(List<(String, Uint8List)> messages) {
 
 /// A `ChatMessage` of broadcast [roomId]; [eventTime] may be an int or, to
 /// break it, a string.
-Uint8List _chatPayload(String text, {required String roomId, int msgId = 11, int? createTime, Object? eventTime}) {
+Uint8List _chatPayload(
+  String text, {
+  required String roomId,
+  int msgId = 11,
+  int? createTime,
+  Object? eventTime,
+  int? level,
+  int? payLevel,
+}) {
   final common = ProtoWriter()
     ..string(1, 'WebcastChatMessage')
     ..integer(2, msgId)
     ..integer(3, int.parse(roomId));
   if (createTime != null) common.integer(4, createTime);
+  final user = ProtoWriter()
+    ..integer(1, 579432622234547)
+    ..string(3, '观众1');
+  if (level != null) user.integer(6, level);
+  if (payLevel != null) user.bytes(23, (ProtoWriter()..integer(6, payLevel)).toBytes());
   final chat = ProtoWriter()
     ..bytes(1, common.toBytes())
-    ..bytes(
-      2,
-      (ProtoWriter()
-            ..integer(1, 579432622234547)
-            ..string(3, '观众1'))
-          .toBytes(),
-    )
+    ..bytes(2, user.toBytes())
     ..string(3, text);
   switch (eventTime) {
     case final int time:
@@ -668,6 +675,16 @@ void main() {
           {'send': send},
         ]);
         return [...legacy, _chat('after it')];
+      },
+      // 3.x ignored the sender's account level (User field 6).
+      'chat-with-full-user-and-extras': (legacy) {
+        expect((legacy[1]['message']! as Map<String, Object?>)['userLevel'], '');
+        return [
+          legacy.first,
+          {
+            'message': {...legacy[1]['message']! as Map<String, Object?>, 'userLevel': '12'},
+          },
+        ];
       },
       // 3.x printed uint64 ids signed: this broadcast's room id did not match.
       'uint64-ids-above-2^63': (legacy) {
@@ -1147,6 +1164,19 @@ void main() {
       ).messages.single;
       expect(message.type, LiveMessageType.online);
       expect((message.data! as LiveAudienceUpdate).kind, LiveAudienceMetricKind.onlineViewers);
+    });
+
+    test('the chat sender level: payGrade.level (23, 6) first, else User level (6); empty when zero or missing', () {
+      LiveMessage chat({int? level, int? payLevel}) => DouyinDanmakuProtocol.decode(
+        _pushFrame([('WebcastChatMessage', _chatPayload('x', roomId: '1', level: level, payLevel: payLevel))]),
+        roomId: '1',
+      ).messages.single;
+
+      expect((chat(payLevel: 30).userLevel, chat(payLevel: 30).userLevelValue), ('30', 30));
+      expect((chat(level: 12).userLevel, chat(level: 12).userLevelValue), ('12', 12));
+      expect((chat(level: 12, payLevel: 30).userLevel, chat(level: 12, payLevel: 30).userLevelValue), ('30', 30));
+      expect((chat(level: 0).userLevel, chat(level: 0).userLevelValue), ('', 0));
+      expect((chat().userLevel, chat().userLevelValue), ('', null));
     });
 
     test('the chat time: createTime first, else eventTime; zero, missing, out of range or not an integer: none', () {
