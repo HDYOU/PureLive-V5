@@ -10,7 +10,7 @@ import 'package:meta/meta.dart';
 /// A gift of a [LiveMessageType.gift] message (`LiveMessage.data`), from uri
 /// 6501 (`SendItemSubBroadcastPacket`, a gift sent in this room), as a
 /// [LiveGift] (E05.5): [combo] is its combo total, [payTotal] its value in
-/// [LiveGiftUnit.other] (the unit is not documented), and the combo key the
+/// [LiveGiftUnit.fen], and the combo key the
 /// sender and `lComboSeqId` (D07.6).
 @immutable
 final class HuyaGift extends LiveGift {
@@ -28,14 +28,14 @@ final class HuyaGift extends LiveGift {
     required this.combo,
     required this.payTotal,
     super.comboKey,
-  }) : super(comboTotal: combo, totalValue: payTotal > 0 ? payTotal : null);
+  }) : super(comboTotal: combo, totalValue: payTotal > 0 ? payTotal : null, unit: LiveGiftUnit.fen);
 
   /// `iItemGroup`, at least 1: the combo counter. A combo sends one packet
   /// per hit with the same `lComboSeqId`, counting 1, 2, 3…
   final int combo;
 
   /// `lPayTotal` as the platform gives it (0 for a free gift such as 虎粮;
-  /// the unit is not documented).
+  /// in [LiveGiftUnit.fen]).
   final int payTotal;
 
   @override
