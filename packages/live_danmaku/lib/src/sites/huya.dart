@@ -29,6 +29,7 @@ final class HuyaGift extends LiveGift {
     required this.combo,
     required this.payTotal,
     super.comboKey,
+    super.iconUrl,
   }) : super(comboTotal: combo, totalValue: payTotal > 0 ? payTotal : null);
 
   /// The platform-wide gifts the client can name without a table request
@@ -40,11 +41,29 @@ final class HuyaGift extends LiveGift {
   /// The catalog name for [id], null when it is not in the table.
   static String? nameFor(int id) => catalog[id];
 
+  /// The catalog pictures by id: the built-in classics and quick gifts the
+  /// web table does not always list (虎粮, 藏宝图, 小心心…), plus the room's
+  /// table merged by [mergeIcons].
+  static final Map<int, Uri> catalogIcons = {
+    for (final MapEntry(key: id, value: url) in HuyaGiftCatalog.icons.entries) id: Uri.parse(url),
+  };
+
+  /// The catalog picture for [id], null when it has none.
+  static Uri? iconFor(int id) => catalogIcons[id];
+
   /// Adds the names the web room's `getPidPropsList` answered; a name already
   /// known is kept (the packet's own name still wins at `gift`).
   static void mergeCatalog(Map<int, String> names) {
     for (final MapEntry(key: id, value: name) in names.entries) {
       if (id > 0 && name.trim().isNotEmpty) catalog.putIfAbsent(id, name.trim);
+    }
+  }
+
+  /// Adds the pictures the web room's table answered; an existing picture
+  /// is kept (the built-in classics first, the room's table next).
+  static void mergeIcons(Map<int, Uri> icons) {
+    for (final MapEntry(key: id, value: icon) in icons.entries) {
+      if (id > 0 && icon.isScheme('https') && icon.host.isNotEmpty) catalogIcons.putIfAbsent(id, () => icon);
     }
   }
 
@@ -328,6 +347,7 @@ abstract final class HuyaDanmakuProtocol {
       combo: combo > 0 ? combo : 1,
       payTotal: payTotal > 0 ? payTotal : 0,
       comboKey: comboKey(uid, packet.integer(39) ?? 0),
+      iconUrl: HuyaGift.iconFor(id),
     );
     return LiveMessage(
       type: LiveMessageType.gift,
@@ -402,8 +422,11 @@ final class HuyaDanmakuConnection extends DanmakuSocketConnection<HuyaDanmakuArg
     final catalog = args.giftCatalog;
     if (catalog != null) {
       try {
-        final names = await catalog();
-        if (names != null) HuyaGift.mergeCatalog(names);
+        final table = await catalog();
+        if (table != null) {
+          HuyaGift.mergeCatalog(table.names);
+          HuyaGift.mergeIcons(table.icons);
+        }
       } on Object {
         // The built-in table still names the common gifts.
       }

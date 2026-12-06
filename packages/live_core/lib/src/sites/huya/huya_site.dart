@@ -396,10 +396,11 @@ final class HuyaSite extends LiveSite
     return HuyaApi.superChats(response.bytes, now: _now(), status: response.status);
   }
 
-  /// `wupui.getPidPropsList` for [presenterUid], the web room's gift table.
-  /// Null when the answer is unavailable: gifts fall back to the built-in
-  /// names. Runs while the danmaku socket is opening, not before the room.
-  Future<Map<int, String>?> giftCatalog(int presenterUid) async {
+  /// `wupui.getPidPropsList` for [presenterUid], the web room's gift table:
+  /// names and pictures. Null when the answer is unavailable: gifts fall
+  /// back to the built-in names and classics' icons. Runs while the danmaku
+  /// socket is opening, not before the room.
+  Future<({Map<int, String> names, Map<int, Uri> icons})?> giftCatalog(int presenterUid) async {
     const userId = HuyaUserId(huyaUa: HuyaApi.hysdkUserAgent, cookie: 'yyuid=0');
     try {
       final response = await _send(
@@ -417,7 +418,10 @@ final class HuyaSite extends LiveSite
           timeout: _countsTimeout,
         ),
       );
-      return HuyaApi.giftCatalogResponse(response.bytes, status: response.status);
+      return (
+        names: HuyaApi.giftCatalogResponse(response.bytes, status: response.status),
+        icons: HuyaApi.giftCatalogIconsResponse(response.bytes, status: response.status),
+      );
     } on Object catch (error) {
       developer.log('Huya gift catalog unavailable', name: 'LiveCore', error: error);
       return null;

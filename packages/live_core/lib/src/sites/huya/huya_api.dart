@@ -97,10 +97,10 @@ final class HuyaDanmakuArgs {
   /// Reads the room's VIP and guard totals; null when [topSid] is 0.
   final Future<({int vip, int guard})?> Function()? roomCounts;
 
-  /// The web room's gift names by id (`getPidPropsList`); the danmaku
-  /// connection merges them before opening so packets the room does not
-  /// name still get a name. Null skips it.
-  final Future<Map<int, String>?> Function()? giftCatalog;
+  /// The web room's gift table (`getPidPropsList`): names and pictures by
+  /// id. The danmaku connection merges them before opening so packets the
+  /// room does not name still get a name and an icon. Null skips it.
+  final Future<({Map<int, String> names, Map<int, Uri> icons})?> Function()? giftCatalog;
 
   /// The JSON 3.x printed for these arguments.
   @override
@@ -1252,6 +1252,77 @@ abstract final class HuyaApi {
       if (id > 0 && name.isNotEmpty) names[id] = name;
     }
     return names;
+  }
+
+  /// The `getPidPropsList` answer's gift icons by id, from the same table
+  /// [giftCatalogResponse] reads: a direct entry's tag 5 picture, and an
+  /// `vData` entry's tag 10/11 pictures or its `vWebSpecilInfo` (tag 19).
+  /// Only https pictures are kept; a non-zero return code is `ApiChanged`.
+  static Map<int, Uri> giftCatalogIconsResponse(List<int> bytes, {int status = 200}) {
+    final packet = _wup(bytes, status: status, what: 'getPidPropsList');
+    if (packet.code != 0) throw ApiChanged(_site, 'getPidPropsList code ${packet.code}');
+    final rsp = _decoded(() => packet.struct('tRsp'), 'getPidPropsList');
+    if (rsp == null) return const {};
+    final icons = <int, Uri>{};
+    void add(int id, String? value) {
+      if (id <= 0) return;
+      final uri = Uri.tryParse((value ?? '').trim());
+      if (uri == null || !uri.isScheme('https') || uri.host.isEmpty) return;
+      icons.putIfAbsent(id, () => uri);
+    }
+
+    for (final item in rsp.list(0)) {
+      if (item is! TarsStruct) continue;
+      add(item.integer(0) ?? 0, item.string(5));
+    }
+    for (final item in rsp.list(11)) {
+      if (item is! TarsStruct) continue;
+      final raw = item.bytes(1);
+      if (raw == null) continue;
+      final info = _decoded(() => TarsStruct.decode(raw), 'getPidPropsList vData')!;
+      final id = info.integer(0) ?? int.tryParse(info.string(0) ?? '') ?? item.integer(0) ?? 0;
+      add(id, info.string(10));
+      add(id, info.string(11));
+      for (final web in info.list(19)) {
+        if (web is! TarsStruct) continue;
+        add(id, _firstImage(web));
+      }
+    }
+    return icons;
+  }
+
+  /// The first https picture in [value]'s string fields, depth first.
+  static String? _firstImage(Object? value, [int depth = 0]) {
+    if (depth > 4) return null;
+    if (value is String) {
+      final uri = Uri.tryParse(value.trim());
+      if (uri != null &&
+          uri.isScheme('https') &&
+          uri.host.isNotEmpty &&
+          RegExp(r'\.(png|jpg|jpeg|gif|webp)(\?|$)', caseSensitive: false).hasMatch(uri.path)) {
+        return value;
+      }
+      return null;
+    }
+    if (value is TarsStruct) {
+      for (final field in value.fields.values) {
+        final found = _firstImage(field, depth + 1);
+        if (found != null) return found;
+      }
+    }
+    if (value is List) {
+      for (final item in value) {
+        final found = _firstImage(item, depth + 1);
+        if (found != null) return found;
+      }
+    }
+    if (value is Map) {
+      for (final item in value.values) {
+        final found = _firstImage(item, depth + 1);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   /// The headline message board (3.x `getHuyaSuperChatMessageList` with
