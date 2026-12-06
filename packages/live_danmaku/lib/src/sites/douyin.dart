@@ -224,10 +224,13 @@ abstract final class DouyinDanmakuProtocol {
       // B-5; a fallback out of range leaves the chat without a time.
       sentAt = DateTime.fromMillisecondsSinceEpoch(_milliseconds(eventTime));
     }
+    final level = _userLevel(user);
     return LiveMessage(
       type: LiveMessageType.chat,
       userName: user?.string(3) ?? '',
       userId: ProtoMessage.unsigned(user?.integer(1) ?? 0),
+      userLevel: level != null && level > 0 ? '$level' : '',
+      userLevelValue: level,
       message: chat.string(3) ?? '',
       color: LiveMessageColor.white,
       messageId: messageId.isEmpty ? '' : 'douyin:$messageId',
@@ -293,10 +296,13 @@ abstract final class DouyinDanmakuProtocol {
     final rawId = ProtoMessage.unsigned(common?.integer(2) ?? envelopeId);
     final time = common?.integer(4) ?? 0;
     final millis = time > 0 ? _milliseconds(time) : null;
+    final senderLevel = _userLevel(sender);
     return LiveMessage(
       type: LiveMessageType.gift,
       userId: from,
       userName: sender?.string(3) ?? '',
+      userLevel: senderLevel != null && senderLevel > 0 ? '$senderLevel' : '',
+      userLevelValue: senderLevel,
       message: gift.plainText,
       data: gift,
       color: LiveMessageColor.white,
@@ -308,6 +314,13 @@ abstract final class DouyinDanmakuProtocol {
       sourceRoomId: roomId,
       sentAt: millis != null && millis <= _maxEpochMilliseconds ? DateTime.fromMillisecondsSinceEpoch(millis) : null,
     );
+  }
+
+  /// The sender's visible level: `User.payGrade.level` (`User` 23, `PayGrade`
+  /// 6, the 荣誉等级 the room shows), else `User.level` (6).
+  static int? _userLevel(ProtoMessage? user) {
+    final payGrade = user?.message(23)?.integer(6);
+    return payGrade ?? user?.integer(6);
   }
 
   /// A platform time: above 10^11 milliseconds, otherwise seconds.
