@@ -689,6 +689,17 @@ void main() {
   });
 
   group('M4.D: gifts (uri 6501)', () {
+    test('the admin gift pictures map 虎粮, 魔法书, 超粉虎粮 and 小月亮', () {
+      for (final (id, hash) in [
+        (4, '11d634bb72034859afdb93c7217b2268'),
+        (20271, 'f03c9e67427245e3892f5d05dea899e3'),
+        (20699, '9041bf229f8d4218aac391987d3854d8'),
+        (20114, '05fd9e5045f24cbb8ac813c31a8f4e0b'),
+      ]) {
+        expect(HuyaGift.iconFor(id), Uri.parse('https://fileserver.cdn.huya.com/admin_gift_merge/$hash/36.png'));
+      }
+    });
+
     test('S18: every recorded gift push is a gift with its name, count, combo, sender and id', () {
       final gifts = [
         for (final line in File('$_root/S18-gift/frames.jsonl').readAsLinesSync())
@@ -786,7 +797,9 @@ void main() {
             count: 1,
             combo: 1,
             payTotal: 0,
-            iconUrl: Uri.parse('https://huyaimg.msstatic.com/cdnimage/actprop/4_1__24_1551927228.jpg'),
+            iconUrl: Uri.parse(
+              'https://fileserver.cdn.huya.com/admin_gift_merge/11d634bb72034859afdb93c7217b2268/36.png',
+            ),
           ),
         );
         expect(
