@@ -49,22 +49,18 @@ typedef AudienceFigure = ({AudienceMetricType type, String value, String? label,
 /// new online count (C-1) could not be told apart.
 List<AudienceFigure> audienceFigures(LiveRoom room, {int? vipCount, int? guardCount}) {
   AudienceFigure figure(AudienceMetricType type, String value) => (type: type, value: value, label: null, icon: null);
+  // A platform with its own word for the guard slot keeps it; every other
+  // platform uses 守护. The figure itself is not tied to a platform list.
   final guardLabel = switch (room.platform) {
     SiteIds.douyu => i18n('audience_diamond_fans'),
     SiteIds.bilibili => i18n('audience_fleet'),
-    SiteIds.huya => i18n('audience_guards'),
-    _ => null,
+    _ => i18n('audience_guards'),
   };
 
   return [
-    if (guardLabel != null && guardCount != null && guardCount >= 0)
-      (
-        type: AudienceMetricType.unknown,
-        value: '$guardCount',
-        label: guardLabel,
-        icon: AppIcons.audienceGuards,
-      ),
-    if ((room.platform == SiteIds.douyu || room.platform == SiteIds.huya) && vipCount != null && vipCount >= 0)
+    if (guardCount != null && guardCount >= 0)
+      (type: AudienceMetricType.unknown, value: '$guardCount', label: guardLabel, icon: AppIcons.audienceGuards),
+    if (vipCount != null && vipCount >= 0)
       (
         type: AudienceMetricType.unknown,
         value: '$vipCount',

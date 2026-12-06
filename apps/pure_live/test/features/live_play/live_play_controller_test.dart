@@ -296,6 +296,40 @@ void main() {
     controller.dispose();
   });
 
+  test('a platform without special names still shows VIP and guard totals with the fallback labels', () async {
+    final controller = controllerFor(FakeSite(liveRoom(platform: SiteIds.twitch)));
+    await controller.start();
+    await settle();
+    danmaku
+      ..emit(
+        const DanmakuReceived(
+          LiveMessage(
+            type: LiveMessageType.online,
+            userName: '',
+            message: '',
+            color: LiveMessageColor.white,
+            data: LiveVipCount(value: 12),
+          ),
+        ),
+      )
+      ..emit(
+        const DanmakuReceived(
+          LiveMessage(
+            type: LiveMessageType.online,
+            userName: '',
+            message: '',
+            color: LiveMessageColor.white,
+            data: LiveGuardCount(value: 3),
+          ),
+        ),
+      );
+    await settle();
+    expect((controller.vipCount, controller.guardCount), (12, 3));
+    final figures = audienceFigures(controller.room, vipCount: controller.vipCount, guardCount: controller.guardCount);
+    expect(figures.map((figure) => (figure.label, figure.value)).take(2), [('守护', '3'), ('贵宾', '12')]);
+    controller.dispose();
+  });
+
   test('Douyu shows the 钻粉 total in the guard slot, before VIPs', () async {
     final controller = controllerFor(FakeSite(liveRoom(platform: SiteIds.douyu)));
     await controller.start();
