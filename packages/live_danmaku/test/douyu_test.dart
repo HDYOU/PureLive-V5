@@ -340,6 +340,19 @@ void main() {
       expect((oni('vn@=0/rid@=1/list@=/').single.data! as LiveVipCount).value, 0);
     });
 
+    test('gateway login is a guest login with a vk, and dfansrk carries the 钻粉 total', () {
+      String bodyOf(Uint8List packet) => utf8.decode(packet.sublist(12, packet.length - 1));
+      final body = bodyOf(DouyuDanmakuProtocol.gatewayLogin('5526219', timestamp: 1700000000));
+      expect(body, contains('type@=loginreq/roomid@=5526219/'));
+      expect(body, contains('/rt@=1700000000/'));
+      expect(body, contains('/ver@=20220825/aver@=218101901/'));
+      expect(RegExp('/vk@=[0-9a-f]{32}/').hasMatch(body), isTrue);
+      expect(bodyOf(DouyuDanmakuProtocol.gatewayDiamondFans()), 'type@=get/msgtype@=dfansrk/');
+      expect(DouyuDanmakuProtocol.diamondFansCount(DouyuStt.map('type@=dfansrk/dfc@=190/')), 190);
+      expect(DouyuDanmakuProtocol.diamondFansCount(DouyuStt.map('type@=dfansrk/dfc@=abc/')), isNull);
+      expect(DouyuDanmakuProtocol.diamondFansCount(DouyuStt.map('type@=dfansrk/dfc@=-1/')), isNull);
+    });
+
     test('dfnum is the 钻粉 count in the guard figure; another room or no count gives nothing', () {
       List<LiveMessage> dfnum(String fields) => DouyuDanmakuProtocol.decode(
         DouyuDanmakuProtocol.packet('type@=dfnum/$fields', type: DouyuDanmakuProtocol.serverPacketType),

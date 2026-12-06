@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:live_core/live_core.dart';
 import 'package:live_danmaku/src/binary.dart';
 import 'package:live_danmaku/src/connection.dart';
@@ -141,6 +143,29 @@ abstract final class DouyuDanmakuProtocol {
 
   /// The heartbeat packet (`type@=mrkl/`).
   static Uint8List heartbeat() => packet('type@=mrkl/');
+
+  /// The login the gateway (`wsproxy`) accepts from a guest: no username or
+  /// token, and a `vk` over the timestamp, the gateway secret and the device
+  /// id (empty as a guest). The room is the canonical rid.
+  static Uint8List gatewayLogin(String roomId, {required int timestamp, String deviceId = ''}) {
+    const secret = r"r5*^5;}2#${XF[h+;'./.Q'1;,-]f'p[";
+    final vk = md5.convert(utf8.encode('$timestamp$secret$deviceId')).toString();
+    return packet(
+      'type@=loginreq/roomid@=$roomId/dfl@=/username@=/password@=/ltkid@='
+      '/biz@=1/stk@=/devid@=$deviceId/ct@=0/pt@=2/cvr@=0/tvr@=7/apd@=/jwt@='
+      '/rt@=$timestamp/vk@=$vk/ver@=20220825/aver@=218101901/dmbt@=chrome/dmbv@=/',
+    );
+  }
+
+  /// Asks the gateway for the 钻粉 rank, whose `dfc` is the room's total
+  /// (the web client's request).
+  static Uint8List gatewayDiamondFans() => packet('type@=get/msgtype@=dfansrk/');
+
+  /// `dfansrk`: the 钻粉 count (`dfc`), or null when missing or invalid.
+  static int? diamondFansCount(Map<String, String> fields) {
+    final count = int.tryParse((fields['dfc'] ?? '').trim());
+    return count == null || count < 0 ? null : count;
+  }
 
   /// The bodies of the packets in [frame], in order (3.x
   /// `deserializeDouyuPackets`). The last byte of each packet (its `\0`) is
@@ -304,8 +329,8 @@ abstract final class DouyuDanmakuProtocol {
   static LiveMessage? _diamondFans(Map<String, String> fields, String roomId) {
     final packetRoomId = fields['rid'] ?? '';
     if (packetRoomId.isNotEmpty && roomId.isNotEmpty && packetRoomId != roomId) return null;
-    final count = int.tryParse((fields['dfc'] ?? '').trim());
-    if (count == null || count < 0) return null;
+    final count = diamondFansCount(fields);
+    if (count == null) return null;
     return LiveMessage(
       type: LiveMessageType.online,
       userName: '',
@@ -482,7 +507,10 @@ abstract final class DouyuDanmakuProtocol {
 }
 
 /// Douyu's danmaku connection (3.x `DouyuDanmaku`): one anonymous WebSocket
-/// to [DouyuDanmakuProtocol.endpoint] without extra headers. An open socket
+/// to [DouyuDanmakuProtocol.endpoint] without extra headers. With
+/// [fetchGuardCount] a second anonymous socket to [DouyuApi.gatewayServer]
+/// asks for `dfansrk`, the room's 钻粉 total, which the chat socket never
+/// sends. An open socket
 /// counts as joined; the join packets follow, a `type@=mrkl/` heartbeat goes
 /// out every 45 s, and a socket silent for 135 s is replaced. The room's
 /// broadcast-end packet ([DouyuDanmakuProtocol.endsBroadcast]) ends the run
@@ -500,8 +528,13 @@ final class DouyuDanmakuConnection extends DanmakuSocketConnection<DouyuDanmakuA
   /// `filterSuspectedAutomatedMessages` drops chat 3.x deems automated when
   /// it returns true (null: never); `connector` replaces `dart:io`'s
   /// handshake (tests).
-  new({super.proxy, this._filterSuspectedAutomatedMessages, super.connector})
+  new({super.proxy, this._filterSuspectedAutomatedMessages, super.connector, this.fetchGuardCount = false})
     : super(site: SiteIds.douyu, policy: socketPolicy);
+
+  /// Whether an extra anonymous gateway socket asks for the 钻粉 total
+  /// (`dfansrk`). The chat socket never sends it; the web client gets it
+  /// from `wsproxy`.
+  final bool fetchGuardCount;
 
   /// Socket timing: 3.x's `WebScoketUtils` defaults with a 45 s heartbeat,
   /// so a socket silent for max(3 × 45 s, 90 s) = 135 s is replaced. No join
@@ -520,6 +553,9 @@ final class DouyuDanmakuConnection extends DanmakuSocketConnection<DouyuDanmakuA
   // Both representations and list retransmissions carry the same server id.
   // Keep only a bounded recent window, across socket reconnects of this run.
   final Set<String> _seenSuperChats = {};
+  WebSocket? _guardSocket;
+  String _guardRoomId = '';
+  bool _guardAsked = false;
 
   /// The gifts the room's `dgb` packets are looked up in (D07.3): `betard`'s
   /// from the start, with the room's gift list and the prop table over them
@@ -557,6 +593,70 @@ final class DouyuDanmakuConnection extends DanmakuSocketConnection<DouyuDanmakuA
     // 3.x: ready as soon as the socket opens, then the join packets.
     session.ready();
     DouyuDanmakuProtocol.joinPackets(_roomId).forEach(session.send);
+    if (fetchGuardCount) unawaited(_connectGuard(session));
+  }
+
+  /// Opens the gateway beside the chat socket, logs in as a guest and asks
+  /// for `dfansrk`, whose `dfc` is the 钻粉 total. Failures are silent: the
+  /// room keeps its other figures.
+  Future<void> _connectGuard(DanmakuSocketSession session) async {
+    final roomId = _roomId;
+    if (roomId.isEmpty || (roomId == _guardRoomId && _guardSocket != null)) return;
+    await _guardSocket?.close();
+    _guardRoomId = roomId;
+    _guardAsked = false;
+    final WebSocket socket;
+    try {
+      socket = await WebSocket.connect(
+        DouyuApi.gatewayServer,
+        customClient: HttpClient()..findProxy = ((_) => 'DIRECT'),
+      );
+    } on Object {
+      return;
+    }
+    _guardSocket = socket;
+    socket.listen(
+      (frame) {
+        if (frame is! List<int> || !session.isActive) return;
+        for (final body in DouyuDanmakuProtocol.bodies(frame)) {
+          final fields = DouyuStt.map(body);
+          switch (fields['type']) {
+            case 'loginres':
+              if (!_guardAsked) {
+                _guardAsked = true;
+                socket.add(DouyuDanmakuProtocol.gatewayDiamondFans());
+              }
+            case 'dfansrk':
+              final count = DouyuDanmakuProtocol.diamondFansCount(fields);
+              if (count != null) {
+                session.message(
+                  LiveMessage(
+                    type: LiveMessageType.online,
+                    userName: '',
+                    message: '',
+                    color: LiveMessageColor.white,
+                    data: LiveGuardCount(value: count),
+                  ),
+                );
+              }
+          }
+        }
+      },
+      onDone: () {
+        if (identical(_guardSocket, socket)) _guardSocket = null;
+      },
+      onError: (Object _) {
+        if (identical(_guardSocket, socket)) _guardSocket = null;
+      },
+    );
+    socket.add(DouyuDanmakuProtocol.gatewayLogin(roomId, timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000));
+  }
+
+  @override
+  Future<void> stop() async {
+    await _guardSocket?.close();
+    _guardSocket = null;
+    await super.stop();
   }
 
   @override

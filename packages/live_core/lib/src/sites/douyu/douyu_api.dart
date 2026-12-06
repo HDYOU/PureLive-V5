@@ -306,6 +306,10 @@ abstract final class DouyuApi {
   /// The only danmaku endpoint.
   static const String danmakuServer = 'wss://danmuproxy.douyu.com:8506';
 
+  /// The web gateway (`wsproxy`): it pushes the room's 钻粉 total
+  /// (`dfansrk`), which the chat socket does not. Guests may connect.
+  static const String gatewayServer = 'wss://wsproxy.douyu.com:6671';
+
   /// Where `betard`'s relative gift pictures (`pc_icon`) live: the prefix
   /// the gift list names (`picUrlPrefix`), checked 2026-10-09 (火箭's
   /// `pc_icon` answers 200 image/png there and 404 on `gfs-test-op`).

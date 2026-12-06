@@ -281,7 +281,8 @@ DanmakuRegistry buildDanmakuRegistry(PlatformDeps deps, SiteRegistry sites) {
   final registry = DanmakuRegistry(
     {
       SiteIds.bilibili: () => BilibiliDanmakuConnection(proxy: proxy, connector: connector(SiteIds.bilibili)),
-      SiteIds.douyu: () => DouyuDanmakuConnection(proxy: proxy, connector: connector(SiteIds.douyu)),
+      SiteIds.douyu: () =>
+          DouyuDanmakuConnection(proxy: proxy, connector: connector(SiteIds.douyu), fetchGuardCount: true),
       SiteIds.huya: () => HuyaDanmakuConnection(proxy: proxy, connector: connector(SiteIds.huya)),
       if (deps.tiktokGuest case final guest?)
         SiteIds.tiktok: () => TikTokDanmakuConnection(guest: guest, proxy: proxy, connector: connector(SiteIds.tiktok)),
