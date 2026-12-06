@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:live_core/live_core.dart';
 import 'package:live_danmaku/src/connection.dart';
 import 'package:live_danmaku/src/connection_base.dart';
+import 'package:live_danmaku/src/sites/huya_gifts.dart';
 import 'package:live_danmaku/src/socket_connection.dart';
 import 'package:meta/meta.dart';
 
@@ -31,27 +32,21 @@ final class HuyaGift extends LiveGift {
   }) : super(comboTotal: combo, totalValue: payTotal > 0 ? payTotal : null);
 
   /// The platform-wide gifts the client can name without a table request
-  /// (E05.5, D07.6). A packet's `sPropsName` wins; this only fills a packet
-  /// that carried no name. Room- and game-specific names are not here.
-  static const Map<int, String> catalog = {
-    4: '虎粮',
-    12: '藏宝图',
-    20206: '荧光棒',
-    20267: '钞票枪',
-    20269: '虎牙一号',
-    20271: '魔法书',
-    20273: '火锅',
-    20279: '高能预警',
-    20493: '糖豆车',
-    20571: '粉丝牌',
-    20699: '超粉虎粮',
-    21499: '超粉扭蛋',
-    22225: '粉丝通行证',
-    23097: '贵族水晶',
-  };
+  /// (E05.5, D07.6, D07.6): [HuyaGiftCatalog]'s 727 names, taken from the
+  /// web client's `getPidPropsList` table. A packet's `sPropsName` wins; this
+  /// only fills a packet that carried no name.
+  static final Map<int, String> catalog = Map<int, String>.of(HuyaGiftCatalog.names);
 
-  /// The catalog name for [id], null when it is not a platform-wide gift.
+  /// The catalog name for [id], null when it is not in the table.
   static String? nameFor(int id) => catalog[id];
+
+  /// Adds the names the web room's `getPidPropsList` answered; a name already
+  /// known is kept (the packet's own name still wins at `gift`).
+  static void mergeCatalog(Map<int, String> names) {
+    for (final MapEntry(key: id, value: name) in names.entries) {
+      if (id > 0 && name.trim().isNotEmpty) catalog.putIfAbsent(id, name.trim);
+    }
+  }
 
   /// `iItemGroup`, at least 1: the combo counter. A combo sends one packet
   /// per hit with the same `lComboSeqId`, counting 1, 2, 3…
@@ -404,6 +399,15 @@ final class HuyaDanmakuConnection extends DanmakuSocketConnection<HuyaDanmakuArg
     _superChats = _HuyaSuperChats(run, args.superChats);
     final fetch = args.roomCounts;
     _counts = fetch == null ? null : (run: run, fetch: fetch);
+    final catalog = args.giftCatalog;
+    if (catalog != null) {
+      try {
+        final names = await catalog();
+        if (names != null) HuyaGift.mergeCatalog(names);
+      } on Object {
+        // The built-in table still names the common gifts.
+      }
+    }
     return DanmakuSocketTarget(endpoints: [HuyaDanmakuProtocol.endpoint]);
   }
 

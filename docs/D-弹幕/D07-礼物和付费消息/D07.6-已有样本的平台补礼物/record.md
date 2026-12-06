@@ -27,7 +27,7 @@
 | 平台 | 字段（来源） | `LiveGift` 怎么填 | 样本 |
 |---|---|---|---|
 | 虎牙 | 6501：0 `iItemType`、2 `iItemCount`、4 `lSenderUid`、9 `iItemGroup`、20 `sPropsName`、39 `lComboSeqId`、41 `lPayTotal` | `comboKey = "<uid>:<lComboSeqId>"`（0 时空），其余照旧 | `huya/danmaku/S18-gift`：8 个连击号，观众2 的虎粮 18 包同一个号 |
-| 虎牙（补充，2026-12-06） | 6501 仍以 20 `sPropsName` 为准；名字为空时用 `HuyaGift.catalog` 的 id→中文名兜底：4 虎粮、12 藏宝图、20206 荧光棒、20267 钞票枪、20269 虎牙一号、20271 魔法书、20273 火锅、20279 高能预警、20493 糖豆车、20571 粉丝牌、20699 超粉虎粮、21499 超粉扭蛋、22225 粉丝通行证、23097 贵族水晶 | 包里的房间/品类专名优先；表外 id 仍不报 | 名字来自虎牙开放平台礼物列表；其余 id 来自 `S18-gift` 实测 |
+| 虎牙（补充，2026-12-06） | 6501 仍以 20 `sPropsName` 为准；名字为空时用 `HuyaGift.catalog` 的 id→中文名兜底：内置 727 个 id（网页 `getPidPropsList` 的 `propData` 快照），不再只靠 14 个 | 包里的房间/品类专名优先；表外 id 仍不报 | 网页 WUP `wupui.getPidPropsList` 的 `tRsp`（`PropsRawInfo` 及其 `vData`）；连弹幕前拉一次，失败回退内置表 |
 | 猫耳 | `combo{id, num, remain_time}` | `comboKey = combo.id`（全 0 时空）、`comboTotal = combo.num` | `missevan/danmaku/S09-events` 第 16、17 帧（幻彩礼炮连击两下） |
 | 克拉克拉 | 220：`doubleCount`（累计）、`price`（累计价）、`isDoubleHit`、`no`；10004：`doubleCount`（总数）、`price`（单价）、`no` | `comboKey = no`；连击中间帧和结束行 `count = comboTotal = doubleCount`；中间帧 `unitPrice = price / doubleCount`（整除时） | `kilakila/danmaku/S10-live-gifts-questions`：飞天小猪中间帧 3 个 204 红豆、结束行单价 68 |
 | AcFun | `gift/list`：`giftId`、`giftName`、`giftPrice`、`payWalletType`（1 AC 币、2 香蕉）、`webpPicList`/`pngPicList`；`CommonActionSignalGift`：1 用户、2 时间、3 `giftId`、4 `count`、5 `combo`、6 `value`、7 `comboId`；`AcfunActionSignalThrowBanana`：1 用户、2 数量、3 时间 | `count = 4`、`comboTotal = 4 × 5`、`comboKey = 7`；有礼物表时 `name`、`unitPrice`、`totalValue`、`unit = acCoin`、`iconUrl`；香蕉 `unit = banana`、`free`；消息编号 `送礼人:comboId:combo` | `acfun/danmaku/S07-live` 第 3 行（礼物表 48 个）；礼物信号**合成** |

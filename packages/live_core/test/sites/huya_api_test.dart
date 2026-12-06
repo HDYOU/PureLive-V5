@@ -1326,6 +1326,56 @@ void main() {
       ).encode();
       expect(() => HuyaApi.guardCountResponse(refused), throwsA(isA<ApiChanged>()));
     });
+
+    test('getPidPropsList reads gift names from vInfo and vData, and the request carries the presenter', () {
+      final request = WupPacket.decode(
+        HuyaApi.giftCatalogRequest(
+          60066,
+          userId: const HuyaUserId(uid: 12, huyaUa: 'ua', cookie: 'yyuid=12'),
+        ),
+      );
+      final req = request.struct('tReq')!;
+      expect((request.servant, request.function), ('wupui', 'getPidPropsList'));
+      expect((req.struct(0)!.integer(0), req.integer(1), req.integer(2)), (12, 60066, 0));
+
+      final direct = TarsStruct({0: 20389, 1: ' 嗨呀 '});
+      final encoded =
+          (TarsWriter()
+                ..writeInt(0, 30017737)
+                ..writeString(1, '公主请开心'))
+              .toBytes();
+      final encodedStruct = TarsStruct.decode(encoded);
+      final answer = WupPacket(
+        servant: 'wupui',
+        function: 'getPidPropsList',
+        params: {
+          '': WupPacket.intParam(0),
+          'tRsp': WupPacket.structParam(
+            (writer) => writer
+              ..writeList<TarsStruct>(0, [
+                direct,
+              ], (writer, item) => writer.writeStruct(0, (writer) => item.fields.forEach(writer.writeValue)))
+              ..writeList<TarsStruct>(11, [
+                TarsStruct({0: 2, 1: encoded, 2: 5}),
+              ], (writer, item) => writer.writeStruct(0, (writer) => item.fields.forEach(writer.writeValue))),
+          ),
+        },
+      ).encode();
+      expect(HuyaApi.giftCatalogResponse(answer), {20389: '嗨呀', 30017737: '公主请开心'});
+
+      final empty = WupPacket(
+        servant: 'wupui',
+        function: 'getPidPropsList',
+        params: {'': WupPacket.intParam(0), 'tRsp': WupPacket.structParam((writer) => writer.writeInt(3, 0))},
+      ).encode();
+      expect(HuyaApi.giftCatalogResponse(empty), isEmpty);
+      final refused = WupPacket(
+        servant: 'wupui',
+        function: 'getPidPropsList',
+        params: {'': WupPacket.intParam(-1), 'tRsp': WupPacket.structParam((writer) => writer.writeInt(3, 0))},
+      ).encode();
+      expect(() => HuyaApi.giftCatalogResponse(refused), throwsA(isA<ApiChanged>()));
+    });
   });
 
   group('identity and helpers', () {
