@@ -752,32 +752,56 @@ void main() {
       expect(HuyaDanmakuProtocol.comboKey(0, 12), '0:12');
     });
 
-    test('a gift without a name, or a body that is not Tars, gives no message; the frame goes on', () {
-      Uint8List push(Uint8List body) {
-        final payload =
-            (TarsWriter()
-                  ..writeInt(1, HuyaDanmakuProtocol.giftUri)
-                  ..writeBytes(2, body)
-                  ..writeInt(5, 7))
-                .toBytes();
-        return (TarsWriter()
-              ..writeInt(0, HuyaDanmakuProtocol.pushCommand)
-              ..writeBytes(1, payload))
-            .toBytes();
-      }
-
-      final unnamed =
-          (TarsWriter()
-                ..writeInt(0, 4)
-                ..writeInt(2, 0))
+    test(
+      'a gift without a name takes the catalog name by id; an unknown id or a body that is not Tars gives no message',
+      () {
+        Uint8List push(Uint8List body) {
+          final payload =
+              (TarsWriter()
+                    ..writeInt(1, HuyaDanmakuProtocol.giftUri)
+                    ..writeBytes(2, body)
+                    ..writeInt(5, 7))
+                  .toBytes();
+          return (TarsWriter()
+                ..writeInt(0, HuyaDanmakuProtocol.pushCommand)
+                ..writeBytes(1, payload))
               .toBytes();
-      expect(HuyaDanmakuProtocol.decode(push(unnamed)).messages, isEmpty);
-      expect(HuyaDanmakuProtocol.decode(push(Uint8List.fromList([0]))).messages, isEmpty);
-      final named = (TarsWriter()..writeString(20, ' 虎粮 ')).toBytes();
-      final gift = HuyaDanmakuProtocol.decode(push(named)).messages.single;
-      expect((gift.message, gift.userId, gift.messageId), ('虎粮 ×1', '0', 'huya:7'));
-      expect(gift.data, const HuyaGift(id: '', name: '虎粮', count: 1, combo: 1, payTotal: 0));
-    });
+        }
+
+        final unnamed =
+            (TarsWriter()
+                  ..writeInt(0, 4)
+                  ..writeInt(2, 0))
+                .toBytes();
+        final fromCatalog = HuyaDanmakuProtocol.decode(push(unnamed)).messages.single;
+        expect(fromCatalog.message, '虎粮 ×1');
+        expect(fromCatalog.data, const HuyaGift(id: '4', name: '虎粮', count: 1, combo: 1, payTotal: 0));
+        expect(
+          HuyaDanmakuProtocol.decode(
+            push(
+              (TarsWriter()
+                    ..writeInt(0, 99999)
+                    ..writeInt(2, 1))
+                  .toBytes(),
+            ),
+          ).messages,
+          isEmpty,
+          reason: 'an id the catalog does not know has no name',
+        );
+        expect(HuyaDanmakuProtocol.decode(push(Uint8List.fromList([0]))).messages, isEmpty);
+        final named = (TarsWriter()..writeString(20, ' 虎粮 ')).toBytes();
+        final gift = HuyaDanmakuProtocol.decode(push(named)).messages.single;
+        expect((gift.message, gift.userId, gift.messageId), ('虎粮 ×1', '0', 'huya:7'));
+        expect(gift.data, const HuyaGift(id: '', name: '虎粮', count: 1, combo: 1, payTotal: 0));
+        // A packet's own room-specific name wins over the platform-wide catalog.
+        final roomName =
+            (TarsWriter()
+                  ..writeInt(0, 4)
+                  ..writeString(20, '稳住 能赢'))
+                .toBytes();
+        expect((HuyaDanmakuProtocol.decode(push(roomName)).messages.single.data! as HuyaGift).name, '稳住 能赢');
+      },
+    );
   });
 
   group('M4.D2: headline boards (C-9) and the stream end (C-10)', () {
