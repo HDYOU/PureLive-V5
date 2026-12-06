@@ -685,10 +685,10 @@ void main() {
           comboKey: '9540329646482:1790800570981',
         ),
       );
-      // E05.5: the shared gift; `lPayTotal`'s unit is not documented.
+      // E05.5: the shared gift; `lPayTotal` is in fen.
       expect(
         (first.gift?.comboTotal, first.gift?.totalValue, first.gift?.unit, first.gift?.tier),
-        (1, 10, LiveGiftUnit.other, LiveGiftTier.normal),
+        (1, 10, LiveGiftUnit.fen, LiveGiftTier.normal),
       );
       // One viewer's 虎粮 combo: a packet per hit, counting up.
       final combo = [
