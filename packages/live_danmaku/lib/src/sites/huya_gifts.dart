@@ -737,15 +737,17 @@ abstract final class HuyaGiftCatalog {
     33971: '极光女神',
   };
 
-  /// The classic gifts' pictures by `iItemType`: the web table never lists
-  /// 虎粮 and 藏宝图, so they are built in (the open platform's published
-  /// `iconUrl`).
+  /// The classic gifts' pictures by `iItemType`: the web table's anonymous
+  /// answer has no picture for some of them (虎粮, 藏宝图), so they are built
+  /// in from the gifts' `admin_gift_merge` pictures.
   static const Map<int, String> icons = {
-    4: 'https://huyaimg.msstatic.com/cdnimage/actprop/4_1__24_1551927228.jpg',
+    4: 'https://fileserver.cdn.huya.com/admin_gift_merge/11d634bb72034859afdb93c7217b2268/36.png',
     12: 'https://huyaimg.msstatic.com/cdnimage/actprop/12_1__24_1551927570.jpg',
     20114: 'https://fileserver.cdn.huya.com/admin_gift_merge/05fd9e5045f24cbb8ac813c31a8f4e0b/36.png',
     20201: 'https://fileserver.cdn.huya.com/admin_gift_merge/d2b1a269cfa7403e87ce80fc6a6d872f/36.png',
+    20271: 'https://fileserver.cdn.huya.com/admin_gift_merge/f03c9e67427245e3892f5d05dea899e3/36.png',
     20389: 'https://fileserver.cdn.huya.com/admin_gift_merge/572fd524873f454bb5860dbb389c1b05/36.png',
+    20699: 'https://fileserver.cdn.huya.com/admin_gift_merge/9041bf229f8d4218aac391987d3854d8/36.png',
     21731: 'https://huyaimg.msstatic.com/cdnimage/actprop/21731_1__45_1705306624.jpg',
     22225: 'https://fileserver.cdn.huya.com/admin_gift_merge/bee23f15466f4dd890a31c36ba3ea321/36.png',
     22569: 'https://huyaimg.msstatic.com/cdnimage/actprop/22569_1__45_1730897229.jpg',
