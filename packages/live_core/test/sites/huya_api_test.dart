@@ -1338,13 +1338,13 @@ void main() {
       expect((request.servant, request.function), ('wupui', 'getPidPropsList'));
       expect((req.struct(0)!.integer(0), req.integer(1), req.integer(2)), (12, 60066, 0));
 
-      final direct = TarsStruct({0: 20389, 1: ' 嗨呀 '});
+      final direct = TarsStruct({0: 20389, 1: ' 嗨呀 ', 5: 'https://huyaimg.msstatic.com/gift/20389.jpg'});
       final encoded =
           (TarsWriter()
                 ..writeInt(0, 30017737)
-                ..writeString(1, '公主请开心'))
+                ..writeString(1, '公主请开心')
+                ..writeString(10, 'https://livewebbs2.msstatic.com/gift/30017737.png'))
               .toBytes();
-      final encodedStruct = TarsStruct.decode(encoded);
       final answer = WupPacket(
         servant: 'wupui',
         function: 'getPidPropsList',
@@ -1362,6 +1362,10 @@ void main() {
         },
       ).encode();
       expect(HuyaApi.giftCatalogResponse(answer), {20389: '嗨呀', 30017737: '公主请开心'});
+      expect(HuyaApi.giftCatalogIconsResponse(answer), {
+        20389: Uri.parse('https://huyaimg.msstatic.com/gift/20389.jpg'),
+        30017737: Uri.parse('https://livewebbs2.msstatic.com/gift/30017737.png'),
+      });
 
       final empty = WupPacket(
         servant: 'wupui',

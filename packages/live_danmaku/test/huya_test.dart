@@ -703,13 +703,16 @@ void main() {
       expect((first.userName, first.userId, first.message), ('观众1', '9540329646482', '粉丝通行证 ×1'));
       expect(
         first.data,
-        const HuyaGift(
+        HuyaGift(
           id: '22225',
           name: '粉丝通行证',
           count: 1,
           combo: 1,
           payTotal: 10,
           comboKey: '9540329646482:1790800570981',
+          iconUrl: Uri.parse(
+            'https://fileserver.cdn.huya.com/admin_gift_merge/bee23f15466f4dd890a31c36ba3ea321/36.png',
+          ),
         ),
       );
       // E05.5: the shared gift; `lPayTotal`'s unit is not documented.
@@ -775,7 +778,17 @@ void main() {
                 .toBytes();
         final fromCatalog = HuyaDanmakuProtocol.decode(push(unnamed)).messages.single;
         expect(fromCatalog.message, '虎粮 ×1');
-        expect(fromCatalog.data, const HuyaGift(id: '4', name: '虎粮', count: 1, combo: 1, payTotal: 0));
+        expect(
+          fromCatalog.data,
+          HuyaGift(
+            id: '4',
+            name: '虎粮',
+            count: 1,
+            combo: 1,
+            payTotal: 0,
+            iconUrl: Uri.parse('https://huyaimg.msstatic.com/cdnimage/actprop/4_1__24_1551927228.jpg'),
+          ),
+        );
         expect(
           HuyaDanmakuProtocol.decode(
             push(

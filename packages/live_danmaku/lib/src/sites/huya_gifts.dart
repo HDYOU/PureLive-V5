@@ -737,6 +737,22 @@ abstract final class HuyaGiftCatalog {
     33971: '极光女神',
   };
 
+  /// The classic gifts' pictures by `iItemType`: the web table never lists
+  /// 虎粮 and 藏宝图, so they are built in (the open platform's published
+  /// `iconUrl`).
+  static const Map<int, String> icons = {
+    4: 'https://huyaimg.msstatic.com/cdnimage/actprop/4_1__24_1551927228.jpg',
+    12: 'https://huyaimg.msstatic.com/cdnimage/actprop/12_1__24_1551927570.jpg',
+    20114: 'https://fileserver.cdn.huya.com/admin_gift_merge/05fd9e5045f24cbb8ac813c31a8f4e0b/36.png',
+    20201: 'https://fileserver.cdn.huya.com/admin_gift_merge/d2b1a269cfa7403e87ce80fc6a6d872f/36.png',
+    20389: 'https://fileserver.cdn.huya.com/admin_gift_merge/572fd524873f454bb5860dbb389c1b05/36.png',
+    21731: 'https://huyaimg.msstatic.com/cdnimage/actprop/21731_1__45_1705306624.jpg',
+    22225: 'https://fileserver.cdn.huya.com/admin_gift_merge/bee23f15466f4dd890a31c36ba3ea321/36.png',
+    22569: 'https://huyaimg.msstatic.com/cdnimage/actprop/22569_1__45_1730897229.jpg',
+    22583: 'https://huyaimg.msstatic.com/cdnimage/actprop/22583_1__45_1732000684.jpg',
+    23513: 'https://huyaimg.msstatic.com/cdnimage/actprop/23513_1__45_1764666231.jpg',
+  };
+
   /// The name for [id], null when the table has none.
   static String? nameFor(int id) => names[id];
 }
