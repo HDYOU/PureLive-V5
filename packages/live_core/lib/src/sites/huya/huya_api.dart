@@ -78,6 +78,7 @@ final class HuyaDanmakuArgs {
     required this.subSid,
     this.superChats,
     this.roomCounts,
+    this.giftCatalog,
   });
 
   /// Streamer uid (`profileInfo.uid`).
@@ -95,6 +96,11 @@ final class HuyaDanmakuArgs {
 
   /// Reads the room's VIP and guard totals; null when [topSid] is 0.
   final Future<({int vip, int guard})?> Function()? roomCounts;
+
+  /// The web room's gift names by id (`getPidPropsList`); the danmaku
+  /// connection merges them before opening so packets the room does not
+  /// name still get a name. Null skips it.
+  final Future<Map<int, String>?> Function()? giftCatalog;
 
   /// The JSON 3.x printed for these arguments.
   @override
@@ -1201,6 +1207,51 @@ abstract final class HuyaApi {
     final rsp = _decoded(() => packet.struct('tRsp'), 'getGuardianCount');
     if (rsp == null) throw const ApiChanged(_site, 'getGuardianCount: no tRsp');
     return max(0, rsp.integer(0) ?? 0);
+  }
+
+  /// `wupui.getPidPropsList` (`GetPidPropsListReq`: 0 tUserId, 1 lPresenterUid,
+  /// 2 iGameId): the web room's gift table. Its `tRsp` lists gifts as
+  /// `PropsRawInfo` either directly (tag 0) or as encoded `vData` entries
+  /// (tag 11); [giftCatalogResponse] reads the non-empty names.
+  static Uint8List giftCatalogRequest(int presenterUid, {required HuyaUserId userId}) => WupPacket(
+    servant: 'wupui',
+    function: 'getPidPropsList',
+    params: {
+      'tReq': WupPacket.structParam(
+        (writer) => writer
+          ..writeStruct(0, userId.writeTo)
+          ..writeInt(1, presenterUid)
+          ..writeInt(2, 0),
+      ),
+    },
+  ).encode();
+
+  /// The `getPidPropsList` answer's gift names by id: tag 0 entries whose tag 1
+  /// is `sPropsName`, and tag 11 entries whose tag 1 is a `PropsRawInfo`
+  /// (`vData`, tag 0 id, tag 1 name). Only non-empty names are kept; a
+  /// non-zero return code is `ApiChanged`.
+  static Map<int, String> giftCatalogResponse(List<int> bytes, {int status = 200}) {
+    final packet = _wup(bytes, status: status, what: 'getPidPropsList');
+    if (packet.code != 0) throw ApiChanged(_site, 'getPidPropsList code ${packet.code}');
+    final rsp = _decoded(() => packet.struct('tRsp'), 'getPidPropsList');
+    if (rsp == null) return const {};
+    final names = <int, String>{};
+    for (final item in rsp.list(0)) {
+      if (item is! TarsStruct) continue;
+      final id = item.integer(0) ?? 0;
+      final name = (item.string(1) ?? '').trim();
+      if (id > 0 && name.isNotEmpty) names[id] = name;
+    }
+    for (final item in rsp.list(11)) {
+      if (item is! TarsStruct) continue;
+      final raw = item.bytes(1);
+      if (raw == null) continue;
+      final info = _decoded(() => TarsStruct.decode(raw), 'getPidPropsList vData')!;
+      final id = info.integer(0) ?? int.tryParse(info.string(0) ?? '') ?? 0;
+      final name = (info.string(1) ?? '').trim();
+      if (id > 0 && name.isNotEmpty) names[id] = name;
+    }
+    return names;
   }
 
   /// The headline message board (3.x `getHuyaSuperChatMessageList` with
