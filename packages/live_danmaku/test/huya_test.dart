@@ -47,12 +47,24 @@ int? _pushId(List<int> frame) {
 
 final Map<int, Uint8List> _frameAt = {for (final frame in _frames) frame.index: frame.bytes};
 
+/// The `iUserLevel` (tag 7) of a chat's `MessageNotice`.
+String _levelAt(Uint8List frame) {
+  final push = TarsStruct.decode(TarsStruct.decode(frame).bytes(1)!);
+  final level = TarsStruct.decode(push.bytes(2)!).integer(7) ?? 0;
+  return level > 0 ? '$level' : '';
+}
+
 /// M5.F B-4: 3.x's messages with the upgrade applied, a single push's
-/// message carrying its `lMsgId` as `huya:{id}` (3.x left it without one).
+/// message carrying its `lMsgId` as `huya:{id}` (3.x left it without one),
+/// and the chat's account level from `iUserLevel`.
 List<Map<String, Object?>> get _recordedMessages => [
   for (final message in _legacyMessages)
     if (_pushId(_frameAt[message['frame']]!) case final id? when id > 0)
-      {...message, 'messageId': 'huya:$id'}
+      {
+        ...message,
+        'messageId': 'huya:$id',
+        if (message['type'] == 'chat') 'userLevel': _levelAt(_frameAt[message['frame']]!),
+      }
     else
       message,
 ];
@@ -142,6 +154,7 @@ Uint8List _body(Map<String, Object?> spec) {
     ..writeInt(1, chat['tid'] as int? ?? 0)
     ..writeInt(2, chat['tid'] as int? ?? 0);
   if (chat['content'] case final String content) writer.writeString(3, content);
+  if (chat['level'] case final int level) writer.writeInt(7, level);
   if (chat['color'] case final int color) {
     writer.writeStruct(
       6,
@@ -276,10 +289,10 @@ final Uint8List _notice = _serverFrame({
 });
 
 /// A chat as a single push.
-Uint8List _chat(String text) => _serverFrame({
+Uint8List _chat(String text, {int? level}) => _serverFrame({
   'command': 7,
   'uri': HuyaDanmakuProtocol.chatUri,
-  'chat': {'uid': 7, 'nick': 'A', 'content': text},
+  'chat': {'uid': 7, 'nick': 'A', 'content': text, 'level': ?level},
 });
 
 HuyaDanmakuArgs _args({
@@ -506,6 +519,15 @@ void main() {
       final beat = TarsStruct.decode(_heartbeat);
       expect(beat.integer(0), HuyaDanmakuProtocol.heartbeatCommand);
       expect(beat.bytes(1), isEmpty);
+    });
+
+    test('a chat carries the sender account level (tag 7, senderLevel)', () {
+      final message = HuyaDanmakuProtocol.decode(_chat('hi', level: 12)).messages.single;
+      expect((message.userLevel, message.userLevelValue), ('12', 12));
+      final none = HuyaDanmakuProtocol.decode(_chat('hi', level: 0)).messages.single;
+      expect((none.userLevel, none.userLevelValue), ('', 0));
+      final missing = HuyaDanmakuProtocol.decode(_chat('hi')).messages.single;
+      expect((missing.userLevel, missing.userLevelValue), ('', 0));
     });
 
     test('colour: 0 or less is white, the rest as LiveMessageColor.numberToColor', () {

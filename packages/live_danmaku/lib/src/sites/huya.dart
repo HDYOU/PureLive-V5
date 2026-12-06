@@ -240,12 +240,17 @@ abstract final class HuyaDanmakuProtocol {
     final notice = TarsStruct.decode(body ?? const []);
     final sender = notice.struct(0);
     final medal = _fanBadge(notice);
+    // Tag 7 is the sender's account level (`senderLevel` in the open
+    // protocol); it is stable per user, unlike the fan badge's own level.
+    final level = notice.integer(7) ?? 0;
     return LiveMessage(
       type: LiveMessageType.chat,
       color: color(notice.struct(6)?.integer(0) ?? 0),
       message: notice.string(3) ?? '',
       userName: sender?.string(2) ?? '',
       userId: '${sender?.integer(0) ?? 0}',
+      userLevel: level > 0 ? '$level' : '',
+      userLevelValue: level > 0 ? level : 0,
       fansName: medal.name,
       fansLevel: medal.level,
       messageId: _messageId(eventId),
