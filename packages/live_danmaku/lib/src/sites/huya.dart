@@ -30,6 +30,29 @@ final class HuyaGift extends LiveGift {
     super.comboKey,
   }) : super(comboTotal: combo, totalValue: payTotal > 0 ? payTotal : null);
 
+  /// The platform-wide gifts the client can name without a table request
+  /// (E05.5, D07.6). A packet's `sPropsName` wins; this only fills a packet
+  /// that carried no name. Room- and game-specific names are not here.
+  static const Map<int, String> catalog = {
+    4: '虎粮',
+    12: '藏宝图',
+    20206: '荧光棒',
+    20267: '钞票枪',
+    20269: '虎牙一号',
+    20271: '魔法书',
+    20273: '火锅',
+    20279: '高能预警',
+    20493: '糖豆车',
+    20571: '粉丝牌',
+    20699: '超粉虎粮',
+    21499: '超粉扭蛋',
+    22225: '粉丝通行证',
+    23097: '贵族水晶',
+  };
+
+  /// The catalog name for [id], null when it is not a platform-wide gift.
+  static String? nameFor(int id) => catalog[id];
+
   /// `iItemGroup`, at least 1: the combo counter. A combo sends one packet
   /// per hit with the same `lComboSeqId`, counting 1, 2, 3…
   final int combo;
@@ -289,22 +312,23 @@ abstract final class HuyaDanmakuProtocol {
   /// uri 6501 (`SendItemSubBroadcastPacket`, the web client's field names):
   /// tag 0 `iItemType`, 2 `iItemCount`, 4 `lSenderUid`, 6 `sSenderNick`, 9
   /// `iItemGroup` (the combo counter), 20 `sPropsName`, 39 `lComboSeqId`
-  /// (the combo's id, D07.6: [comboKey]), 41 `lPayTotal`. A gift without a
-  /// name is not reported (the web client names it from a gift table this
-  /// client does not load). Reported as a gift holding a [HuyaGift]; the
-  /// text is `虎粮 ×1`.
+  /// (the combo's id, D07.6: [comboKey]), 41 `lPayTotal`. A packet with no
+  /// `sPropsName` takes [HuyaGift.catalog]'s name for its id; an id outside
+  /// the catalog is not reported. Reported as a gift holding a [HuyaGift];
+  /// the text is `虎粮 ×1`.
   static LiveMessage? gift(Uint8List? body, int eventId) {
     final packet = TarsStruct.decode(body ?? const []);
-    final name = (packet.string(20) ?? '').trim();
-    if (name.isEmpty) return null;
     final count = packet.integer(2) ?? 0;
     final combo = packet.integer(9) ?? 0;
     final payTotal = packet.integer(41) ?? 0;
     final id = packet.integer(0) ?? 0;
+    final name = (packet.string(20) ?? '').trim();
+    final resolved = name.isNotEmpty ? name : HuyaGift.nameFor(id);
+    if (resolved == null || resolved.isEmpty) return null;
     final uid = packet.integer(4) ?? 0;
     final data = HuyaGift(
       id: id == 0 ? '' : '$id',
-      name: name,
+      name: resolved,
       count: count > 0 ? count : 1,
       combo: combo > 0 ? combo : 1,
       payTotal: payTotal > 0 ? payTotal : 0,
