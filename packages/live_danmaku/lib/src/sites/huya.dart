@@ -28,8 +28,8 @@ final class HuyaGift extends LiveGift {
     required super.count,
     required this.combo,
     required this.payTotal,
-    super.comboKey,
     super.iconUrl,
+    super.comboKey,
   }) : super(comboTotal: combo, totalValue: payTotal > 0 ? payTotal : null);
 
   /// The platform-wide gifts the client can name without a table request
