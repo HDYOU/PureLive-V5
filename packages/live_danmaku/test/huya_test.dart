@@ -689,14 +689,15 @@ void main() {
   });
 
   group('M4.D: gifts (uri 6501)', () {
-    test('the admin gift pictures map 虎粮, 魔法书, 超粉虎粮 and 小月亮', () {
-      for (final (id, hash) in [
-        (4, '11d634bb72034859afdb93c7217b2268'),
-        (20271, 'f03c9e67427245e3892f5d05dea899e3'),
-        (20699, '9041bf229f8d4218aac391987d3854d8'),
-        (20114, '05fd9e5045f24cbb8ac813c31a8f4e0b'),
+    test('the admin gift pictures map 虎粮, 小紫本, 魔法指环, 超粉虎粮 and 小月亮', () {
+      for (final (id, url) in [
+        (4, 'https://fileserver.cdn.huya.com/admin_gift_merge/11d634bb72034859afdb93c7217b2268/36.png'),
+        (22263, 'https://fileserver.cdn.huya.com/admin_gift_merge/f03c9e67427245e3892f5d05dea899e3/36.png'),
+        (22265, 'https://huyaimg.msstatic.com/cdnimage/actprop/22265_1__45_1724405475.jpg'),
+        (20699, 'https://fileserver.cdn.huya.com/admin_gift_merge/9041bf229f8d4218aac391987d3854d8/36.png'),
+        (20114, 'https://fileserver.cdn.huya.com/admin_gift_merge/05fd9e5045f24cbb8ac813c31a8f4e0b/36.png'),
       ]) {
-        expect(HuyaGift.iconFor(id), Uri.parse('https://fileserver.cdn.huya.com/admin_gift_merge/$hash/36.png'));
+        expect(HuyaGift.iconFor(id), Uri.parse(url));
       }
     });
 
