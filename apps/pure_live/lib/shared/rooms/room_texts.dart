@@ -50,7 +50,7 @@ typedef AudienceFigure = ({AudienceMetricType type, String value, String? label,
 List<AudienceFigure> audienceFigures(LiveRoom room, {int? vipCount}) {
   AudienceFigure figure(AudienceMetricType type, String value) => (type: type, value: value, label: null, icon: null);
 
-  final vip = vipCount ?? room.vipCount;
+  final vip = vipCount;
   return [
     if (vip != null && vip >= 0)
       (type: AudienceMetricType.unknown, value: '$vip', label: i18n('audience_nobles'), icon: AppIcons.audienceOnline),

@@ -285,7 +285,6 @@ final class StripchatSite extends LiveSite
       room = room.copyWith(
         onlineViewers: members.total > 0 ? '${members.total}' : null,
         audienceMetricType: members.total > 0 ? AudienceMetricType.onlineViewers : null,
-        vipCount: members.vip,
       );
     }
     // Build the HLS master URIs: probe each edge-hls CDN in parallel
