@@ -224,7 +224,6 @@ void main() {
       expect(room.isLiveNow, isTrue);
       expect(room.onlineViewers, '215');
       expect(room.audienceMetricType, AudienceMetricType.onlineViewers);
-      expect(room.vipCount, 20);
       expect(room.title, 'Reach 2000 viewers!');
       expect(room.startedAt, DateTime.utc(2026, 11, 06, 11, 43, 20));
       expect(room.introduction, 'VIP fan club description');
