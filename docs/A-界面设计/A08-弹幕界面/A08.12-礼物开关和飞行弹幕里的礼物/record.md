@@ -81,3 +81,9 @@
 ## 提交
 
 - `f6870af2f` 代码和测试；`7748430f7` 文档和登记表；本条记录门禁结果的提交。合并提交由维护者补。
+
+## 2026-12-07：飞行礼物写元
+
+- 用户要求飞过画面的礼物显示“多少元”。`flyingGiftWords` 在“名字 送出 礼物 ×N”后追加 `giftValueText(gift, inYuan: true)`：按礼物显示的总数换算，能换算成元的单位写“N 元”，`LiveGiftUnit.other`、免费或无数值的礼物不写。
+- 测试 `apps/pure_live/test/shared/gift_flights_test.dart` 的单条、连击、平台计数、结束总数都改成带“N 元”的期望；A08.12 README/verify 和 V03.5 的飞行礼物描述同步。
+- 本机缺少 GTK/`cnativeapi` 构建依赖，`flutter test` 未能跑；改动文件 `dart analyze` 无问题。

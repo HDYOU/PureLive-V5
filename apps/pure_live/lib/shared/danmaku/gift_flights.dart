@@ -162,14 +162,17 @@ final class GiftFlights {
       giftMessageWith(message, CombinedGift(gift, count: total, sends: sends));
 }
 
-/// What a flying gift says: the sender's name and the gift's sentence,
-/// "名字 送出 小心心 ×3" (the chat list's gift line in one run of text).
+/// What a flying gift says: the sender's name, the gift's sentence and its
+/// value in yuan, "名字 送出 小心心 ×3 3 元" (the chat list's gift line in one
+/// run of text).
 String flyingGiftWords(LiveMessage message, {String streamer = ''}) {
   final gift = message.gift;
   if (gift == null) return message.message;
   final name = message.userName.trim();
   final sentence = giftSentence(gift, streamer: streamer);
-  return name.isEmpty ? sentence : '$name $sentence';
+  final value = giftValueText(gift, inYuan: true);
+  final words = value == null ? sentence : '$sentence $value';
+  return name.isEmpty ? words : '$name $words';
 }
 
 /// One combo on its way: its message holding the total so far, when its
