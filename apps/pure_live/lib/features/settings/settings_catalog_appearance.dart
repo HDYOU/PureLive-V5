@@ -16,6 +16,14 @@ void _addAppearanceAndNavigation(_Catalog c) {
       keywords: ['dark', 'light', '深色', '浅色', '夜间', '暗色', '主题'],
       searchIcon: AppIcons.themeMode,
     )
+    ..toggle(
+      'live_room_background',
+      'settings_live_room_background',
+      Settings.liveRoomBackground,
+      null,
+      desc: 'settings_live_room_background_desc',
+      keywords: ['壁纸', '背景', '直播间', '弹幕', 'background', 'wallpaper', 'room'],
+    )
     ..add(
       'pure_black',
       'settings_pure_black',

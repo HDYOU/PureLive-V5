@@ -54,7 +54,13 @@ extension _LivePlayPageLayouts on _LivePlayPageState {
         ),
       ),
     );
-    return PlaybackKeyboardScope(child: page);
+    // A11.12 `liveRoomBackground` off: the frame paints the plain page colour
+    // instead of the wallpaper, so the flying danmaku has no screen-sized
+    // picture under it to rasterise every frame. The hider stays in the tree
+    // either way, so switching the setting does not rebuild the room.
+    return PlaybackKeyboardScope(
+      child: CustomBackgroundHider(enabled: !watchSetting(ref, Settings.liveRoomBackground), child: page),
+    );
   }
 
   Widget _player(

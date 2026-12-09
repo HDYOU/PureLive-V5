@@ -353,6 +353,10 @@ abstract final class Settings {
   /// Portrait full-screen display mode.
   static const StringSetting portraitFullscreenDisplayMode = _PlayerSettings.portraitFullscreenDisplayMode;
 
+  /// The cover behind a portrait picture that does not fill its area
+  /// (`AmbientBackdrop`); off leaves the plain ground colour there.
+  static const portraitCoverBackdrop = BoolSetting('portraitCoverBackdrop', section: 'player', defaultValue: true);
+
   /// Portrait PiP follows the source.
   static const BoolSetting portraitPipFollowSource = _PlayerSettings.portraitPipFollowSource;
 
@@ -667,6 +671,10 @@ abstract final class Settings {
 
   /// Optional local image or colour behind phone and desktop pages.
   static const JsonSetting customBackground = _PlayerSettings.customBackground;
+
+  /// The live room keeps the custom background (A11.12); off covers it with the
+  /// plain page colour, the danmaku layer then has nothing large to repaint.
+  static const liveRoomBackground = BoolSetting('liveRoomBackground', section: 'app', defaultValue: true);
 
   /// Local clock and media input-rate presentation; absent keys retain defaults.
   static const JsonSetting playbackHud = _PlayerSettings.playbackHud;

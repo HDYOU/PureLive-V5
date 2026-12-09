@@ -300,6 +300,8 @@ const Map<String, Object> newInV4 = {
   'videoMirror': false, // V02.96: opt-in horizontal reflection
   'portraitFullscreenDanmakuLayout': 'rolling', // A08.17: preserve existing layout
   'customBackground': <String, Object?>{}, // A11.11: no custom page background by default.
+  'liveRoomBackground': true, // A11.12: the room keeps the wallpaper; turning it off is the escape hatch.
+  'portraitCoverBackdrop': true, // A07.2 c12: the cover sits behind a portrait picture by default.
   'screenCaptureHint': 'full', // N02.4: keep the existing visible capture banner.
   'playbackHud': <String, Object?>{}, // A07.36: shared clock/rate display defaults.
   'playbackLineDetails': false, // A07.39: upgrades keep the concise line names.

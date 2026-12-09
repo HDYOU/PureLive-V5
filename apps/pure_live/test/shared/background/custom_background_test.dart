@@ -194,6 +194,51 @@ void main() {
     folder.deleteSync(recursive: true);
   });
 
+  testWidgets('a hider keeps the picture off the page that asks for it', (tester) async {
+    final services = (await tester.runAsync(testServices))!;
+    final folder = Directory('${services.dataRoot.path}/custom_background');
+    const name = 'background-hiderpage.png';
+    await tester.runAsync(() async {
+      folder.createSync(recursive: true);
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const ui.Color(0xff3366cc), ui.BlendMode.src);
+      final source = await recorder.endRecording().toImage(64, 64);
+      final png = await source.toByteData(format: ui.ImageByteFormat.png);
+      source.dispose();
+      File('${folder.path}/$name').writeAsBytesSync(png!.buffer.asUint8List());
+    });
+    final hidden = ValueNotifier<bool>(true);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appServicesProvider.overrideWithValue(services)],
+        child: MaterialApp(
+          builder: (_, child) => CustomBackgroundFrame(child: child!),
+          home: ValueListenableBuilder<bool>(
+            valueListenable: hidden,
+            builder: (context, value, _) =>
+                CustomBackgroundHider(enabled: value, child: const Scaffold(body: SizedBox.expand())),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => services.store.settings.set(Settings.customBackground, {'kind': 'image', 'file': name, 'mask': 0.4}),
+    );
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+    // The page asked for the plain page colour: nothing screen-sized is drawn
+    // under it, so the flying danmaku has nothing large to rasterise over.
+    expect(find.byType(RawImage), findsNothing);
+    hidden.value = false;
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(RawImage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(services.close);
+    folder.deleteSync(recursive: true);
+  });
+
   testWidgets('a picture is baked once into one screen-sized copy with the scrim already in it', (tester) async {
     await tester.runAsync(() async {
       final directory = Directory.systemTemp.createTempSync('purelive-background-bake-');

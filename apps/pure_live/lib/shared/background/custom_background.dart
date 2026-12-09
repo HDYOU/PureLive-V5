@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:live_store/live_store.dart';
@@ -209,7 +210,7 @@ final FutureProviderFamily<File?, String> _imageProvider = FutureProvider.family
 );
 
 /// Paints under the navigator; panels/dialogs retain their accessible surfaces.
-class CustomBackgroundFrame extends ConsumerWidget {
+class CustomBackgroundFrame extends ConsumerStatefulWidget {
   /// Wraps every phone and desktop page; never owns media decoders.
   const new({required this.child, super.key});
 
@@ -220,10 +221,46 @@ class CustomBackgroundFrame extends ConsumerWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CustomBackgroundFrame> createState() => _CustomBackgroundFrameState();
+}
+
+class _CustomBackgroundFrameState extends ConsumerState<CustomBackgroundFrame> {
+  /// How many mounted [CustomBackgroundHider]s asked for the picture to stay
+  /// off; the frame paints the plain page colour while it is not 0.
+  final ValueNotifier<int> _hidden = ValueNotifier<int>(0);
+
+  /// A rebuild for [_hidden] is already queued for the end of this frame.
+  bool _hiddenPending = false;
+
+  void _hiddenChanged() {
+    // The counter moves while a page builds (the room asks in
+    // `didChangeDependencies`), where this frame cannot rebuild itself now.
+    if (!mounted || _hiddenPending) return;
+    _hiddenPending = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _hiddenPending = false;
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _hidden.addListener(_hiddenChanged);
+  }
+
+  @override
+  void dispose() {
+    _hidden.removeListener(_hiddenChanged);
+    _hidden.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final config = CustomBackgroundConfig.fromJson(watchSetting(ref, Settings.customBackground));
     final file = config.kind == 'image' ? ref.watch(_imageProvider(config.file)).asData?.value : null;
-    if (config.kind == 'none' || (config.kind == 'image' && file == null)) return child;
+    if (config.kind == 'none' || (config.kind == 'image' && file == null)) return widget.child;
     final theme = Theme.of(context);
     final tokens = LiveColorTokens.of(context);
     final dark = theme.brightness == Brightness.dark;
@@ -241,11 +278,13 @@ class CustomBackgroundFrame extends ConsumerWidget {
         ),
       ),
       child: _BackgroundScope(
+        hidden: _hidden,
         child: Stack(
           fit: StackFit.expand,
           children: [
             if (theme.scaffoldBackgroundColor.a > 0) ColoredBox(color: theme.scaffoldBackgroundColor),
-            Positioned.fill(
+            if (_hidden.value == 0)
+              Positioned.fill(
               child: IgnorePointer(
                 child: ExcludeSemantics(
                   child: config.kind == 'color'
@@ -264,7 +303,7 @@ class CustomBackgroundFrame extends ConsumerWidget {
                 ),
               ),
             ),
-            child,
+            widget.child,
           ],
         ),
       ),
@@ -273,10 +312,75 @@ class CustomBackgroundFrame extends ConsumerWidget {
 }
 
 final class _BackgroundScope extends InheritedWidget {
-  const new({required super.child});
+  const new({required this.hidden, required super.child});
+
+  /// How many [CustomBackgroundHider]s asked the wallpaper to stay off.
+  final ValueNotifier<int> hidden;
+
+  static _BackgroundScope? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_BackgroundScope>();
 
   @override
   bool updateShouldNotify(_BackgroundScope oldWidget) => false;
+}
+
+/// Keeps the custom wallpaper off while [enabled] and this widget is mounted
+/// (`Settings.liveRoomBackground`): the frame then paints the plain page
+/// colour, so the flying danmaku does not rasterise over a screen-sized
+/// picture. Nesting counts, and the last one to go restores it.
+class CustomBackgroundHider extends StatefulWidget {
+  /// Creates the hider of [child].
+  const new({required this.child, this.enabled = true, super.key});
+
+  /// The page that stays off the wallpaper.
+  final Widget child;
+
+  /// Whether to ask the frame for the plain colour.
+  final bool enabled;
+
+  @override
+  State<CustomBackgroundHider> createState() => _CustomBackgroundHiderState();
+}
+
+class _CustomBackgroundHiderState extends State<CustomBackgroundHider> {
+  /// The counter of the frame above, if it is painting one.
+  ValueNotifier<int>? _scope;
+
+  /// The counter this widget is counted on, while it is.
+  ValueNotifier<int>? _hidden;
+
+  void _sync() {
+    final next = widget.enabled ? _scope : null;
+    if (identical(next, _hidden)) return;
+    final previous = _hidden;
+    _hidden = next;
+    if (previous != null) previous.value--;
+    if (next != null) next.value++;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scope = _BackgroundScope.of(context)?.hidden;
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(CustomBackgroundHider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    final hidden = _hidden;
+    _hidden = null;
+    if (hidden != null) hidden.value--;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// The stored picture flattened once per screen size and appearance.

@@ -1001,7 +1001,9 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
       key: ValueKey('live-play-picture-${mode.name}'),
       fit: StackFit.expand,
       children: [
-        if (mode == PortraitDisplayMode.ambient || mode == PortraitDisplayMode.balanced) AmbientBackdrop(cover: _cover),
+        // Off: the same dark gradient, without the cover (`portraitCoverBackdrop`).
+        if (mode == PortraitDisplayMode.ambient || mode == PortraitDisplayMode.balanced)
+          AmbientBackdrop(cover: watchSetting(ref, Settings.portraitCoverBackdrop) ? _cover : ''),
         if (mode == PortraitDisplayMode.balanced)
           LayoutBuilder(
             builder: (context, constraints) => ClipRect(
