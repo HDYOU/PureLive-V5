@@ -876,6 +876,9 @@ abstract final class AppIcons {
   /// Theme colour (and the loading colour).
   static const IconData themeColor = Remix.palette_line;
 
+  /// The custom background in the live room (A11.12).
+  static const IconData liveRoomBackground = Remix.image_line;
+
   /// Dynamic colour.
   static const IconData dynamicColor = Remix.magic_line;
 
@@ -1279,6 +1282,9 @@ abstract final class AppIcons {
 
   /// The portrait full-screen picture.
   static const IconData portraitDisplay = Remix.expand_up_down_line;
+
+  /// The cover behind a portrait picture that does not fill its area (A07.2).
+  static const IconData portraitCoverBackdrop = Remix.image_2_line;
 
   /// The mini window follows the picture.
   static const IconData portraitPip = Remix.picture_in_picture_line;

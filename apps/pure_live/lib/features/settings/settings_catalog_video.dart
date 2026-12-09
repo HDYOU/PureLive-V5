@@ -440,6 +440,15 @@ void _addVideoSettings(_Catalog c) {
       requires: () => [needsOn(Settings.enablePortraitStreamAdaptation, 'portrait_smart_detection')],
       keywords: ['竖屏', 'portrait'],
     )
+    ..toggle(
+      'portrait_cover_backdrop',
+      'portrait_cover_backdrop',
+      Settings.portraitCoverBackdrop,
+      AppIcons.portraitCoverBackdrop,
+      desc: 'portrait_cover_backdrop_desc',
+      requires: () => [needsOn(Settings.enablePortraitStreamAdaptation, 'portrait_smart_detection')],
+      keywords: ['竖屏', '封面', '背景', '模糊', '沉浸', 'portrait', 'cover', 'backdrop'],
+    )
     ..choice<String>(
       'portrait_layout',
       'portrait_layout_mode',
@@ -487,14 +496,6 @@ void _addVideoSettings(_Catalog c) {
       hint: 'portrait_fullscreen_display_mode_desc',
       valueBelow: true,
       keywords: ['竖屏', 'portrait', '全屏'],
-    )
-    ..toggle(
-      'portrait_cover_backdrop',
-      'portrait_cover_backdrop',
-      Settings.portraitCoverBackdrop,
-      AppIcons.portraitDisplay,
-      desc: 'portrait_cover_backdrop_desc',
-      keywords: ['竖屏', '封面', '背景', '模糊', '沉浸', 'portrait', 'cover', 'backdrop'],
     )
     // U.2b2 (U.2b c14, X1 A): new, off by default; phones only.
     ..toggle(

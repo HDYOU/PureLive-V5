@@ -20,7 +20,7 @@ void _addAppearanceAndNavigation(_Catalog c) {
       'live_room_background',
       'settings_live_room_background',
       Settings.liveRoomBackground,
-      null,
+      AppIcons.liveRoomBackground,
       desc: 'settings_live_room_background_desc',
       keywords: ['壁纸', '背景', '直播间', '弹幕', 'background', 'wallpaper', 'room'],
     )
