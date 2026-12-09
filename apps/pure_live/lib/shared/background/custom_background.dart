@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -130,6 +131,66 @@ final class CustomBackgroundFiles {
   }
 }
 
+/// Flattens the stored picture and its scrim into one raster of exactly
+/// [pixels]: the wallpaper layer then paints a single 1:1 blit per frame.
+///
+/// The room's flying danmaku repaint every refresh, and Impeller keeps no
+/// raster cache, so a filtered upscale of a multi-megapixel picture plus a
+/// full-screen translucent rectangle under it were paid on every one of those
+/// frames. Baking once turns that into one unfiltered screen-sized copy, and
+/// decodes the source no larger than the screen needs either.
+Future<ui.Image> bakeCustomBackground({
+  required File file,
+  required Size pixels,
+  required BoxFit fit,
+  required Color scrim,
+}) async {
+  final width = math.max(1, pixels.width.round());
+  final height = math.max(1, pixels.height.round());
+  final bytes = await file.readAsBytes();
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  ui.Image? source;
+  try {
+    descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final sourceWidth = descriptor.width;
+    final sourceHeight = descriptor.height;
+    if (sourceWidth <= 0 || sourceHeight <= 0) throw const FormatException('Image not decodable');
+    // Cover needs the whole screen at source resolution; the other fittings
+    // never show it larger than 1:1, and never enlarge the source either.
+    final scale = math.min(1, math.max(width / sourceWidth, height / sourceHeight));
+    codec = await descriptor.instantiateCodec(
+      targetWidth: math.max(1, (sourceWidth * scale).round()),
+      targetHeight: math.max(1, (sourceHeight * scale).round()),
+    );
+    source = (await codec.getNextFrame()).image;
+    final sourceSize = Size(source.width.toDouble(), source.height.toDouble());
+    final screen = Size(width.toDouble(), height.toDouble());
+    final fitted = applyBoxFit(fit, sourceSize, screen);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+      ..drawImageRect(
+        source,
+        Alignment.center.inscribe(fitted.source, Offset.zero & sourceSize),
+        Alignment.center.inscribe(fitted.destination, Offset.zero & screen),
+        Paint()..filterQuality = FilterQuality.medium,
+      )
+      ..drawRect(Offset.zero & screen, Paint()..color = scrim);
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(width, height);
+    } finally {
+      picture.dispose();
+    }
+  } finally {
+    source?.dispose();
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer.dispose();
+  }
+}
+
 /// Image selection is supplied by native plugins, and replaceable in tests.
 final customBackgroundPickerProvider = Provider<Future<File?> Function()>(
   (ref) =>
@@ -183,25 +244,23 @@ class CustomBackgroundFrame extends ConsumerWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            ColoredBox(color: theme.scaffoldBackgroundColor),
+            if (theme.scaffoldBackgroundColor.a > 0) ColoredBox(color: theme.scaffoldBackgroundColor),
             Positioned.fill(
               child: IgnorePointer(
                 child: ExcludeSemantics(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (config.kind == 'color')
-                        ColoredBox(color: Color(config.color))
-                      else
-                        Image.file(
-                          file!,
-                          fit: BoxFit.values.asNameMap()[config.fit],
-                          gaplessPlayback: true,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  child: config.kind == 'color'
+                      ? Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(color: Color(config.color)),
+                            ColoredBox(color: theme.colorScheme.surface.withValues(alpha: config.mask)),
+                          ],
+                        )
+                      : _BakedBackground(
+                          file: file!,
+                          fit: BoxFit.values.asNameMap()[config.fit]!,
+                          scrim: tokens.canvas.withValues(alpha: veilAlpha),
                         ),
-                      ColoredBox(color: tokens.canvas.withValues(alpha: veilAlpha)),
-                    ],
-                  ),
                 ),
               ),
             ),
@@ -218,6 +277,116 @@ final class _BackgroundScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_BackgroundScope oldWidget) => false;
+}
+
+/// The stored picture flattened once per screen size and appearance.
+///
+/// [RawImage] on the baked copy is one 1:1 blit; while a window resize settles
+/// the previous copy is stretched instead of re-baking on every step.
+class _BakedBackground extends StatefulWidget {
+  const new({required this.file, required this.fit, required this.scrim});
+
+  /// The app-owned picture.
+  final File file;
+
+  /// How it fills the screen.
+  final BoxFit fit;
+
+  /// The theme scrim baked over it.
+  final Color scrim;
+
+  @override
+  State<_BakedBackground> createState() => _BakedBackgroundState();
+}
+
+class _BakedBackgroundState extends State<_BakedBackground> {
+  /// How long a size change may keep changing before the copy is remade.
+  static const Duration settle = Duration(milliseconds: 120);
+
+  ui.Image? _baked;
+  Size? _bakedPixels;
+  Size? _target;
+  Timer? _pending;
+  int _generation = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final media = MediaQuery.maybeOf(context);
+    final target = media == null
+        ? null
+        : Size(media.size.width * media.devicePixelRatio, media.size.height * media.devicePixelRatio);
+    if (target == _target) return;
+    _target = target;
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(_BakedBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.file.path != widget.file.path || oldWidget.fit != widget.fit || oldWidget.scrim != widget.scrim) {
+      _schedule();
+    }
+  }
+
+  void _schedule() {
+    _pending?.cancel();
+    // The first copy is not worth a visible gap; later ones wait out a drag.
+    if (_baked == null) {
+      unawaited(_bake());
+      return;
+    }
+    _pending = Timer(settle, () => unawaited(_bake()));
+  }
+
+  Future<void> _bake() async {
+    final pixels = _target;
+    if (pixels == null) return;
+    final generation = ++_generation;
+    ui.Image? baked;
+    try {
+      baked = await bakeCustomBackground(
+        file: widget.file,
+        pixels: pixels,
+        fit: widget.fit,
+        scrim: widget.scrim,
+      );
+    } on Object {
+      // Unreadable or undecodable: the previous copy, or nothing, stays.
+      return;
+    }
+    if (!mounted || generation != _generation) {
+      baked.dispose();
+      return;
+    }
+    final previous = _baked;
+    setState(() {
+      _baked = baked;
+      _bakedPixels = pixels;
+    });
+    previous?.dispose();
+  }
+
+  @override
+  void dispose() {
+    _pending?.cancel();
+    _generation++;
+    _baked?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final baked = _baked;
+    if (baked == null) return const SizedBox.shrink();
+    return RepaintBoundary(
+      child: RawImage(
+        image: baked,
+        fit: _bakedPixels == _target ? BoxFit.fill : BoxFit.cover,
+        filterQuality: FilterQuality.none,
+      ),
+    );
+  }
 }
 
 /// A bounded navigation surface over the static custom wallpaper (`DS-111`).
