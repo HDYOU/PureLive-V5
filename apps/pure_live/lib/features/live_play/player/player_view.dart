@@ -45,6 +45,7 @@ import 'package:pure_live/features/live_play/replay/replay_seek_gestures.dart';
 import 'package:pure_live/features/live_play/replay/room_replay_controls.dart';
 import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/platform/display_mode.dart';
+import 'package:pure_live/shared/background/custom_background.dart';
 import 'package:pure_live/shared/danmaku/danmaku_overlay.dart';
 import 'package:pure_live/shared/danmaku/danmaku_settings.dart';
 import 'package:pure_live/shared/danmaku/danmaku_templates.dart';
@@ -1457,8 +1458,12 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
         );
       },
     );
+    // Black, or the wallpaper through the letterbox: a fullscreen room keeps
+    // black (the picture is the page), the inline one lets the wallpaper show
+    // when it is on (A11.12).
+    final ground = widget.display == RoomDisplay.fullscreen ? OnVideoColors.ground : playerGroundOf(context);
     return ColoredBox(
-      color: OnVideoColors.ground,
+      color: ground,
       child: MouseRegion(
         onHover: (_) => _touch(),
         child: Stack(

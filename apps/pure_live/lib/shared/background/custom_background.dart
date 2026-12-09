@@ -209,6 +209,11 @@ final FutureProviderFamily<File?, String> _imageProvider = FutureProvider.family
   (ref, name) => ref.watch(customBackgroundFilesProvider).resolve(name),
 );
 
+/// The colour a picture box paints around the video: black, or clear while the
+/// custom wallpaper shows through the letterbox (A11.12).
+Color playerGroundOf(BuildContext context) =>
+    CustomBackgroundFrame.visibleOf(context) ? OnVideoColors.clear : OnVideoColors.ground;
+
 /// Paints under the navigator; panels/dialogs retain their accessible surfaces.
 class CustomBackgroundFrame extends ConsumerStatefulWidget {
   /// Wraps every phone and desktop page; never owns media decoders.
@@ -216,6 +221,13 @@ class CustomBackgroundFrame extends ConsumerStatefulWidget {
 
   /// Whether a valid background is currently visible below this context.
   static bool activeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_BackgroundScope>() != null;
+
+  /// Whether the wallpaper is painted right now: one is configured and no page
+  /// below asked it off ([CustomBackgroundHider]).
+  static bool visibleOf(BuildContext context) {
+    final scope = _BackgroundScope.of(context);
+    return scope != null && scope.hidden.value == 0;
+  }
 
   /// Application navigator and floating layers.
   final Widget child;

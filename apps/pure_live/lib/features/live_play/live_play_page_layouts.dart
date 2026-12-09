@@ -477,7 +477,7 @@ extension _LivePlayPageLayouts on _LivePlayPageState {
         key: const ValueKey('live-play-phone-landscape'),
         children: [
           Expanded(
-            child: ColoredBox(color: OnVideoColors.ground, child: player),
+            child: ColoredBox(color: playerGroundOf(context), child: player),
           ),
           DecoratedBox(
             decoration: BoxDecoration(
@@ -541,7 +541,7 @@ extension _LivePlayPageLayouts on _LivePlayPageState {
       ),
     );
     final video = ColoredBox(
-      color: OnVideoColors.ground,
+      color: playerGroundOf(context),
       child: portrait ? player : SizedBox.expand(key: const ValueKey('live-play-video-frame'), child: player),
     );
     final scheme = Theme.of(context).colorScheme;
