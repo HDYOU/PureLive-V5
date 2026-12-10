@@ -58,6 +58,8 @@ void main() {
         final matrix = tester.widget<Transform>(find.byKey(const ValueKey('video-zoom-transform'))).transform;
         expect(matrix.entry(0, 3), 450);
         expect(matrix.entry(1, 3), 300);
+        // The picture holds its frame for the length of the gesture.
+        expect(zoom.holding.value, isTrue);
         expect(tester.element(find.byKey(_surface)), same(original));
         // The picture sits in its own layer *under* the matrix, so a gesture
         // only changes how that layer is composited and never re-paints the
@@ -74,6 +76,7 @@ void main() {
       zoom.reset();
       await tester.pump();
       expect(zoom.scale, 1);
+      expect(zoom.holding.value, isFalse);
       expect(tester.element(find.byKey(_surface)), same(original));
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());

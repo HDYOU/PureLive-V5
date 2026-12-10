@@ -13,6 +13,13 @@ final class VideoZoomController extends ChangeNotifier {
   Offset _startOffset = Offset.zero;
   Offset _anchor = Offset.zero;
   bool _gesturing = false;
+
+  /// Whether a gesture currently owns the transform, for the picture to hold
+  /// its frame: a texture-backed picture is re-sampled while it is being
+  /// scaled, faster than the decoder produces frames, and that shows as the
+  /// picture flickering (see `LiveVideoView.freezeTexture`). Changes at the
+  /// start and the end of a gesture only, never per touch update.
+  final ValueNotifier<bool> holding = ValueNotifier<bool>(false);
   bool _closed = false;
   Object? _viewportOwner;
   RenderBox? Function()? _readBox;
@@ -54,6 +61,7 @@ final class VideoZoomController extends ChangeNotifier {
     _startOffset = _bounded(_offset, box.size, _scale);
     _anchor = (point - box.size.center(Offset.zero) - _startOffset) / _scale;
     _gesturing = true;
+    holding.value = true;
     return true;
   }
 
@@ -75,6 +83,7 @@ final class VideoZoomController extends ChangeNotifier {
   void end({bool cancelled = false}) {
     if (_closed || !_gesturing) return;
     _gesturing = false;
+    holding.value = false;
     if (cancelled) {
       _scale = _startScale;
       _offset = _startOffset;
@@ -86,6 +95,7 @@ final class VideoZoomController extends ChangeNotifier {
   void reset() {
     if (_closed) return;
     _gesturing = false;
+    holding.value = false;
     if (_scale == 1 && _offset == Offset.zero) return;
     _scale = 1;
     _offset = Offset.zero;
@@ -106,6 +116,7 @@ final class VideoZoomController extends ChangeNotifier {
     _gesturing = false;
     _readBox = null;
     _viewportOwner = null;
+    holding.dispose();
     super.dispose();
   }
 }

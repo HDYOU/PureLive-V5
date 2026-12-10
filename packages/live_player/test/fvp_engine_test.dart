@@ -131,6 +131,28 @@ void main() {
       expect(fitted.fit, BoxFit.cover);
       expect(fitted.alignment, Alignment.topCenter);
 
+      // A two-finger gesture holds the frame instead of taking new ones.
+      expect(texture.freeze, isFalse);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: LiveVideoView(session: session, fit: BoxFit.cover, freezeTexture: true),
+        ),
+      );
+      await tester.pump();
+      expect(tester.widget<Texture>(find.byType(Texture)).freeze, isTrue);
+      // The frame already on screen stays up: the texture is not replaced.
+      expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: LiveVideoView(session: session, fit: BoxFit.cover),
+        ),
+      );
+      await tester.pump();
+      expect(tester.widget<Texture>(find.byType(Texture)).freeze, isFalse);
+
       // A stopped or disposed engine's picture goes back to the fill.
       engine.textureId.value = null;
       await tester.pump();
