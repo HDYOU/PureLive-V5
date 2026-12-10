@@ -256,6 +256,80 @@ void main() {
       expect(secondPingCount, firstPingCount);
     });
 
+    test("the platform's own hlsLines: a room the CDN hosts cannot address still plays", () async {
+      // The config names no CDN host at all (a rotated answer), which used to
+      // leave a live room without stream data: live on screen, nothing to
+      // play. The cam answer names the playlists itself.
+      const line = 'https://edge-hls.doppiocdn.live/hls/prettygirl-webcam/master/prettygirl-webcam_auto.m3u8?psch=v2';
+      final setup = _setup(
+        ['S05-userid'],
+        autoConfig: false,
+        extra: [
+          _synthetic(
+            'https://zh.virtualtaboo.live/api/front/v2/models/12345678/cam'
+            '?timezoneOffset=-480&triggerRequest=loadCam&withRecentShow=1',
+            {
+            'user': {
+              'user': {'id': 12345678, 'username': 'prettygirl', 'status': 'public', 'isLive': true},
+            },
+            'cam': {'streamName': 'prettygirl-webcam', 'hlsLines': [line]},
+          }),
+          _synthetic('https://zh.virtualtaboo.live/api/front/v2/models/12345678/members', {'members': <Object>[]}),
+          _synthetic('https://zh.virtualtaboo.live/api/front/v3/config/initial', {
+            'initial': {
+              'common': {'hlsStreamHost': '', 'hlsStreamHosts': <String, String>{}},
+              'client': {'websocket': <String, String>{}},
+            },
+          }),
+          _synthetic(line, '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.4d401f"\n'
+              'https://media.example/720p.m3u8\n'),
+        ],
+      );
+      final room = await setup.site.getRoomDetail(roomId: 'prettygirl');
+      expect(room.isLiveNow, isTrue);
+      final data = room.data as StripchatRoomData;
+      // The platform's line leads; the config's CDN hosts follow as fallback.
+      expect(data.masterUris.first.toString(), line);
+      expect(data.hlsLines.map((u) => u.toString()), [line]);
+      final qualities = await setup.site.getPlayQualities(detail: room);
+      expect(qualities.map((q) => q.quality), ['720p']);
+      final urls = await setup.site.getPlayUrls(detail: room, quality: qualities.single);
+      expect(urls, ['https://media.example/720p.m3u8']);
+    });
+
+    test("a platform line that is a media playlist plays as one 'auto' line", () async {
+      const line = 'https://edge-hls.doppiocdn.live/hls/prettygirl-webcam/master/prettygirl-webcam_auto.m3u8?psch=v2';
+      final media = '#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg1.ts\n#EXT-X-ENDLIST\n';
+      final setup = _setup(
+        ['S05-userid'],
+        autoConfig: false,
+        extra: [
+          _synthetic(
+            'https://zh.virtualtaboo.live/api/front/v2/models/12345678/cam'
+            '?timezoneOffset=-480&triggerRequest=loadCam&withRecentShow=1',
+            {
+            'user': {
+              'user': {'id': 12345678, 'username': 'prettygirl', 'status': 'public', 'isLive': true},
+            },
+            'cam': {'streamName': 'prettygirl-webcam', 'hlsLines': [line]},
+          }),
+          _synthetic('https://zh.virtualtaboo.live/api/front/v2/models/12345678/members', {'members': <Object>[]}),
+          _synthetic('https://zh.virtualtaboo.live/api/front/v3/config/initial', {
+            'initial': {
+              'common': {'hlsStreamHost': '', 'hlsStreamHosts': <String, String>{}},
+              'client': {'websocket': <String, String>{}},
+            },
+          }),
+          _synthetic(line, media),
+        ],
+      );
+      final room = await setup.site.getRoomDetail(roomId: 'prettygirl');
+      final qualities = await setup.site.getPlayQualities(detail: room);
+      expect(qualities.single.quality, 'auto');
+      final urls = await setup.site.getPlayUrls(detail: room, quality: qualities.single);
+      expect(urls, [line]);
+    });
+
     test('missing model is NotFound', () async {
       final setup = _setup(['S06-notfound']);
       await expectLater(setup.site.getRoomDetail(roomId: 'nonexistent123'), throwsA(isA<NotFound>()));
