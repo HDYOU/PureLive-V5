@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fvp/mdk.dart' as mdk;
@@ -6,6 +9,12 @@ import 'package:live_media/live_media.dart';
 import 'package:live_player/live_player.dart';
 
 import 'support/fake_engine.dart';
+
+/// A 1x1 PNG: enough for the frozen frame, which only has to be a decodable
+/// picture at the spot the texture was.
+final Uint8List _onePixelPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
 
 void main() {
   group('G01: the fvp engine', () {
@@ -131,19 +140,29 @@ void main() {
       expect(fitted.fit, BoxFit.cover);
       expect(fitted.alignment, Alignment.topCenter);
 
-      // A two-finger gesture holds the frame instead of taking new ones.
-      expect(texture.freeze, isFalse);
+      // A two-finger gesture hands over a captured frame instead of the live
+      // texture: `Texture.freeze` does not stop libmdk from taking new frames,
+      // so the picture kept changing under the zoom.
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
-          child: LiveVideoView(session: session, fit: BoxFit.cover, freezeTexture: true),
+          child: LiveVideoView(
+            session: session,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+            frozenFrame: _onePixelPng,
+          ),
         ),
       );
       await tester.pump();
-      expect(tester.widget<Texture>(find.byType(Texture)).freeze, isTrue);
-      // The frame already on screen stays up: the texture is not replaced.
-      expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7);
+      expect(find.byType(Texture), findsNothing);
+      final frozen = tester.widget<Image>(find.byType(Image));
+      expect(frozen.image, isA<MemoryImage>());
+      expect(frozen.fit, BoxFit.cover);
+      expect(frozen.alignment, Alignment.topCenter);
+      expect(frozen.gaplessPlayback, isTrue);
 
+      // The fingers leave: the live picture comes back on the same texture.
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
@@ -151,7 +170,8 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(tester.widget<Texture>(find.byType(Texture)).freeze, isFalse);
+      expect(find.byType(Image), findsNothing);
+      expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7);
 
       // A stopped or disposed engine's picture goes back to the fill.
       engine.textureId.value = null;

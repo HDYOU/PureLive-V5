@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:live_player/src/engine.dart';
@@ -45,7 +46,7 @@ class LiveVideoView extends StatefulWidget {
     this.fill = const Color(0xFF000000),
     this.keepScreenOn = true,
     this.alignment = Alignment.center,
-    this.freezeTexture = false,
+    this.frozenFrame,
     this.standalonePlaceholder,
     super.key,
   });
@@ -73,16 +74,19 @@ class LiveVideoView extends StatefulWidget {
   /// where a panel covers the lower part (the portrait room, A07.17 c3).
   final Alignment alignment;
 
-  /// Holds the texture's current frame instead of taking new ones.
+  /// A still picture to draw in place of the native video.
   ///
-  /// A texture-backed picture (fvp) is composited by Flutter itself, and the
-  /// engine re-uploads a frame it is still decoding into while the widget is
-  /// scaled by a two-finger gesture: the sampler then reads a half-written
-  /// buffer and the picture flickers. Freezing the layer for the length of
-  /// the gesture keeps the frame that is already on screen; the producer
-  /// resumes as soon as the fingers leave. Ignored by the mpv path, whose
-  /// picture is a platform view the engine composites outside Flutter.
-  final bool freezeTexture;
+  /// A texture-backed picture (fvp) is composited by Flutter itself, and while
+  /// a two-finger gesture scales it the sampler reads the buffer libmdk is
+  /// still writing into: the picture flickers. `Texture.freeze` is not enough
+  /// (the engine keeps taking the new frames), so the room hands over one
+  /// captured frame instead — the zoom then scales a Flutter image, which
+  /// cannot tear, and the frame holds until the fingers leave.
+  ///
+  /// PNG bytes, at the source's resolution; null shows the native video. The
+  /// mpv path ignores it: its picture is a platform view the engine composites
+  /// outside Flutter, which does not flicker while it is scaled.
+  final Uint8List? frozenFrame;
 
   /// Optional custom placeholder rendered inside the room frame when mpv is
   /// displaying video in its own standalone OS window (`usesStandaloneWindow`).
@@ -213,7 +217,28 @@ class _LiveVideoViewState extends State<LiveVideoView> {
   /// The picture of a [TextureVideoHost]: a `Texture` of the engine's own
   /// size, scaled into the box by [LiveVideoView.fit] and placed by
   /// [LiveVideoView.alignment]; the fill shows while it has no texture.
-  Widget _textureVideo(TextureVideoHost host) => ColoredBox(
+  Widget _textureVideo(TextureVideoHost host) {
+    final frozen = widget.frozenFrame;
+    if (frozen != null) return _frozenPicture(frozen);
+    return _liveTexture(host);
+  }
+
+  /// The captured frame, fitted and placed exactly like the live picture so
+  /// the swap at the start and the end of a gesture does not move anything.
+  Widget _frozenPicture(Uint8List png) => ColoredBox(
+    color: widget.fill,
+    child: SizedBox.expand(
+      child: Image.memory(
+        png,
+        fit: widget.fit,
+        alignment: widget.alignment,
+        gaplessPlayback: true,
+        excludeFromSemantics: true,
+      ),
+    ),
+  );
+
+  Widget _liveTexture(TextureVideoHost host) => ColoredBox(
     color: widget.fill,
     child: SizedBox.expand(
       child: ValueListenableBuilder<int?>(
@@ -231,7 +256,7 @@ class _LiveVideoViewState extends State<LiveVideoView> {
                 // size and clipped; it appears within a frame.
                 width: size?.width ?? 16,
                 height: size?.height ?? 16,
-                child: Texture(textureId: id, freeze: widget.freezeTexture),
+                child: Texture(textureId: id),
               ),
             ),
           );

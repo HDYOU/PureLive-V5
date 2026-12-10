@@ -15,10 +15,11 @@ final class VideoZoomController extends ChangeNotifier {
   bool _gesturing = false;
 
   /// Whether a gesture currently owns the transform, for the picture to hold
-  /// its frame: a texture-backed picture is re-sampled while it is being
-  /// scaled, faster than the decoder produces frames, and that shows as the
-  /// picture flickering (see `LiveVideoView.freezeTexture`). Changes at the
-  /// start and the end of a gesture only, never per touch update.
+  /// its frame: a texture-backed one is sampled while libmdk is still writing
+  /// the next frame into the buffer, and that shows as the picture flickering
+  /// when it is scaled. The room answers it by drawing one captured frame for
+  /// the length of the gesture (see `LiveVideoView.frozenFrame`). Changes at
+  /// the start and the end of a gesture only, never per touch update.
   final ValueNotifier<bool> holding = ValueNotifier<bool>(false);
   bool _closed = false;
   Object? _viewportOwner;
