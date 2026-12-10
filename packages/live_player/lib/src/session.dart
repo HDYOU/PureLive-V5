@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui show Image;
 
 import 'package:clock/clock.dart';
 import 'package:live_core/live_core.dart';
@@ -429,21 +431,65 @@ final class PlaybackSession {
     await _engine?.setVolume(value);
   }
 
+  /// Current native source can supply a picture as a drawable image.
+  bool get canCaptureVideoStill => canCaptureVideoFrame && _engine is VideoStillCapture;
+
+  /// The same frame [captureVideoFrame] exports, handed over as a drawable
+  /// image for the zoom gesture, without the PNG round trip that export needs.
+  /// Engines that cannot do this (mpv renders outside Flutter) return null,
+  /// and the room then zooms the live picture as before.
+  Future<ui.Image?> captureVideoStill({Duration timeout = const Duration(seconds: 5)}) async {
+    if (!canCaptureVideoStill) return null;
+    final capture = switch (_engine) {
+      final VideoStillCapture value => value,
+      _ => null,
+    };
+    if (capture == null) return null;
+    // A picture that arrives after the timeout, or after the room moved on,
+    // would otherwise stay alive for the rest of the session.
+    try {
+      return await _captureFrame<ui.Image>(
+        capture.captureVideoStill,
+        timeout: timeout,
+        discard: (image) => image.dispose(),
+      );
+    } on TimeoutException {
+      // The gesture went ahead with the live picture; there is nothing to
+      // report to it.
+      return null;
+    }
+  }
+
   /// Captures once from this exact session/engine/source generation. Late frames
   /// from a room, line, decoder or ownership replacement cannot be exported.
   Future<VideoFrame?> captureVideoFrame({Duration timeout = const Duration(seconds: 5)}) async {
     if (!canCaptureVideoFrame) return null;
+    final VideoFrameCapture capture;
+    switch (_engine) {
+      case final VideoFrameCapture value:
+        capture = value;
+      default:
+        return null;
+    }
+    final bytes = await _captureFrame<Uint8List>(capture.captureVideoFrame, timeout: timeout);
+    if (bytes == null) return null;
+    return VideoFrame.fromPng(bytes);
+  }
+
+  /// One native capture, guarded by the session, engine, source and
+  /// interruption it was started against.
+  Future<T?> _captureFrame<T>(
+    Future<T?> Function() capture, {
+    required Duration timeout,
+    void Function(T value)? discard,
+  }) async {
+    if (!canCaptureVideoFrame) return null;
     final engine = _engine;
-    final capture = switch (engine) {
-      final VideoFrameCapture value => value,
-      _ => null,
-    };
-    if (capture == null) return null;
     final generation = _session;
     final source = _source;
     final token = Object();
     _frameCapture = token;
-    final pending = Future.sync(capture.captureVideoFrame);
+    final pending = Future.sync(capture);
     void completed() {
       if (!identical(_frameCapture, token)) return;
       _frameCapture = null;
@@ -454,17 +500,34 @@ final class PlaybackSession {
 
     // UI waiting is bounded, but a timeout cannot authorize another native
     // command while the original capture/encoding Future still owns its slot.
-    unawaited(pending.then<void>((_) => completed(), onError: (Object _, StackTrace _) => completed()));
-    final bytes = await pending.timeout(timeout);
+    var abandoned = false;
+    unawaited(
+      pending.then<void>((value) {
+        completed();
+        // A picture nobody is waiting for any more must be released, or it
+        // stays alive for the rest of the session.
+        if (value != null && abandoned) discard?.call(value);
+      }, onError: (Object _, StackTrace _) => completed()),
+    );
+    final T? result;
+    try {
+      result = await pending.timeout(timeout);
+    } on TimeoutException {
+      // The UI waiter is released, the native slot is not: it stays owned
+      // until the capture itself completes.
+      abandoned = true;
+      rethrow;
+    }
     if (!_current(generation) ||
         !identical(_engine, engine) ||
         !identical(_source, source) ||
         _interruptionToken != null ||
         _state.audioOnly ||
-        bytes == null) {
+        result == null) {
+      if (result != null) discard?.call(result);
       return null;
     }
-    return VideoFrame.fromPng(bytes);
+    return result;
   }
 
   // Rewind and seek controls.

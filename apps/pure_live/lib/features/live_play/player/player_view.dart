@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
@@ -217,10 +218,11 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   final PlayerStatusWidth _statusWidth = PlayerStatusWidth();
   String _zoomRoomKey = '';
 
-  /// The still frame a double-touch zoom scales, until the fingers leave.
+  /// The still picture a double-touch zoom scales, until the fingers leave.
   /// Null once the gesture ends (or when the capture was refused, which
-  /// leaves the live picture in place for the gesture).
-  Uint8List? _frozenFrame;
+  /// leaves the live picture in place for the gesture). Owned here: it is
+  /// disposed when it is replaced, dropped, or the room goes away.
+  ui.Image? _frozenFrame;
 
   /// Guards a capture whose gesture already ended or was replaced.
   int _freezeRequest = 0;
@@ -356,6 +358,8 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
       _replayScrub.syncOwner();
       _zoomRoomKey = _room.room.identityKey;
       _zoom.reset();
+      // The new owner's picture is not the one held here.
+      _dropFrozenFrame();
     }
     if (widget.arrangement == ControlsArrangement.inline) _locked = false;
     if (widget.entryHint && !oldWidget.entryHint) unawaited(_maybeShowEntryHint());
@@ -474,22 +478,39 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   /// mid-write the way the live texture was (the fvp picture flickered).
   /// mpv's platform view does not need it, and a refused capture simply
   /// leaves the live picture alone.
+  ///
+  /// The capture is the drawable frame, not the PNG export: encoding 1080p
+  /// took close to a second, and the picture flickered for as long as the
+  /// swap took to arrive.
   void _syncFrozenFrame() {
     if (!mounted) return;
     final holding = _zoom.holding.value;
     final token = ++_freezeRequest;
     if (!holding) {
-      if (_frozenFrame != null) setState(() => _frozenFrame = null);
+      _dropFrozenFrame();
       return;
     }
     if (_frozenFrame != null) return;
     unawaited(
-      _room.session.captureVideoFrame().then((frame) {
-        if (!mounted || token != _freezeRequest || !_zoom.holding.value) return;
-        if (frame == null) return;
-        setState(() => _frozenFrame = frame.pngBytes);
+      _room.session.captureVideoStill().then((picture) {
+        if (!mounted || token != _freezeRequest || !_zoom.holding.value) {
+          picture?.dispose();
+          return;
+        }
+        if (picture == null) return;
+        setState(() {
+          _frozenFrame?.dispose();
+          _frozenFrame = picture;
+        });
       }),
     );
+  }
+
+  void _dropFrozenFrame() {
+    if (_frozenFrame == null) return;
+    final picture = _frozenFrame;
+    setState(() => _frozenFrame = null);
+    picture?.dispose();
   }
 
   void _zoomHolding(bool holding) {
@@ -532,6 +553,8 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     widget.replayRemote?.detach(this);
     _replayControls.dispose();
     _zoom.holding.removeListener(_syncFrozenFrame);
+    _frozenFrame?.dispose();
+    _frozenFrame = null;
     _zoom.dispose();
     _statusWidth.dispose();
     _room.removeListener(_syncReplayScrub);
@@ -998,7 +1021,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   String get _cover => roomBackdropOf(_room.room);
 
   /// The picture as [PicturePresentation] says.
-  Widget _picture(BoxFit fit, {required bool zoom, Uint8List? frozenFrame}) {
+  Widget _picture(BoxFit fit, {required bool zoom, ui.Image? frozenFrame}) {
     Widget transformed(Widget child) => zoom ? VideoZoomView(controller: _zoom, child: child) : child;
     final presentation = widget.presentation;
     // F.1a: the screen stays on while it plays only with "屏幕常亮" on.

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui show Image;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -127,6 +128,19 @@ abstract interface class VideoFrameCapture {
   /// Returns Dart-owned PNG bytes of the current unscaled video, without UI/subtitles.
   /// Null means no native video frame is currently available.
   Future<Uint8List?> captureVideoFrame();
+}
+
+/// A capture that can hand its picture over as a drawable image.
+///
+/// The room draws this in place of the live texture while a two-finger zoom
+/// scales the picture: sampling the texture libmdk is still writing shows as
+/// flicker, and a PNG round trip would take longer than the gesture's first
+/// frame. Engines that render outside Flutter (mpv's platform view) need no
+/// such path and do not implement this.
+abstract interface class VideoStillCapture {
+  /// Returns Dart-owned pixels of the current unscaled video, or null when no
+  /// native frame is available. The caller disposes the image.
+  Future<ui.Image?> captureVideoStill();
 }
 
 /// One bounded native PNG snapshot, independent of any Flutter texture lifetime.
