@@ -59,6 +59,14 @@ void main() {
         expect(matrix.entry(0, 3), 450);
         expect(matrix.entry(1, 3), 300);
         expect(tester.element(find.byKey(_surface)), same(original));
+        // The picture sits in its own layer *under* the matrix, so a gesture
+        // only changes how that layer is composited and never re-paints the
+        // video subtree (the fvp texture flickered when it did).
+        final layer = find.byKey(const ValueKey('video-zoom-layer'));
+        expect(layer, findsOneWidget);
+        expect(find.ancestor(of: layer, matching: find.byKey(const ValueKey('video-zoom-transform'))), findsOneWidget);
+        expect(find.ancestor(of: find.byKey(_surface), matching: layer), findsOneWidget);
+        expect(tester.widget<RepaintBoundary>(layer).child, isNotNull);
       } finally {
         await one.up();
         await two.up();
