@@ -216,6 +216,14 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   final VideoZoomController _zoom = VideoZoomController();
   final PlayerStatusWidth _statusWidth = PlayerStatusWidth();
   String _zoomRoomKey = '';
+
+  /// The still frame a double-touch zoom scales, until the fingers leave.
+  /// Null once the gesture ends (or when the capture was refused, which
+  /// leaves the live picture in place for the gesture).
+  Uint8List? _frozenFrame;
+
+  /// Guards a capture whose gesture already ended or was replaced.
+  int _freezeRequest = 0;
   bool _disposing = false;
   final Set<int> _touchPointers = {};
   bool _suppressMultiTouchTap = false;
@@ -310,6 +318,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     _playback = _room.session.states.listen(_onPlayback);
     _replayScrub = ReplayScrubController(archive: () => _room.archive, onInteract: _touch, onHolding: _holdControls);
     _room.addListener(_syncReplayScrub);
+    _zoom.holding.addListener(_syncFrozenFrame);
     widget.replayRemote?.attach(this, onKey: _replayRemoteKey, onCancel: _cancelRemoteInteraction);
     _scheduleHide();
     // The bundled emoticons, read once per platform (as the chat list).
@@ -460,6 +469,29 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     }
   }
 
+  /// Captures the picture once at the start of a zoom and drops it at the
+  /// end: a gesture then scales a Flutter image, which cannot be sampled
+  /// mid-write the way the live texture was (the fvp picture flickered).
+  /// mpv's platform view does not need it, and a refused capture simply
+  /// leaves the live picture alone.
+  void _syncFrozenFrame() {
+    if (!mounted) return;
+    final holding = _zoom.holding.value;
+    final token = ++_freezeRequest;
+    if (!holding) {
+      if (_frozenFrame != null) setState(() => _frozenFrame = null);
+      return;
+    }
+    if (_frozenFrame != null) return;
+    unawaited(
+      _room.session.captureVideoFrame().then((frame) {
+        if (!mounted || token != _freezeRequest || !_zoom.holding.value) return;
+        if (frame == null) return;
+        setState(() => _frozenFrame = frame.pngBytes);
+      }),
+    );
+  }
+
   void _zoomHolding(bool holding) {
     if (_disposing || !mounted) return;
     _unpin();
@@ -499,6 +531,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     _disposing = true;
     widget.replayRemote?.detach(this);
     _replayControls.dispose();
+    _zoom.holding.removeListener(_syncFrozenFrame);
     _zoom.dispose();
     _statusWidth.dispose();
     _room.removeListener(_syncReplayScrub);
@@ -965,7 +998,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   String get _cover => roomBackdropOf(_room.room);
 
   /// The picture as [PicturePresentation] says.
-  Widget _picture(BoxFit fit, {required bool zoom, bool freezeTexture = false}) {
+  Widget _picture(BoxFit fit, {required bool zoom, Uint8List? frozenFrame}) {
     Widget transformed(Widget child) => zoom ? VideoZoomView(controller: _zoom, child: child) : child;
     final presentation = widget.presentation;
     // F.1a: the screen stays on while it plays only with "屏幕常亮" on.
@@ -979,7 +1012,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
           fit: fit,
           keepScreenOn: keepOn,
           alignment: widget.alignment,
-          freezeTexture: freezeTexture,
+          frozenFrame: frozenFrame,
         ),
       );
     }
@@ -996,7 +1029,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
         fill: OnVideoColors.clear,
         keepScreenOn: keepOn,
         alignment: widget.alignment,
-        freezeTexture: freezeTexture,
+        frozenFrame: frozenFrame,
       ),
     );
     return Stack(
@@ -1057,7 +1090,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     final video = RepaintBoundary(
       child: ValueListenableBuilder<bool>(
         valueListenable: _zoom.holding,
-        builder: (context, holding, _) => _picture(fit, zoom: !pip, freezeTexture: holding),
+        builder: (context, holding, _) => _picture(fit, zoom: !pip, frozenFrame: holding ? _frozenFrame : null),
       ),
     );
     if (pip) {
