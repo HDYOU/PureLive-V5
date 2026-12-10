@@ -965,7 +965,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   String get _cover => roomBackdropOf(_room.room);
 
   /// The picture as [PicturePresentation] says.
-  Widget _picture(BoxFit fit, {required bool zoom}) {
+  Widget _picture(BoxFit fit, {required bool zoom, bool freezeTexture = false}) {
     Widget transformed(Widget child) => zoom ? VideoZoomView(controller: _zoom, child: child) : child;
     final presentation = widget.presentation;
     // F.1a: the screen stays on while it plays only with "屏幕常亮" on.
@@ -979,6 +979,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
           fit: fit,
           keepScreenOn: keepOn,
           alignment: widget.alignment,
+          freezeTexture: freezeTexture,
         ),
       );
     }
@@ -995,6 +996,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
         fill: OnVideoColors.clear,
         keepScreenOn: keepOn,
         alignment: widget.alignment,
+        freezeTexture: freezeTexture,
       ),
     );
     return Stack(
@@ -1049,7 +1051,15 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     final diagnostics = watchSetting(ref, Settings.showPortraitDiagnostics);
     final pausedBehavior = watchSetting(ref, Settings.danmakuPausedBehavior);
     final maxVisible = watchSetting(ref, Settings.danmakuMaxVisibleCount);
-    final video = RepaintBoundary(child: _picture(fit, zoom: !pip));
+    // A two-finger gesture holds the texture's frame: scaling a picture that
+    // Flutter composites while the engine re-uploads it into the same buffer
+    // is what made the fvp picture flicker.
+    final video = RepaintBoundary(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _zoom.holding,
+        builder: (context, holding, _) => _picture(fit, zoom: !pip, freezeTexture: holding),
+      ),
+    );
     if (pip) {
       // U.2j: the same surface as the in-app floating window; the picture
       // keeps its element.

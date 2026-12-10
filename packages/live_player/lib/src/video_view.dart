@@ -45,6 +45,7 @@ class LiveVideoView extends StatefulWidget {
     this.fill = const Color(0xFF000000),
     this.keepScreenOn = true,
     this.alignment = Alignment.center,
+    this.freezeTexture = false,
     this.standalonePlaceholder,
     super.key,
   });
@@ -71,6 +72,17 @@ class LiveVideoView extends StatefulWidget {
   /// Where the video sits in a box of another shape: the middle, or the top
   /// where a panel covers the lower part (the portrait room, A07.17 c3).
   final Alignment alignment;
+
+  /// Holds the texture's current frame instead of taking new ones.
+  ///
+  /// A texture-backed picture (fvp) is composited by Flutter itself, and the
+  /// engine re-uploads a frame it is still decoding into while the widget is
+  /// scaled by a two-finger gesture: the sampler then reads a half-written
+  /// buffer and the picture flickers. Freezing the layer for the length of
+  /// the gesture keeps the frame that is already on screen; the producer
+  /// resumes as soon as the fingers leave. Ignored by the mpv path, whose
+  /// picture is a platform view the engine composites outside Flutter.
+  final bool freezeTexture;
 
   /// Optional custom placeholder rendered inside the room frame when mpv is
   /// displaying video in its own standalone OS window (`usesStandaloneWindow`).
@@ -219,7 +231,7 @@ class _LiveVideoViewState extends State<LiveVideoView> {
                 // size and clipped; it appears within a frame.
                 width: size?.width ?? 16,
                 height: size?.height ?? 16,
-                child: Texture(textureId: id),
+                child: Texture(textureId: id, freeze: widget.freezeTexture),
               ),
             ),
           );
