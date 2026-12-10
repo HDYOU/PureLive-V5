@@ -92,6 +92,36 @@ _Setup _setup(
   return (site: StripchatSite(http, hosts), http: http);
 }
 
+/// A [LiveHttp] that fails the hosts in [dead] with a transport failure, as a
+/// blocked mirror would, and can be told to drop a host mid-session.
+final class _MirrorOutage implements LiveHttp {
+  new(this.inner, {this.dead = const {}});
+
+  final LiveHttp inner;
+  final Set<String> dead;
+
+  final Set<String> extraDead = <String>{};
+  final List<Uri> seen = <Uri>[];
+
+  bool _fails(Uri url) => dead.contains(url.host) || extraDead.contains(url.host);
+
+  @override
+  Future<LiveResponse> send(LiveRequest request) async {
+    seen.add(request.url);
+    if (_fails(request.url)) throw const TransportFailure(_site, TransportReason.connect);
+    return inner.send(request);
+  }
+
+  @override
+  Future<LiveStreamedResponse> open(LiveRequest request) async {
+    if (_fails(request.url)) throw const TransportFailure(_site, TransportReason.connect);
+    return inner.open(request);
+  }
+
+  @override
+  void close() => inner.close();
+}
+
 void main() {
   group('catalog', () {
     test('returns the four sections with platform area ids', () async {
@@ -269,11 +299,15 @@ void main() {
             'https://zh.virtualtaboo.live/api/front/v2/models/12345678/cam'
             '?timezoneOffset=-480&triggerRequest=loadCam&withRecentShow=1',
             {
-            'user': {
-              'user': {'id': 12345678, 'username': 'prettygirl', 'status': 'public', 'isLive': true},
+              'user': {
+                'user': {'id': 12345678, 'username': 'prettygirl', 'status': 'public', 'isLive': true},
+              },
+              'cam': {
+                'streamName': 'prettygirl-webcam',
+                'hlsLines': [line],
+              },
             },
-            'cam': {'streamName': 'prettygirl-webcam', 'hlsLines': [line]},
-          }),
+          ),
           _synthetic('https://zh.virtualtaboo.live/api/front/v2/models/12345678/members', {'members': <Object>[]}),
           _synthetic('https://zh.virtualtaboo.live/api/front/v3/config/initial', {
             'initial': {
@@ -281,8 +315,11 @@ void main() {
               'client': {'websocket': <String, String>{}},
             },
           }),
-          _synthetic(line, '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.4d401f"\n'
-              'https://media.example/720p.m3u8\n'),
+          _synthetic(
+            line,
+            '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.4d401f"\n'
+            'https://media.example/720p.m3u8\n',
+          ),
         ],
       );
       final room = await setup.site.getRoomDetail(roomId: 'prettygirl');
@@ -308,11 +345,15 @@ void main() {
             'https://zh.virtualtaboo.live/api/front/v2/models/12345678/cam'
             '?timezoneOffset=-480&triggerRequest=loadCam&withRecentShow=1',
             {
-            'user': {
-              'user': {'id': 12345678, 'username': 'prettygirl', 'status': 'public', 'isLive': true},
+              'user': {
+                'user': {'id': 12345678, 'username': 'prettygirl', 'status': 'public', 'isLive': true},
+              },
+              'cam': {
+                'streamName': 'prettygirl-webcam',
+                'hlsLines': [line],
+              },
             },
-            'cam': {'streamName': 'prettygirl-webcam', 'hlsLines': [line]},
-          }),
+          ),
           _synthetic('https://zh.virtualtaboo.live/api/front/v2/models/12345678/members', {'members': <Object>[]}),
           _synthetic('https://zh.virtualtaboo.live/api/front/v3/config/initial', {
             'initial': {
@@ -328,6 +369,73 @@ void main() {
       expect(qualities.single.quality, 'auto');
       final urls = await setup.site.getPlayUrls(detail: room, quality: qualities.single);
       expect(urls, [line]);
+    });
+
+    test('every mirror failing the config race still leaves the canonical host', () async {
+      // The config endpoint is blocked (or the race times out) on every
+      // mirror: the adapter falls back to the canonical host with an empty
+      // config instead of failing every later call.
+      final inner = ReplayHttp([
+        _synthetic(
+          'https://zh.virtualtaboo.live/api/front/models?limit=30&primaryTag=girls&filterGroupTags=%5B%5B%22tagLanguageChinese%22%5D%5D&offset=0',
+          {
+            'models': [
+              {
+                'username': 'girl',
+                'id': 1,
+                'isLive': true,
+                'status': 'public',
+                'genderGroup': 'F',
+                'broadcastGender': 'female',
+              },
+            ],
+          },
+        ),
+      ]);
+      final http = _MirrorOutage(inner, dead: {'mirror.example'});
+      final site = StripchatSite(http, ['zh.virtualtaboo.live', 'mirror.example']);
+      final rooms = await site.getRecommendRooms();
+      expect(rooms, isNotEmpty);
+      expect(http.seen.any((u) => u.host == 'zh.virtualtaboo.live' && u.path.contains('/models')), isTrue);
+    });
+
+    test('a mirror that drops out mid-session hands the call to the next one', () async {
+      Map<String, Object> oneGirl() => {
+        'models': [
+          {
+            'username': 'girl',
+            'id': 1,
+            'isLive': true,
+            'status': 'public',
+            'genderGroup': 'F',
+            'broadcastGender': 'female',
+          },
+        ],
+      };
+      final inner = ReplayHttp([
+        ReplaySample.load('$_root/S08-config'),
+        // The second mirror loses the race (its config is a 500), so the
+        // canonical host is pinned first.
+        _synthetic('https://zh.xhamsterlive.com/api/front/v3/config/initial', {
+          'initial': <String, Object>{},
+        }, status: 500),
+        _synthetic(
+          'https://zh.virtualtaboo.live/api/front/models?limit=30&primaryTag=girls&filterGroupTags=%5B%5B%22tagLanguageChinese%22%5D%5D&offset=0',
+          oneGirl(),
+        ),
+        _synthetic(
+          'https://zh.xhamsterlive.com/api/front/models?limit=30&primaryTag=girls&filterGroupTags=%5B%5B%22tagLanguageChinese%22%5D%5D&offset=0',
+          oneGirl(),
+        ),
+      ]);
+      final http = _MirrorOutage(inner);
+      final site = StripchatSite(http, ['zh.virtualtaboo.live', 'zh.xhamsterlive.com']);
+      expect(await site.getRecommendRooms(), hasLength(1));
+      expect(http.seen.where((u) => u.path == '/api/front/models').last.host, 'zh.virtualtaboo.live');
+      // The pinned host goes dark: the next call moves to the other mirror.
+      http.extraDead.add('zh.virtualtaboo.live');
+      expect(await site.getRecommendRooms(), hasLength(1));
+      expect(http.seen.where((u) => u.path == '/api/front/models').last.host, 'zh.xhamsterlive.com');
     });
 
     test('missing model is NotFound', () async {
@@ -751,13 +859,17 @@ void main() {
       }
     });
 
-    test('every host down throws a NetworkFailure from the race', () async {
+    test('a race nobody wins still runs on the canonical host', () async {
+      // Both mirrors answer the config endpoint with junk, so the race has no
+      // winner; the adapter keeps the canonical host instead of throwing and
+      // the later call fails (or succeeds) on its own merits.
       final http = ReplayHttp([
         _synthetic('https://zh.virtualtaboo.live/api/front/v3/config/initial', '<html>'),
         _synthetic('https://zh.stripchat.webcam/api/front/v3/config/initial', '<html>'),
       ]);
       final site = StripchatSite(http, ['zh.virtualtaboo.live', 'zh.stripchat.webcam']);
-      await expectLater(site.getRecommendRooms(), throwsA(isA<NetworkFailure>()));
+      await expectLater(site.getRecommendRooms(), throwsA(isA<Object>()));
+      expect(http.requests.last.url.host, 'zh.virtualtaboo.live');
     });
   });
 }
