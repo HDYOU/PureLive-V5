@@ -59,13 +59,28 @@ final class StripchatSite extends LiveSite
 
   // Requests ------------------------------------------------------------------
 
-  Future<LiveResponse> _get(Uri url, {CancelToken? cancel}) async {
+  Future<LiveResponse> _get(Uri url, {CancelToken? cancel, bool failover = true}) async {
     try {
       return await http.send(LiveRequest(site: _site, url: url, headers: StripchatApi.headers, cancel: cancel));
     } on TransportFailure catch (failure) {
       if (failure.reason == TransportReason.cancelled) rethrow;
+      // A mirror that drops out mid-session hands the next call to another
+      // one rather than failing the room; the switch sticks for later calls.
+      final next = failover ? _failoverHost(url.host) : null;
+      if (next != null) {
+        _hostFuture = Future<String>.value(next);
+        return await _get(url.replace(host: next), cancel: cancel, failover: false);
+      }
       throw NetworkFailure(_site, failure.toString());
     }
+  }
+
+  /// Another API host to retry [host] on, or null when [host] is not one of
+  /// the mirrors in use or there is no other one.
+  String? _failoverHost(String host) {
+    final index = _hosts.indexOf(host);
+    if (index < 0 || _hosts.length < 2) return null;
+    return _hosts[(index + 1) % _hosts.length];
   }
 
   /// Build [path] against [host].
@@ -87,7 +102,14 @@ final class StripchatSite extends LiveSite
       },
       timeout: const Duration(seconds: 20),
     );
-    if (winner == null) throw const NetworkFailure(_site, 'no API host answered the config race');
+    if (winner == null) {
+      // Every mirror failed the race (blocked config endpoint, a captive
+      // network). The canonical host still serves the API, so keep it and
+      // carry on with an empty config: directory and room entry work, only
+      // the CDN fallback list and the danmaku socket are lost.
+      _cachedConfig = const StripchatConfig(hlsStreamHosts: {}, websocketUrl: '', websocketToken: '');
+      return StripchatApi.apiHost;
+    }
     _cachedConfig = winner.config;
     return winner.host;
   }
@@ -514,13 +536,7 @@ final class StripchatSite extends LiveSite
       // to split into heights, yet it plays as it is.
       final straight = _straightLines(data);
       if (straight.isEmpty) throw const StreamUnavailable(_site, 'no variant');
-      return [
-        LivePlayQuality(
-          quality: 'auto',
-          id: 'auto',
-          data: straight,
-        ),
-      ];
+      return [LivePlayQuality(quality: 'auto', id: 'auto', data: straight)];
     }
     return _qualitiesFrom(allVariants, data);
   }
