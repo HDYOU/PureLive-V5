@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
@@ -9,12 +8,6 @@ import 'package:live_media/live_media.dart';
 import 'package:live_player/live_player.dart';
 
 import 'support/fake_engine.dart';
-
-/// A 1x1 PNG: enough for the frozen frame, which only has to be a decodable
-/// picture at the spot the texture was.
-final Uint8List _onePixelPng = base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-);
 
 void main() {
   group('G01: the fvp engine', () {
@@ -140,27 +133,23 @@ void main() {
       expect(fitted.fit, BoxFit.cover);
       expect(fitted.alignment, Alignment.topCenter);
 
-      // A two-finger gesture hands over a captured frame instead of the live
+      // A two-finger gesture hands over a captured picture instead of the live
       // texture: `Texture.freeze` does not stop libmdk from taking new frames,
       // so the picture kept changing under the zoom.
+      final still = await tester.runAsync(() => rawRgbaImage(Uint8List(4 * 4), width: 2, height: 2));
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
-          child: LiveVideoView(
-            session: session,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
-            frozenFrame: _onePixelPng,
-          ),
+          child: LiveVideoView(session: session, fit: BoxFit.cover, alignment: Alignment.topCenter, frozenFrame: still),
         ),
       );
       await tester.pump();
       expect(find.byType(Texture), findsNothing);
-      final frozen = tester.widget<Image>(find.byType(Image));
-      expect(frozen.image, isA<MemoryImage>());
+      final frozen = tester.widget<RawImage>(find.byType(RawImage));
+      expect(frozen.image, same(still));
       expect(frozen.fit, BoxFit.cover);
       expect(frozen.alignment, Alignment.topCenter);
-      expect(frozen.gaplessPlayback, isTrue);
+      still?.dispose();
 
       // The fingers leave: the live picture comes back on the same texture.
       await tester.pumpWidget(
@@ -170,7 +159,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(Image), findsNothing);
+      expect(find.byType(RawImage), findsNothing);
       expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7);
 
       // A stopped or disposed engine's picture goes back to the fill.

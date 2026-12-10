@@ -56,3 +56,34 @@ Uint8List? packRgbaRows(Uint8List bytes, {required int width, required int heigh
   }
   return out;
 }
+
+/// The same picture as a drawable image, without the PNG round trip.
+///
+/// The zoom gesture replaces the live texture with this still the moment the
+/// fingers land, so the path has to fit in a frame: encoding 1080p to PNG and
+/// decoding it again costs hundreds of milliseconds on the UI isolate, while
+/// this is one copy and one upload. Returns null on a malformed reply or when
+/// the platform refuses the descriptor, so the caller keeps the live picture.
+Future<ui.Image?> rawRgbaImage(Uint8List rgba, {required int width, required int height}) async {
+  if (width <= 0 || height <= 0) return null;
+  if (rgba.length != width * height * 4) return null;
+  ui.ImmutableBuffer? buffer;
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  try {
+    buffer = await ui.ImmutableBuffer.fromUint8List(rgba);
+    descriptor = ui.ImageDescriptor.raw(buffer, width: width, height: height, pixelFormat: ui.PixelFormat.rgba8888);
+    codec = await descriptor.instantiateCodec();
+    final frame = await codec.getNextFrame();
+    // The caller owns the picture and disposes it; the codec's other frames
+    // (there is only ever one) are released with it.
+    return frame.image;
+  } on Object catch (error) {
+    debugPrint('[frame_png] RGBA image failed: $error');
+    return null;
+  } finally {
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer?.dispose();
+  }
+}

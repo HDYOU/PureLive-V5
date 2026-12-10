@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui show Image;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
@@ -467,7 +468,14 @@ class _PlayerInstance {
 /// - Windows reports no presented frames here (`reportsFrames` false), so
 ///   the frame watchdog does not apply to this engine.
 final class FvpEngine
-    implements PlayerEngine, PlaybackRate, PlaybackStatsSource, VolumeGainControl, TextureVideoHost, VideoFrameCapture {
+    implements
+        PlayerEngine,
+        PlaybackRate,
+        PlaybackStatsSource,
+        VolumeGainControl,
+        TextureVideoHost,
+        VideoFrameCapture,
+        VideoStillCapture {
   new _(this.config) {
     _initCurrentPlayer();
   }
@@ -1451,6 +1459,24 @@ final class FvpEngine
 
   @override
   Future<Uint8List?> captureVideoFrame() async {
+    final pixels = await _captureRgba();
+    if (pixels == null) return null;
+    final bytes = await encodeRgbaPng(pixels.rgba, width: pixels.width, height: pixels.height);
+    return _disposed ? null : bytes;
+  }
+
+  @override
+  Future<ui.Image?> captureVideoStill() async {
+    final pixels = await _captureRgba();
+    if (pixels == null) return null;
+    // One copy and one upload, no encoder: the room swaps this in for the
+    // texture on the frame the fingers land.
+    return await rawRgbaImage(pixels.rgba, width: pixels.width, height: pixels.height);
+  }
+
+  /// The current picture as packed RGBA, or null when this generation cannot
+  /// supply one. Both the export (PNG) and the zoom still build on it.
+  Future<({Uint8List rgba, int width, int height})?> _captureRgba() async {
     final ins = _currentPlayer;
     if (_disposed || ins == null || !ins.hasSource || ins.audioOnly || _capturingFrame) return null;
     final opens = _opens;
@@ -1472,8 +1498,7 @@ final class FvpEngine
       if (_disposed || opens != _opens || !identical(_currentPlayer, ins)) return null;
       final pixels = _snapshotPixels(raw, width, height);
       if (pixels == null) return null;
-      final bytes = await encodeRgbaPng(pixels.rgba, width: pixels.width, height: pixels.height);
-      return _disposed || opens != _opens ? null : bytes;
+      return pixels;
     } on Object catch (error) {
       debugPrint('[capture] fvp snapshot failed: $error');
       return null;

@@ -58,5 +58,18 @@ void main() {
       expect(await encodeRgbaPng(_rgba(8, 5), width: 9, height: 5), isNull);
       expect(await encodeRgbaPng(_rgba(8, 5), width: 0, height: 5), isNull);
     });
+
+    test('the same bytes make a drawable picture without an encoder round trip', () async {
+      final image = await rawRgbaImage(_rgba(8, 5), width: 8, height: 5);
+      expect(image, isNotNull);
+      expect(image!.width, 8);
+      expect(image.height, 5);
+      image.dispose();
+    });
+
+    test('a size that does not match the bytes makes no picture', () async {
+      expect(await rawRgbaImage(_rgba(8, 5), width: 9, height: 5), isNull);
+      expect(await rawRgbaImage(_rgba(8, 5), width: 0, height: 5), isNull);
+    });
   });
 }

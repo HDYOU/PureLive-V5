@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:live_player/src/engine.dart';
@@ -83,10 +83,11 @@ class LiveVideoView extends StatefulWidget {
   /// captured frame instead — the zoom then scales a Flutter image, which
   /// cannot tear, and the frame holds until the fingers leave.
   ///
-  /// PNG bytes, at the source's resolution; null shows the native video. The
+  /// The picture to hold instead of the native video; null shows the native
+  /// picture. The
   /// mpv path ignores it: its picture is a platform view the engine composites
   /// outside Flutter, which does not flicker while it is scaled.
-  final Uint8List? frozenFrame;
+  final ui.Image? frozenFrame;
 
   /// Optional custom placeholder rendered inside the room frame when mpv is
   /// displaying video in its own standalone OS window (`usesStandaloneWindow`).
@@ -225,15 +226,15 @@ class _LiveVideoViewState extends State<LiveVideoView> {
 
   /// The captured frame, fitted and placed exactly like the live picture so
   /// the swap at the start and the end of a gesture does not move anything.
-  Widget _frozenPicture(Uint8List png) => ColoredBox(
+  /// Drawn from the image the capture already produced, without an encoder
+  /// round trip: the swap has to land on the frame the fingers touch.
+  Widget _frozenPicture(ui.Image picture) => ColoredBox(
     color: widget.fill,
     child: SizedBox.expand(
-      child: Image.memory(
-        png,
+      child: RawImage(
+        image: picture,
         fit: widget.fit,
         alignment: widget.alignment,
-        gaplessPlayback: true,
-        excludeFromSemantics: true,
       ),
     ),
   );
