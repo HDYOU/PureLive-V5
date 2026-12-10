@@ -58,6 +58,7 @@ final class StripchatRoomData {
     required this.masterUris,
     required this.isLive,
     required this.apiHost,
+    this.hlsLines = const [],
   });
 
   /// The model's numeric id.
@@ -80,6 +81,12 @@ final class StripchatRoomData {
 
   /// The API host that served the config, used for origin/referer headers.
   final String apiHost;
+
+  /// The playable playlists the cam endpoint named itself (`hlsLines`), in the
+  /// order the API listed them. The CDN hosts above can be cold, misrouted or
+  /// missing from a config answer that rotated, so these stay the first choice
+  /// whenever the platform sends them.
+  final List<Uri> hlsLines;
 }
 
 /// A model card from the models list endpoint.
@@ -732,11 +739,14 @@ abstract final class StripchatApi {
     final description = <String>[topicFallback, description0].where((part) => part.isNotEmpty).join('\n');
     final notice = <String>[goalText, offlineStatus].where((part) => part.isNotEmpty).join('\n');
     final streamName = jsonString(cam['streamName']) ?? '';
-    final hlsLines = [
-      for (final raw in _list(cam['hlsLines']))
-        if (_object(raw)?['url'] case final url?)
-          if (jsonString(url) case final u? when u.isNotEmpty) u,
-    ];
+    // `hlsLines` holds either the playlist URL itself or an object naming it
+    // (`url`); both shapes are in the wild, so take whichever arrives.
+    final hlsLines = <String>[];
+    for (final raw in _list(cam['hlsLines'])) {
+      final text = raw is String ? jsonString(raw) : jsonString(_object(raw)?['url']);
+      final line = text?.trim() ?? '';
+      if (line.isNotEmpty) hlsLines.add(line);
+    }
     final pixelated = [
       for (final raw in _list(cam['pixelatedResolutions']))
         if (raw is String && raw.isNotEmpty) raw,
@@ -1011,6 +1021,21 @@ abstract final class StripchatApi {
       websocketUrl: config.websocketUrl,
       websocketToken: config.websocketToken,
     );
+  }
+
+  /// The absolute `https` URIs among a cam answer's `hlsLines`, the playlists
+  /// the API names itself. Anything relative, non-https or blank is dropped: the room
+  /// page cannot resolve it and a stale line would only delay the CDN hosts.
+  static List<Uri> directUris(List<String> lines) {
+    final uris = <Uri>[];
+    for (final raw in lines) {
+      final text = raw.trim();
+      if (text.isEmpty) continue;
+      final uri = Uri.tryParse(text);
+      if (uri == null || !uri.isScheme('https') || uri.host.isEmpty) continue;
+      uris.add(uri);
+    }
+    return uris;
   }
 
   /// Build all CDN HLS master URIs from the stream name and the probed config

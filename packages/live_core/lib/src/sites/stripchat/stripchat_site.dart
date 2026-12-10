@@ -291,21 +291,37 @@ final class StripchatSite extends LiveSite
     // (`StripchatApi.probed`), keep the response times on the config, fall
     // back to the common CDN list for the misses, and order the quality
     // lines fastest-first (`StripchatApi.masterUris`).
-    final probedConfig = await _probedConfig();
+    // A config race that fails costs the CDN fallbacks and the danmaku socket,
+    // not the room: the platform's own lines below still play it.
+    StripchatConfig probedConfig;
+    try {
+      probedConfig = await _probedConfig();
+    } on Object {
+      probedConfig = const StripchatConfig(hlsStreamHosts: {}, websocketUrl: '', websocketToken: '');
+    }
+    // The cam answer carries the playlists the platform itself hands out
+    // (`hlsLines`); the CDN hosts below are only the fallback, for the usual
+    // case where the platform names none.
+    final direct = StripchatApi.directUris(cam.hlsLines);
     final masters = StripchatApi.masterUris(cam.streamName, probedConfig);
-    if (masters.isEmpty || cam.streamName.isEmpty) return room;
+    final uris = <Uri>[];
+    for (final uri in [...direct, ...masters]) {
+      if (!uris.contains(uri)) uris.add(uri);
+    }
+    if (uris.isEmpty) return room;
     // Qualities and variants are resolved on demand in `getPlayQualities`
-    // and `resolvePlayUrlsRaw`, which fetch every CDN master in parallel
-    // rather than one at a time.
+    // and `resolvePlayUrlsRaw`, which fetch every master in parallel rather
+    // than one at a time.
     return room.copyWith(
       data: StripchatRoomData(
         modelId: cam.modelId,
         username: cam.username,
         streamName: cam.streamName,
-        master: masters.first,
-        masterUris: masters,
+        master: uris.first,
+        masterUris: uris,
         isLive: true,
         apiHost: host,
+        hlsLines: direct,
       ),
       danmakuData: StripchatDanmakuArgs(
         websocketUrl: probedConfig.websocketUrl,
@@ -401,6 +417,22 @@ final class StripchatSite extends LiveSite
     return await Future.wait([for (final m in data.masterUris) fetch(m)]);
   }
 
+  /// The platform's own playlists (the room data's `hlsLines`) as lines, for
+  /// a source that plays without a master to split into heights.
+  static List<LivePlayLine> _straightLines(StripchatRoomData data) => [
+    for (final (i, uri) in data.hlsLines.indexed)
+      LivePlayLine(
+        uri.toString(),
+        headers: {
+          'user-agent': StripchatApi.headers['user-agent']!,
+          'origin': 'https://${data.apiHost}',
+          'referer': 'https://${data.apiHost}/${data.username}/',
+        },
+        format: StreamFormat.hls,
+        lineId: '${data.streamName}-hls$i',
+      ),
+  ];
+
   /// One line per answering CDN for a quality's [height] (the [LivePlayLine]
   /// of each [data.masterUris] host that offers that height, in master order,
   /// which is fastest-CDN order from the config probe).
@@ -477,7 +509,19 @@ final class StripchatSite extends LiveSite
     // Fetch every CDN master in true parallel; the tier list below carries
     // each height's lines, so this is the only request for the masters.
     final allVariants = await _allVariants(data);
-    if (allVariants.every((list) => list.isEmpty)) throw const StreamUnavailable(_site, 'no variant');
+    if (allVariants.every((list) => list.isEmpty)) {
+      // A platform line can be a media playlist rather than a master: nothing
+      // to split into heights, yet it plays as it is.
+      final straight = _straightLines(data);
+      if (straight.isEmpty) throw const StreamUnavailable(_site, 'no variant');
+      return [
+        LivePlayQuality(
+          quality: 'auto',
+          id: 'auto',
+          data: straight,
+        ),
+      ];
+    }
     return _qualitiesFrom(allVariants, data);
   }
 
