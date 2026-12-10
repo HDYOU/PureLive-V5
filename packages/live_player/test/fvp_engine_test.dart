@@ -141,4 +141,87 @@ void main() {
       await session.dispose();
     });
   });
+
+  group("G01: the fvp playback info reads like mpv's", () {
+    test('a video track is described the way mpv describes it', () {
+      final h264 = mdk.VideoCodecParameters()
+        ..codec = 'h264'
+        ..profile = 100
+        ..formatName = 'yuv420p'
+        ..width = 1920
+        ..height = 1080;
+      expect(fvpVideoCodecDescription(h264), 'h264 (High), yuv420p, 1920x1080');
+      // A profile the table does not know stays unnamed rather than a number.
+      h264
+        ..codec = 'mpeg4'
+        ..profile = 999;
+      expect(fvpVideoCodecDescription(h264), 'mpeg4, yuv420p, 1920x1080');
+      // What libmdk did not fill is left out, never invented.
+      expect(fvpVideoCodecDescription(mdk.VideoCodecParameters()..codec = ''), isNull);
+      expect(fvpVideoCodecDescription(mdk.VideoCodecParameters()..codec = 'hevc'), 'hevc');
+      expect(fvpVideoCodecDescription(null), isNull);
+    });
+
+    test('an audio track carries its rate, layout, sample format and bit rate', () {
+      final aac = mdk.AudioCodecParameters()
+        ..codec = 'aac'
+        ..profile = 2
+        ..sampleRate = 48000
+        ..channels = 2
+        ..rawSampleSize = 4
+        ..isFloat = true
+        ..isPlanar = true
+        ..bitRate = 160000;
+      expect(fvpAudioCodecDescription(aac), 'aac (LC), 48000 Hz, stereo, fltp, 160 kbps');
+      aac
+        ..channels = 1
+        ..isPlanar = false
+        ..isFloat = false
+        ..rawSampleSize = 2;
+      expect(fvpAudioCodecDescription(aac), 'aac (LC), 48000 Hz, mono, s16, 160 kbps');
+      aac.channels = 6;
+      expect(fvpAudioCodecDescription(aac), 'aac (LC), 48000 Hz, 6 channels, s16, 160 kbps');
+      expect(fvpAudioCodecDescription(null), isNull);
+    });
+
+    test('the engine line names the libmdk build the way mpv names its own', () {
+      // MDK_version packs major*10000 + minor*100 + patch.
+      expect(fvpBuildName(8960), 'libmdk 0.89.60');
+      expect(fvpBuildName(10001), 'libmdk 1.0.1');
+      expect(fvpBuildName(0), 'mdk-0');
+    });
+
+    test('a software decoder libmdk opened is not read as hardware', () {
+      // mpv says `no` for software; libmdk names `FFmpeg`, so the same state
+      // must read the same from both engines.
+      const fellBack = PlaybackStats(
+        hardwareDecoder: 'FFmpeg',
+        softwareDecoders: fvpSoftwareDecoders,
+        requestedHardwareDecoder: 'AMediaCodec,MediaCodec',
+      );
+      expect(fellBack.hardwareDecodeStatus, HardwareDecodeStatus.fallbackToSoftware);
+      const deliberate = PlaybackStats(hardwareDecoder: 'FFmpeg', softwareDecoders: fvpSoftwareDecoders);
+      expect(deliberate.hardwareDecodeStatus, HardwareDecodeStatus.software);
+      const hardware = PlaybackStats(
+        hardwareDecoder: 'MediaCodec',
+        softwareDecoders: fvpSoftwareDecoders,
+        requestedHardwareDecoder: 'AMediaCodec,MediaCodec',
+      );
+      expect(hardware.hardwareDecodeStatus, HardwareDecodeStatus.zeroCopy);
+      // mpv's own way of saying software keeps working.
+      expect(const PlaybackStats(hardwareDecoder: 'no').hardwareDecodeStatus, HardwareDecodeStatus.software);
+    });
+
+    test('the requested decoders are the order libmdk is asked for', () {
+      // mpv reports its `hwdec` name in this row; the fvp engine reports the
+      // ordered decoder list instead of pretending to have mpv's option.
+      // The default configuration is Android with hardware decoding on.
+      expect(fvpRequestedDecoders(const FvpEngineConfig()), 'AMediaCodec,MediaCodec');
+      // The default configuration asks for hardware decoding.
+      expect(fvpRequestedDecoders(const FvpEngineConfig(platform: FvpPlatform.ios)), 'VT');
+      // “硬件解码” off is a deliberate software request, which mpv reports as
+      // `hwdec=no`: no request, not a list of software decoders.
+      expect(fvpRequestedDecoders(const FvpEngineConfig(platform: FvpPlatform.ios, hardwareDecoding: false)), isNull);
+    });
+  });
 }

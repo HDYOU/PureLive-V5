@@ -48,6 +48,7 @@ final class PlaybackStats {
     this.mpvVersion,
     this.ffmpegVersion,
     this.hardwareDecoder,
+    this.softwareDecoders = const {},
     this.requestedHardwareDecoder,
     this.hardwareInterop,
     this.videoOutput,
@@ -108,7 +109,7 @@ final class PlaybackStats {
   final double? downloadBytesPerSecond;
 
   /// The mpv build (`mpv-version`); the fvp engine reports its libmdk version
-  /// as `mdk-N` (the integer `MDK_version`) in its place.
+  /// as `libmdk 0.x.y` (`MDK_version`) in its place.
   final String? mpvVersion;
 
   /// The decoder actually in use, for the panel's “实际解码” row. mpv fills
@@ -117,6 +118,12 @@ final class PlaybackStats {
   /// `decoder.video` event names it. A missing value is unknown, never
   /// inferred from a requested recovery policy.
   final String? hardwareDecoder;
+
+  /// The decoder names that mean software decoding for this engine, lower
+  /// case. mpv states software with `hwdec-current=no`; libmdk names the
+  /// software decoder it opened (`FFmpeg`, `dav1d`), so the fvp engine lists
+  /// those here and [hardwareDecodeStatus] reads them the same way.
+  final Set<String> softwareDecoders;
 
   /// Current requested option (`hwdec`), for comparing a native fallback.
   final String? requestedHardwareDecoder;
@@ -140,7 +147,7 @@ final class PlaybackStats {
   HardwareDecodeStatus get hardwareDecodeStatus {
     final actual = hardwareDecoder;
     if (actual == null) return HardwareDecodeStatus.unknown;
-    if (actual == 'no') {
+    if (actual == 'no' || softwareDecoders.contains(actual.toLowerCase())) {
       final requested = requestedHardwareDecoder;
       return requested != null && requested != 'no'
           ? HardwareDecodeStatus.fallbackToSoftware
