@@ -154,7 +154,15 @@ class _VideoZoomViewState extends State<VideoZoomView> {
     child: LayoutBuilder(
       builder: (context, box) => ListenableBuilder(
         listenable: widget.controller,
-        child: widget.child,
+        // The picture gets its own layer *below* the matrix: a gesture then
+        // only changes how that layer is composited, and never marks the video
+        // subtree's paint dirty. With the texture-backed engine (fvp) the
+        // subtree re-paints on every gesture frame otherwise — the picture is
+        // re-sampled and re-composited faster than the decoder produces
+        // frames, which shows on screen as the picture flickering while the
+        // fingers move. The medium/original size stays that of the layout, so
+        // the sampled picture is still the source's own resolution.
+        child: RepaintBoundary(key: const ValueKey('video-zoom-layer'), child: widget.child),
         builder: (context, child) => Transform(
           key: const ValueKey('video-zoom-transform'),
           alignment: Alignment.center,
