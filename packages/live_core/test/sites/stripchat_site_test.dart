@@ -438,6 +438,42 @@ void main() {
       expect(http.seen.where((u) => u.path == '/api/front/models').last.host, 'zh.xhamsterlive.com');
     });
 
+    test('a cam answer without a stream name plays under the model id', () async {
+      // `streamName` empty in the cam answer: the HLS path is the numeric id,
+      // and the room must still carry one.
+      final setup = _setup(
+        ['S05-userid'],
+        autoConfig: false,
+        extra: [
+          _synthetic(
+            'https://zh.virtualtaboo.live/api/front/v2/models/12345678/cam'
+            '?timezoneOffset=-480&triggerRequest=loadCam&withRecentShow=1',
+            {
+              'user': {
+                'user': {'id': 12345678, 'username': 'prettygirl', 'status': 'public', 'isLive': true},
+              },
+              'cam': {'streamName': '', 'goal': <String, Object>{}},
+            },
+          ),
+          _synthetic('https://zh.virtualtaboo.live/api/front/v2/models/12345678/members', {'members': <Object>[]}),
+          _synthetic('https://zh.virtualtaboo.live/api/front/v3/config/initial', {
+            'initial': {
+              'common': {
+                'hlsStreamHost': 'doppiocdn.org',
+                'hlsStreamHosts': {'A': 'doppiocdn.org'},
+              },
+              'client': {'websocket': <String, String>{}},
+            },
+          }),
+          _synthetic('https://edge-hls.doppiocdn.org/ping.m3u8', '#EXTM3U\n'),
+        ],
+      );
+      final room = await setup.site.getRoomDetail(roomId: 'prettygirl');
+      final data = room.data as StripchatRoomData;
+      expect(data.streamName, '12345678');
+      expect(data.masterUris.first.path, contains('/hls/12345678/master/12345678_auto.m3u8'));
+    });
+
     test('missing model is NotFound', () async {
       final setup = _setup(['S06-notfound']);
       await expectLater(setup.site.getRoomDetail(roomId: 'nonexistent123'), throwsA(isA<NotFound>()));
@@ -762,10 +798,10 @@ void main() {
       // Duplicate host keys (A/A1, B/B1 ...) collapse to one master each:
       // 6 distinct hosts, all kept (the 404 host falls back, it is not dropped).
       expect(data.masterUris.length, 6);
-      // The primary host (doppiocdn.org) is listed first in the config, so it
-      // stays ahead of the other hosts on a latency tie.
-      expect(hosts.first, 'doppiocdn.org');
-      expect(StripchatApi.cdnHostOf(data.master), 'doppiocdn.org');
+      // The master is the fastest measured line. Which host that is depends on
+      // the machine's timings (a tie keeps the config order, see the
+      // deterministic case below), so only the link between the two is fixed.
+      expect(StripchatApi.cdnHostOf(data.master), hosts.first);
       // Every config host survives (missed probes fall back to the common
       // CDN list), so the 404 host still produces a line.
       expect(
@@ -781,6 +817,40 @@ void main() {
       );
       // Sanity: the config sample that drove this had the 1.com key.
       expect(jsonDecode(utf8.decode(config.bytes)) as Map<String, dynamic>, isNotNull);
+    });
+  });
+
+  group('CDN ordering', () {
+    test('a latency tie keeps the config order and a missed probe sorts last', () {
+      final config = StripchatConfig(
+        hlsStreamHosts: const {'primary': 'doppiocdn.org', 'A': 'doppiocdn.com', 'B': 'doppiocdn1.com'},
+        hlsStreamHostTimes: const {
+          'doppiocdn.org': StripchatApi.probedHostInstant,
+          'doppiocdn.com': StripchatApi.probedHostInstant,
+          'doppiocdn1.com': StripchatApi.probedHostMissed,
+        },
+        websocketUrl: '',
+        websocketToken: '',
+      );
+      expect(
+        [for (final uri in StripchatApi.masterUris('prettygirl', config)) StripchatApi.cdnHostOf(uri)],
+        ['doppiocdn.org', 'doppiocdn.com', 'doppiocdn1.com'],
+      );
+      // A slower measured host loses to a fast one, whatever the config order.
+      final slower = StripchatConfig(
+        hlsStreamHosts: config.hlsStreamHosts,
+        hlsStreamHostTimes: const {
+          'doppiocdn.org': 9,
+          'doppiocdn.com': StripchatApi.probedHostInstant,
+          'doppiocdn1.com': 3,
+        },
+        websocketUrl: '',
+        websocketToken: '',
+      );
+      expect(
+        [for (final uri in StripchatApi.masterUris('prettygirl', slower)) StripchatApi.cdnHostOf(uri)],
+        ['doppiocdn.com', 'doppiocdn1.com', 'doppiocdn.org'],
+      );
     });
   });
 

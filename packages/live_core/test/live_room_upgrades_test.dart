@@ -408,8 +408,14 @@ void main() {
       expect(rooms.length, greaterThan(1000));
       final platforms = {for (final (_, json) in rooms) '${json['platform']}'.toLowerCase()};
       // Kick has no 3.x output: 3.2.11 retired it before the parsers were
-      // recorded (M4.34).
-      expect(platforms, containsAll(SiteIds.supported.where((id) => id != SiteIds.iptv && id != SiteIds.kick)));
+      // recorded (M4.34). Stripchat arrived after 3.x as well, so its fixtures
+      // carry the v2 cam answers rather than 3.x room JSON.
+      expect(
+        platforms,
+        containsAll(
+          SiteIds.supported.where((id) => id != SiteIds.iptv && id != SiteIds.kick && id != SiteIds.stripchat),
+        ),
+      );
     });
 
     test('read without the new fields and write the same keys and state as before', () {
