@@ -9,6 +9,7 @@ export 'src/buffer_budget.dart';
 export 'src/diagnostics.dart';
 export 'src/engine.dart';
 export 'src/engine_profile.dart';
+export 'src/frame_png.dart';
 export 'src/frame_rate.dart';
 export 'src/fvp_engine.dart';
 export 'src/hardware_capabilities.dart';

@@ -9,6 +9,7 @@ import 'package:fvp/mdk.dart' as mdk;
 import 'package:live_media/live_media.dart';
 import 'package:live_player/src/buffer_budget.dart';
 import 'package:live_player/src/engine.dart';
+import 'package:live_player/src/frame_png.dart';
 import 'package:live_player/src/playback_stats.dart';
 
 /// The platforms fvp runs on, for its decoder names.
@@ -124,6 +125,128 @@ String? fvpDecoderOf(mdk.MediaEvent event) {
   final detail = event.detail.trim();
   if (detail.isEmpty || detail == 'size' || detail == 'open') return null;
   return detail;
+}
+
+/// The video description for the panel's copied text, in the shape mpv's
+/// `video-codec` uses: `h264 (High), yuv420p, 1920x1080`. libmdk fills the
+/// codec name, its profile number, the pixel format name and the coded size
+/// from the same FFmpeg probe mpv reads, so the two engines describe one
+/// source the same way; a part libmdk did not fill is left out rather than
+/// guessed.
+String? fvpVideoCodecDescription(mdk.VideoCodecParameters? codec) {
+  if (codec == null) return null;
+  final name = codec.codec.trim();
+  if (name.isEmpty) return null;
+  final profile = _profileName(name, codec.profile);
+  final pixelFormat = codec.formatName?.trim() ?? '';
+  final size = codec.width > 0 && codec.height > 0 ? '${codec.width}x${codec.height}' : '';
+  final parts = [
+    if (profile == null) name else '$name ($profile)',
+    if (pixelFormat.isNotEmpty) pixelFormat,
+    if (size.isNotEmpty) size,
+  ];
+  return parts.join(', ');
+}
+
+/// The audio description for the copied text, in the shape mpv's
+/// `audio-codec` uses: `aac (LC), 48000 Hz, stereo, 160 kbps`.
+String? fvpAudioCodecDescription(mdk.AudioCodecParameters? codec) {
+  if (codec == null) return null;
+  final name = codec.codec.trim();
+  if (name.isEmpty) return null;
+  final profile = _profileName(name, codec.profile);
+  final sampleFormat = _sampleFormatName(codec);
+  final channels = switch (codec.channels) {
+    <= 0 => '',
+    1 => 'mono',
+    2 => 'stereo',
+    final count => '$count channels',
+  };
+  final parts = [
+    if (profile == null) name else '$name ($profile)',
+    if (codec.sampleRate > 0) '${codec.sampleRate} Hz',
+    if (channels.isNotEmpty) channels,
+    ?sampleFormat,
+    if (codec.bitRate > 0) '${(codec.bitRate / 1000).round()} kbps',
+  ];
+  return parts.join(', ');
+}
+
+/// FFmpeg's profile names for the codecs a live source carries; a number the
+/// table does not know stays unnamed instead of being shown as a bare int.
+String? _profileName(String codec, int profile) => switch ((codec.toLowerCase(), profile)) {
+  ('h264', 66) => 'Constrained Baseline',
+  ('h264', 77) => 'Main',
+  ('h264', 88) => 'Extended',
+  ('h264', 100) => 'High',
+  ('h264', 110) => 'High 10',
+  ('h264', 122) => 'High 4:2:2',
+  ('h264', 244) => 'High 4:4:4',
+  ('hevc', 1) => 'Main',
+  ('hevc', 2) => 'Main 10',
+  ('hevc', 3) => 'Main Still Picture',
+  ('av1', 0) => 'Main',
+  ('av1', 1) => 'High',
+  ('av1', 2) => 'Professional',
+  ('aac', 1) => 'Main',
+  ('aac', 2) => 'LC',
+  ('aac', 3) => 'SSR',
+  ('aac', 4) => 'LTP',
+  ('aac', 5) => 'HE-AAC',
+  ('aac', 29) => 'HE-AACv2',
+  _ => null,
+};
+
+/// FFmpeg's sample-format name (`fltp`, `s16`, …) from the three flags libmdk
+/// reports, or null when the size it reports is not one of the known widths.
+String? _sampleFormatName(mdk.AudioCodecParameters codec) {
+  final bytes = codec.rawSampleSize;
+  if (bytes <= 0) return null;
+  final base = codec.isFloat
+      ? switch (bytes) {
+          4 => 'flt',
+          8 => 'dbl',
+          _ => null,
+        }
+      : switch (bytes) {
+          1 => 'u8',
+          2 => 's16',
+          4 => 's32',
+          8 => 's64',
+          _ => null,
+        };
+  if (base == null) return null;
+  return codec.isPlanar ? '${base}p' : base;
+}
+
+/// The decoder names libmdk opened that mean software decoding. mpv states
+/// software with `hwdec-current=no`; libmdk names the decoder instead.
+const Set<String> fvpSoftwareDecoders = {'ffmpeg', 'dav1d'};
+
+/// libmdk's build as the panel's engine line: `libmdk 0.89.60`. `MDK_version`
+/// packs major, minor and patch as `major*10000 + minor*100 + patch`, the
+/// same number mpv prints as `mpv 0.41.0`; a value that does not fit the
+/// scheme is shown as the bare number instead of a wrong version.
+String fvpBuildName(int version) {
+  if (version <= 0) return 'mdk-$version';
+  final major = version ~/ 10000;
+  final minor = (version % 10000) ~/ 100;
+  final patch = version % 100;
+  return 'libmdk $major.$minor.$patch';
+}
+
+/// The hardware decoders libmdk is asked for, as the panel's “请求解码” value:
+/// mpv reports its `hwdec` name there, the fvp engine the ordered hardware
+/// list. “硬件解码” off requests software only, which mirrors mpv's
+/// `hwdec=no` and is therefore reported as no request rather than a list.
+String? fvpRequestedDecoders(FvpEngineConfig config) {
+  if (!config.hardwareDecoding) return null;
+  final decoders = fvpVideoDecoders(config.platform, hardwareDecoding: true);
+  final hardware = [
+    for (final decoder in decoders)
+      if (!fvpSoftwareDecoders.contains(decoder.toLowerCase())) decoder,
+  ];
+  return hardware.isEmpty ? null : hardware.join(',');
 }
 
 /// The request headers as libmdk's `avio.headers` value: one
@@ -343,7 +466,8 @@ class _PlayerInstance {
 ///   of reopening, as mpv turns its video output off.
 /// - Windows reports no presented frames here (`reportsFrames` false), so
 ///   the frame watchdog does not apply to this engine.
-final class FvpEngine implements PlayerEngine, PlaybackRate, PlaybackStatsSource, VolumeGainControl, TextureVideoHost {
+final class FvpEngine
+    implements PlayerEngine, PlaybackRate, PlaybackStatsSource, VolumeGainControl, TextureVideoHost, VideoFrameCapture {
   new _(this.config) {
     _initCurrentPlayer();
   }
@@ -436,11 +560,11 @@ final class FvpEngine implements PlayerEngine, PlaybackRate, PlaybackStatsSource
   String? _lastLoggedError;
   DateTime? _lastLoggedErrorAt;
 
-  /// libmdk's build version as "mdk-N"; null when it cannot be read. Fixed
-  /// for a build, so it is read once.
+  /// libmdk's build version as `libmdk 0.89.60`; null when it cannot be read.
+  /// Fixed for a build, so it is read once.
   static final String? _mdkBuild = () {
     try {
-      return 'mdk-${mdk.version()}';
+      return fvpBuildName(mdk.version());
     } on Object {
       return null;
     }
@@ -1278,12 +1402,15 @@ final class FvpEngine implements PlayerEngine, PlaybackRate, PlaybackStatsSource
         width: video?.codec.width,
         height: video?.codec.height,
         videoFormat: video?.codec.codec,
-        videoCodec: video?.codec.codec,
+        // The copied text describes the source the way mpv's `video-codec`
+        // and `audio-codec` do, so the same stream reads the same from both
+        // engines.
+        videoCodec: fvpVideoCodecDescription(video?.codec),
         encoder: _encoderMetadata(video) ?? _encoderMetadata(audio),
         sampleRate: audio?.codec.sampleRate,
         channels: audio?.codec.channels,
         audioBitrate: audio?.codec.bitRate,
-        audioCodec: audio?.codec.codec,
+        audioCodec: fvpAudioCodecDescription(audio?.codec),
         bufferSeconds: bufferSeconds,
         downloadBytesPerSecond: downloadBytesPerSecond,
         frameRate: fps,
@@ -1292,10 +1419,87 @@ final class FvpEngine implements PlayerEngine, PlaybackRate, PlaybackStatsSource
         // `decoder.video` event (as `MediaCodec` or `FFmpeg`), null until the
         // first one exists.
         hardwareDecoder: ins.decoder,
+        // libmdk names the decoder it opened where mpv says `no` for
+        // software, so the names that mean software are declared here and the
+        // panel can tell a hardware fallback from a deliberate one.
+        softwareDecoders: fvpSoftwareDecoders,
+        // mpv's `hwdec` reports what was asked for; here that is the hardware
+        // decoder order, kept so the panel's “请求解码” row can show the
+        // request next to the decoder that actually opened.
+        requestedHardwareDecoder: fvpRequestedDecoders(config),
+        // The picture is drawn into this engine's own Flutter texture, not by
+        // mpv's video output (mpv's `current-vo`), which is what the copied
+        // “视频输出” line reports.
+        videoOutput: 'texture',
         mpvVersion: mdkBuild,
       );
     } on Object {
       return const PlaybackStats();
+    }
+  }
+
+  /// Whether a snapshot is already running. libmdk serialises `snapshot`
+  /// through one completer per player, so a second request would cancel the
+  /// first; one at a time keeps a menu that is pressed twice from exporting
+  /// nothing.
+  var _capturingFrame = false;
+
+  /// How long a native snapshot may take before the room reports “no frame”.
+  /// The renderer answers from its own render thread, which is also the thread
+  /// showing video; a stalled source must not hold the menu.
+  static const captureTimeout = Duration(seconds: 4);
+
+  @override
+  Future<Uint8List?> captureVideoFrame() async {
+    final ins = _currentPlayer;
+    if (_disposed || ins == null || !ins.hasSource || ins.audioOnly || _capturingFrame) return null;
+    final opens = _opens;
+    _capturingFrame = true;
+    try {
+      // libmdk draws the frame it last rendered into the callback and hands
+      // back RGBA with an `width * 4` stride. Asking for the displayed size
+      // (a quarter turn already applied) exports the picture as the room shows
+      // it, without danmaku, controls or the zoom transform.
+      final size = _frameSize.value;
+      final width = size == null ? 0 : size.width.round();
+      final height = size == null ? 0 : size.height.round();
+      final raw = await ins.player
+          .snapshot(width: width > 0 ? width : null, height: height > 0 ? height : null)
+          .timeout(captureTimeout, onTimeout: () => null);
+      if (raw == null || raw.isEmpty) return null;
+      // The source, the player or the engine may have been replaced while the
+      // renderer was busy; a late frame must not be exported as this one.
+      if (_disposed || opens != _opens || !identical(_currentPlayer, ins)) return null;
+      final pixels = _snapshotPixels(raw, width, height);
+      if (pixels == null) return null;
+      final bytes = await encodeRgbaPng(pixels.rgba, width: pixels.width, height: pixels.height);
+      return _disposed || opens != _opens ? null : bytes;
+    } on Object catch (error) {
+      debugPrint('[capture] fvp snapshot failed: $error');
+      return null;
+    } finally {
+      _capturingFrame = false;
+    }
+  }
+
+  /// The packed RGBA picture of one `snapshot` reply, with the size it turned
+  /// out to be: the requested size when [raw] holds exactly that many rows,
+  /// else the coded size of the video track (libmdk falls back to it when the
+  /// renderer cannot scale), or null when the reply is neither.
+  ({Uint8List rgba, int width, int height})? _snapshotPixels(Uint8List raw, int width, int height) {
+    if (width > 0 && height > 0) {
+      final packed = packRgbaRows(raw, width: width, height: height);
+      if (packed != null) return (rgba: packed, width: width, height: height);
+    }
+    try {
+      final streams = _currentPlayer?.player.mediaInfo.video;
+      if (streams == null || streams.isEmpty) return null;
+      final coded = _mainVideoStream(streams).codec;
+      final packed = packRgbaRows(raw, width: coded.width, height: coded.height);
+      if (packed == null) return null;
+      return (rgba: packed, width: coded.width, height: coded.height);
+    } on Object {
+      return null;
     }
   }
 

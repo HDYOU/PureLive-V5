@@ -48,11 +48,12 @@ Future<HardwareDecodeStatus> readHardwareDecodeStatus(
   return _decodeStatus(actual, requested);
 }
 
-bool _isSoftware(String? actual) => actual == 'no' || actual == 'none';
+bool _isSoftware(String? actual, [Set<String> softwareDecoders = const <String>{}]) =>
+    actual == 'no' || actual == 'none' || softwareDecoders.contains(actual?.toLowerCase());
 
-HardwareDecodeStatus _decodeStatus(String? actual, String? requested) {
+HardwareDecodeStatus _decodeStatus(String? actual, String? requested, [Set<String> softwareDecoders = const <String>{}]) {
   if (actual == null) return HardwareDecodeStatus.unknown;
-  if (_isSoftware(actual)) {
+  if (_isSoftware(actual, softwareDecoders)) {
     return requested != null && requested != 'no'
         ? HardwareDecodeStatus.fallbackToSoftware
         : HardwareDecodeStatus.software;
@@ -84,6 +85,7 @@ final class PlaybackStats {
     this.mpvVersion,
     this.ffmpegVersion,
     this.hardwareDecoder,
+    this.softwareDecoders = const {},
     this.requestedHardwareDecoder,
     this.hardwareInterop,
     this.videoOutput,
@@ -144,7 +146,7 @@ final class PlaybackStats {
   final double? downloadBytesPerSecond;
 
   /// The mpv build (`mpv-version`); the fvp engine reports its libmdk version
-  /// as `mdk-N` (the integer `MDK_version`) in its place.
+  /// as `libmdk 0.x.y` (`MDK_version`) in its place.
   final String? mpvVersion;
 
   /// The decoder actually in use, for the panel's “实际解码” row. mpv fills
@@ -153,6 +155,12 @@ final class PlaybackStats {
   /// `decoder.video` event names it. A missing value is unknown, never
   /// inferred from a requested recovery policy.
   final String? hardwareDecoder;
+
+  /// The decoder names that mean software decoding for this engine, lower
+  /// case. mpv states software with `hwdec-current=no`; libmdk names the
+  /// software decoder it opened (`FFmpeg`, `dav1d`), so the fvp engine lists
+  /// those here and [hardwareDecodeStatus] reads them the same way.
+  final Set<String> softwareDecoders;
 
   /// Current requested option (`hwdec`), for comparing a native fallback.
   final String? requestedHardwareDecoder;
@@ -173,7 +181,8 @@ final class PlaybackStats {
   /// Compares [hardwareDecoder] against [requestedHardwareDecoder] so callers
   /// can distinguish zero-copy hardware, copy-back hardware, deliberate software,
   /// and an unexpected fallback from requested hardware to software.
-  HardwareDecodeStatus get hardwareDecodeStatus => _decodeStatus(hardwareDecoder, requestedHardwareDecoder);
+  HardwareDecodeStatus get hardwareDecodeStatus =>
+      _decodeStatus(hardwareDecoder, requestedHardwareDecoder, softwareDecoders);
 
   /// Sanitized single-line diagnostic summary of active VO/hwdec/interop, or
   /// null when none of those properties are populated. Contains no URLs, paths,
