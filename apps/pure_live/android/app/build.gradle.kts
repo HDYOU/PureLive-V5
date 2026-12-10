@@ -74,6 +74,12 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
             }
             isMinifyEnabled = true
             isShrinkResources = true
+            // 不发 native 符号表：这里不需要 native 崩溃符号化，
+            // 关掉可省 :app:extractReleaseNativeSymbolTables 与
+            // :app:mergeReleaseNativeDebugMetadata，APK 也小一点。
+            ndk {
+                debugSymbolLevel = "none"
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 file("proguard-rules.pro"),
