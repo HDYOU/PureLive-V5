@@ -3,7 +3,7 @@
   "value": {
     "modelId": 12345678,
     "username": "prettygirl",
-    "streamName": "",
+    "streamName": "12345678",
     "hlsLines": [],
     "pixelatedResolutions": [],
     "isLive": false,

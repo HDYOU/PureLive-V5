@@ -191,7 +191,8 @@ void main() {
       final cam = StripchatApi.camDetail(fixture.body, modelId: 12345678, status: fixture.status);
       expect(cam.isLive, isFalse);
       expect(cam.status, 'offline');
-      expect(cam.streamName, '');
+      // No name in the answer: the HLS path falls back to the model id.
+      expect(cam.streamName, '12345678');
       expect(cam.hlsLines, isEmpty);
       expect(cam.viewersCount, 0);
       expect(cam.startedAt, isNull);

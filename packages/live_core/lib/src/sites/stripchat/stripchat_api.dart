@@ -738,7 +738,12 @@ abstract final class StripchatApi {
     // Join parts with a line break; drop blanks so no stray separators.
     final description = <String>[topicFallback, description0].where((part) => part.isNotEmpty).join('\n');
     final notice = <String>[goalText, offlineStatus].where((part) => part.isNotEmpty).join('\n');
-    final streamName = jsonString(cam['streamName']) ?? '';
+    // The cam answer can leave `streamName` empty (a model whose channel has
+    // no name yet, and some mobile answers); the platform's HLS path then
+    // carries the numeric model id in its place, so fall back to that rather
+    // than reporting a live room with nothing to play.
+    final named = (jsonString(cam['streamName']) ?? '').trim();
+    final streamName = named.isEmpty ? '$uid' : named;
     // `hlsLines` holds either the playlist URL itself or an object naming it
     // (`url`); both shapes are in the wild, so take whichever arrives.
     final hlsLines = <String>[];
