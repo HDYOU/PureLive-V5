@@ -169,7 +169,7 @@ void _addPlayerSettings(_Catalog c) {
       keywords: ['小窗', '默认', 'reset', '弹幕'],
       searchIcon: AppIcons.settingsRestoreDefaults,
     )
-    // ---- D3 Tab 2: Decoder & Player Kernel (dead KernelTile ST-135 & redundant player_proxy_link ST-146 REMOVED!) ----
+    // ---- D3 Tab 2: Decoder & Player Kernel (redundant player_proxy_link ST-146 REMOVED!) ----
     ..section = SettingsSection.playerKernel
     ..tier = SettingsTier.basic
     ..group = 'settings_group_decode'
@@ -215,6 +215,26 @@ void _addPlayerSettings(_Catalog c) {
       when: _windows,
     )
     ..group = 'settings_group_kernel'
+    // The engine the player builds: libmpv, or libmdk through fvp for the
+    // streams mpv cannot play. Read when a session is made, so the next room
+    // or multi-view cell uses the one picked here.
+    ..add(
+      'kernel',
+      'kernel_switch',
+      (context, entry) => SettingChoiceTile<String>(
+        entry: entry,
+        setting: Settings.playbackEngine,
+        icon: AppIcons.settingsKernel,
+        hint: i18n('kernel_switch_hint'),
+        options: () => [
+          (value: 'mpv', label: i18n('player_mpv'), description: i18n('player_mpv_desc')),
+          (value: 'fvp', label: i18n('player_fvp'), description: i18n('player_fvp_desc')),
+        ],
+      ),
+      desc: 'kernel_switch_subtitle',
+      settings: [Settings.playbackEngine],
+      keywords: ['mpv', 'fvp', '播放器', '内核'],
+    )
     // Fixed ST-140: distinct window icon + explicit info button instead of hidden long-press!
     ..add(
       'standalone_mpv_window',
@@ -339,6 +359,7 @@ const List<Setting<Object>> pipDanmakuSettings = [
 /// Settings of the player page's restore: only that page (3.x also reset
 /// the preferred qualities, U.6c P9).
 const List<Setting<Object>> kernelSettings = [
+  Settings.playbackEngine,
   Settings.enableCodec,
   Settings.playerCompatMode,
   Settings.tvNativeSurfaceView,
