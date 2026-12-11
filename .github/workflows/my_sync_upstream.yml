@@ -44,19 +44,55 @@ jobs:
         run: |
           git remote remove upstream 2>/dev/null || true
           git remote add upstream https://github.com/wzgrx/PureLive.git
-          git fetch --prune upstream master
-          # 同步永远以上游当前 tip 为准，不看触发它的 ref：
-          # 定时、推送本文件、手动都能跑出同样的结果。
+          git fetch --prune upstream '+refs/heads/*:refs/remotes/upstream/*'
+          git remote set-head upstream -a >/dev/null 2>&1 || true
+
+      # ====================== 选择要同步的上游分支 ======================
+      # 上游不止一条线：主分支，以及从它分叉出去的开发分支。同步的对象是
+      # 「主分支本身」或「从主分支分叉、且带着最新提交的那条分支」：
+      #   - 上游只有一条分支 → 就是它；
+      #   - 多条 → 只看主分支 tip 是其后代的分支（确实从主分支分出来的），
+      #            取提交时间最新的那条；
+      #   - 没有这样的分支 → 回到主分支。
+      # 选中的分支一定包含主分支的全部提交，rebase 在其上不会丢掉主线内容。
+      - name: Pick the upstream branch to sync
+        id: upstream
+        run: |
+          set -euo pipefail
+          mapfile -t all < <(git ls-remote --heads upstream \
+            | awk '{print $2}' | sed 's|^refs/heads/||' | sort)
+          upstream_main="$(git rev-parse --abbrev-ref upstream/HEAD 2>/dev/null | sed 's|^upstream/||' || true)"
+          [ -n "$upstream_main" ] || upstream_main=master
+          echo "上游分支: ${all[*]}（主分支: $upstream_main）"
+
+          if [ "${#all[@]}" -le 1 ]; then
+            branch="${all[0]:-$upstream_main}"
+          else
+            branch=""
+            best=0
+            for b in "${all[@]}"; do
+              [ "$b" = "$upstream_main" ] && continue
+              ref="refs/remotes/upstream/$b"
+              # 只认从主分支分叉出来的：主分支 tip 必须是它的祖先
+              git merge-base --is-ancestor "refs/remotes/upstream/$upstream_main" "$ref" || continue
+              ts=$(git log -1 --format=%ct "$ref")
+              if [ "$ts" -gt "$best" ]; then best=$ts; branch=$b; fi
+            done
+            [ -n "$branch" ] || branch="$upstream_main"
+          fi
+          echo "同步的上游分支: $branch @ $(git rev-parse --short "upstream/$branch")"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
       # ====================== 上游镜像分支 ======================
-      # `upstream` 是上游当前 master 的原样副本：不带本仓库任何提交、任何修改，
+      # `upstream` 是选中那条上游分支的原样副本：不带本仓库任何提交、任何修改，
       # 只随上游推进。用来对照 diff、取上游原文件、或给外部工具一个稳定的
       # "纯上游"引用。它是派生数据，所以每次都强推覆盖，不做合并。
       - name: Mirror upstream into the `upstream` branch
         run: |
           set -euo pipefail
-          git push --force origin refs/remotes/upstream/master:refs/heads/upstream
-          echo "upstream 分支已对齐上游 $(git rev-parse --short upstream/master)"
+          UB="${{ steps.upstream.outputs.branch }}"
+          git push --force origin "refs/remotes/upstream/${UB}:refs/heads/upstream"
+          echo "upstream 分支已对齐上游 ${UB}（$(git rev-parse --short "upstream/${UB}")）"
         env:
           GITHUB_TOKEN: ${{ secrets.MY_GITHUB_TOKEN || secrets.GH_PAT || secrets.SYNC_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
 
@@ -70,8 +106,8 @@ jobs:
           git fetch --prune origin master
           git checkout -B master origin/master
 
-          # 判据：上游是否有本地 master 没有的提交
-          BEHIND=$(git rev-list --count HEAD..upstream/master)
+          # 判据：选中的上游分支是否有本地 master 没有的提交
+          BEHIND=$(git rev-list --count HEAD.."upstream/${{ steps.upstream.outputs.branch }}")
           echo "behind_commits=$BEHIND"
 
           if [ "$BEHIND" -eq 0 ]; then
@@ -87,7 +123,8 @@ jobs:
         if: ${{ steps.check_update.outputs.has_update == 'true' }}
         run: |
           set -euo pipefail
-          git rebase upstream/master
+          # 历史线性叠加在选中的上游分支之上（它包含主分支的全部提交）
+          git rebase "upstream/${{ steps.upstream.outputs.branch }}"
 
       - name: Push rebased code to origin
         if: ${{ steps.check_update.outputs.has_update == 'true' }}
