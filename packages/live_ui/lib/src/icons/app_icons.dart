@@ -209,7 +209,7 @@ abstract final class AppIcons {
   static const IconData audienceFollowers = Remix.heart_3_fill;
 
   /// Guards (Huya's 守护).
-  static const IconData audienceGuards = Icons.shield_rounded;
+  static const IconData audienceGuards = Remix.shield_check_line;
 
   /// Time on air.
   static const IconData liveDuration = Remix.time_line;
