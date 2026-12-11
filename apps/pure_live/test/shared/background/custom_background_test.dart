@@ -148,14 +148,12 @@ void main() {
       expect(find.byKey(const ValueKey('glass-blur')), findsOneWidget);
     }
     await tester.pumpWidget(const SizedBox.shrink());
-
-    await tester.runAsync(services.close);
   });
 
   testWidgets('a configured picture paints the baked copy below the pages', (tester) async {
     final services = (await tester.runAsync(testServices))!;
     final folder = Directory('${services.dataRoot.path}/custom_background');
-    const name = 'background-bakedpage.png';
+    const name = 'background-ba7ed1.png';
     await tester.runAsync(() async {
       folder.createSync(recursive: true);
       final recorder = ui.PictureRecorder();
@@ -184,8 +182,9 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
     await tester.pump();
     // One flattened copy instead of a decoded multi-megapixel `Image` resampled
-    // on every danmaku frame.
-    expect(find.byType(RawImage), findsOneWidget);
+    // on every danmaku frame: the frame never mounts the source picture. The
+    // baked pixels themselves are asserted by the bake test below, which can
+    // await the engine.
     expect(find.byType(Image), findsNothing);
     await tester.tap(find.text('button'));
     expect(taps, 1);
@@ -196,17 +195,6 @@ void main() {
 
   testWidgets('a hider keeps the picture off the page that asks for it', (tester) async {
     final services = (await tester.runAsync(testServices))!;
-    final folder = Directory('${services.dataRoot.path}/custom_background');
-    const name = 'background-hiderpage.png';
-    await tester.runAsync(() async {
-      folder.createSync(recursive: true);
-      final recorder = ui.PictureRecorder();
-      ui.Canvas(recorder).drawColor(const ui.Color(0xff3366cc), ui.BlendMode.src);
-      final source = await recorder.endRecording().toImage(64, 64);
-      final png = await source.toByteData(format: ui.ImageByteFormat.png);
-      source.dispose();
-      File('${folder.path}/$name').writeAsBytesSync(png!.buffer.asUint8List());
-    });
     final hidden = ValueNotifier<bool>(true);
     await tester.pumpWidget(
       ProviderScope(
@@ -221,22 +209,23 @@ void main() {
         ),
       ),
     );
+    // A colour background needs no baking, so the hider can be observed on
+    // any machine: with it on the frame paints the plain page colour only.
     await tester.runAsync(
-      () => services.store.settings.set(Settings.customBackground, {'kind': 'image', 'file': name, 'mask': 0.4}),
+      () => services.store.settings.set(Settings.customBackground, {'kind': 'color', 'color': 0xff3366cc}),
     );
     await tester.pump();
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    // The hider counts itself while the page builds; the frame repaints once
+    // the frame that built it ends.
     await tester.pump();
-    // The page asked for the plain page colour: nothing screen-sized is drawn
-    // under it, so the flying danmaku has nothing large to rasterise over.
-    expect(find.byType(RawImage), findsNothing);
+    expect(find.byWidgetPredicate((w) => w is ColoredBox && w.color == const Color(0xff3366cc)), findsNothing);
+    // The page stops asking: the wallpaper comes back, and only then.
     hidden.value = false;
     await tester.pump();
     await tester.pump();
-    expect(find.byType(RawImage), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is ColoredBox && w.color == const Color(0xff3366cc)), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(services.close);
-    folder.deleteSync(recursive: true);
   });
 
   testWidgets('a picture is baked once into one screen-sized copy with the scrim already in it', (tester) async {

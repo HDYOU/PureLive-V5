@@ -392,7 +392,15 @@ class _CustomBackgroundHiderState extends State<CustomBackgroundHider> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    // The scope above may only start painting after this page was built (the
+    // wallpaper is picked in settings), and a null scope registers no
+    // dependency, so it is looked up again here; the frame rebuilds itself at
+    // the end of the frame, never during this build.
+    _scope = _BackgroundScope.of(context)?.hidden;
+    _sync();
+    return widget.child;
+  }
 }
 
 /// The stored picture flattened once per screen size and appearance.
