@@ -318,7 +318,6 @@ void _addGeneralNetworkAndData(_Catalog c) {
       keywords: ['遥控', '互联', '配对', 'remote', 'LAN', 'pair'],
     )
     // ---- cache and data (U.6e e2–e7) ----
->>>>>>> 4e56c319 (feat(settings): 图片/API/Socket 代理设置界面 + 设置监听(参考 01-image-proxy))
     ..section = SettingsSection.cache
     ..tier = SettingsTier.basic
     ..group = 'settings_group_cache'
