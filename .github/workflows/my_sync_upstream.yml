@@ -44,15 +44,30 @@ jobs:
         run: |
           git remote remove upstream 2>/dev/null || true
           git remote add upstream https://github.com/wzgrx/PureLive.git
-          git fetch upstream master
+          git fetch --prune upstream master
+          # 同步永远以上游当前 tip 为准，不看触发它的 ref：
+          # 定时、推送本文件、手动都能跑出同样的结果。
+
+      # ====================== 上游镜像分支 ======================
+      # `upstream` 是上游当前 master 的原样副本：不带本仓库任何提交、任何修改，
+      # 只随上游推进。用来对照 diff、取上游原文件、或给外部工具一个稳定的
+      # "纯上游"引用。它是派生数据，所以每次都强推覆盖，不做合并。
+      - name: Mirror upstream into the `upstream` branch
+        run: |
+          set -euo pipefail
+          git push --force origin refs/remotes/upstream/master:refs/heads/upstream
+          echo "upstream 分支已对齐上游 $(git rev-parse --short upstream/master)"
+        env:
+          GITHUB_TOKEN: ${{ secrets.MY_GITHUB_TOKEN || secrets.GH_PAT || secrets.SYNC_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
 
       # ====================== 修正后的更新检测 ======================
       - name: Check for updates
         id: check_update
         run: |
           set -euo pipefail
-          # 本地 master 严格对齐 origin/master 最新，作为 rebase/push 的干净基线
-          git fetch origin master
+          # 本地 master 严格对齐 origin/master 最新，作为 rebase/push 的干净基线：
+          # 无论这条工作流被什么触发，都从主线的最新提交开始同步。
+          git fetch --prune origin master
           git checkout -B master origin/master
 
           # 判据：上游是否有本地 master 没有的提交
