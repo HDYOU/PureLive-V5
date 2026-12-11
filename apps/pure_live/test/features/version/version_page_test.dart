@@ -242,9 +242,14 @@ void main() {
     expect(rebuilt.newerThan('4.0.1', 1), isFalse);
     expect(const UpdateInfo(version: '3.9.9', buildNumber: 9999).newerThan('4.0.0', 5001), isFalse);
     expect(compareVersions('3.2.10', '3.2.9'), greaterThan(0));
-    expect(downloadSources('https://github.com/a/b.apk', githubOrigin: true), ['https://github.com/a/b.apk']);
-    expect(downloadSources('https://github.com/a/b.apk', githubOrigin: false), ['https://github.com/a/b.apk']);
-    expect(downloadMirrorPrefixes, isEmpty);
+    expect(downloadSources('https://github.com/a/b.apk', githubOrigin: true), [
+      'https://cdn.gh-proxy.org/https://github.com/a/b.apk',
+    ]);
+    expect(downloadSources('https://github.com/a/b.apk', githubOrigin: false), [
+      'https://cdn.gh-proxy.org/https://github.com/a/b.apk',
+    ]);
+    expect(downloadMirrorPrefixes, ['https://cdn.gh-proxy.org/']);
+    expect(downloadSources('https://example.com/a.apk', githubOrigin: false), ['https://example.com/a.apk']);
     expect(downloadSources('https://user:pw@github.com/a.apk', githubOrigin: false), isEmpty);
   });
 
@@ -280,7 +285,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('version-source-copy')));
     await tester.pumpAndSettle();
-    expect(copied.single, startsWith('https://github.com/wzgrx/pure_live/releases/download/'));
+    expect(copied.single, startsWith('https://cdn.gh-proxy.org/https://github.com/wzgrx/pure_live/releases/download/'));
     expect(toasts.last, '已复制到剪贴板');
   });
 
@@ -320,7 +325,7 @@ void main() {
     expect(install, findsOneWidget);
     final file = File('${temp.path}/PureLive-9.0.0-$_offeredBuild-android-arm64-v8a-release.apk');
     expect(file.lengthSync(), 3000);
-    expect(http.urls.single, startsWith('https://github.com/'));
+    expect(http.urls.single, startsWith('https://cdn.gh-proxy.org/https://github.com/'));
     await tester.tap(find.byKey(const ValueKey('update-download-install')));
     await tester.pumpAndSettle();
     expect(opened, [file.path]);

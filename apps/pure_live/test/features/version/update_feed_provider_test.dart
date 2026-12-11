@@ -92,7 +92,7 @@ void main() {
     // A stored false preference must not restore the retired proxy list.
     await pumpEventQueue();
     expect(http.requests, hasLength(1));
-    expect(http.requests.single.url.host, 'raw.githubusercontent.com');
+    expect(http.requests.single.url.host, 'cdn.gh-proxy.org');
     await services.store.settings.set(Settings.useGitHubOriginForUpdates, true);
     await pumpEventQueue();
     final origin = container.read(updateFeedProvider);
@@ -100,7 +100,7 @@ void main() {
     http.requests.clear();
     await origin.latest();
     expect(http.requests, hasLength(1));
-    expect(http.requests.single.url.host, 'raw.githubusercontent.com');
+    expect(http.requests.single.url.host, 'cdn.gh-proxy.org');
     await services.store.settings.set(Settings.useGitHubOriginForUpdates, true);
     await pumpEventQueue();
     expect(container.read(updateFeedProvider), same(origin));
@@ -140,7 +140,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('version-refresh')));
     await tester.pumpAndSettle();
     expect(http.requests, hasLength(1));
-    expect(http.requests.single.url.host, 'raw.githubusercontent.com');
+    expect(http.requests.single.url.host, 'cdn.gh-proxy.org');
     expect(find.byKey(const ValueKey('version-last-known')), findsOneWidget);
     expect(find.byKey(const ValueKey('version-latest')), findsNothing);
   });

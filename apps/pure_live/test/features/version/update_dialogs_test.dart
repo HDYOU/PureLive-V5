@@ -71,6 +71,9 @@ ReleaseFile _apk(String version, {int? build, List<int>? bytes}) {
   );
 }
 
+/// The sources [showUpdateDownload] accepts for [url]: the proxied asset.
+List<String> _sources(String url) => downloadSources(url, githubOrigin: false);
+
 List<ReleaseInfo> _history(String version) => [
   ReleaseInfo(version: version, date: '2027-01-01', changelog: '-', files: [_apk(version)]),
 ];
@@ -671,7 +674,7 @@ void main() {
       UpdateInfo(version: appVersion, buildNumber: appBuild),
       const UpdateInfo(version: '9.0.0', buildNumber: 1),
     ]) {
-      await _showUpdateDownload(tester, context, file: _apk('9.0.0'), sources: [_apk('9.0.0').url], update: info);
+      await _showUpdateDownload(tester, context, file: _apk('9.0.0'), sources: _sources(_apk('9.0.0').url), update: info);
     }
     await _showUpdateDownload(
       tester,
@@ -685,7 +688,7 @@ void main() {
       tester,
       context,
       file: lowerBuild,
-      sources: [lowerBuild.url],
+      sources: _sources(lowerBuild.url),
       update: _info('9.0.0', build: 1),
     );
     expect(http.opens, 0);
@@ -731,7 +734,7 @@ void main() {
         tester,
         tester.element(find.text('home')),
         file: file,
-        sources: [file.url],
+        sources: _sources(file.url),
         historical: true,
         historicalRelease: release,
       );
@@ -770,7 +773,7 @@ void main() {
           tester,
           tester.element(find.text('home')),
           file: file,
-          sources: [file.url],
+          sources: _sources(file.url),
           update: _info('9.0.0'),
         );
         await _until(tester, () => operations.oldHandle != null);
@@ -785,7 +788,7 @@ void main() {
           tester,
           tester.element(find.text('home')),
           file: file,
-          sources: [file.url],
+          sources: _sources(file.url),
           update: _info('9.0.0'),
         );
         await _until(tester, () => folderCalls == 2);
@@ -830,7 +833,7 @@ void main() {
         tester,
         tester.element(find.text('home')),
         file: file,
-        sources: [file.url],
+        sources: _sources(file.url),
         update: _info('9.0.0'),
       );
       await _until(tester, () => find.byKey(const ValueKey('update-download-retry')).evaluate().isNotEmpty);
@@ -867,7 +870,7 @@ void main() {
         tester,
         tester.element(find.text('home')),
         file: _apk('9.0.0'),
-        sources: [_apk('9.0.0').url],
+        sources: _sources(_apk('9.0.0').url),
         update: _info('9.0.0'),
       );
       await _until(tester, () => http.opens > 0);
@@ -899,7 +902,7 @@ void main() {
         tester,
         context,
         file: _apk('9.0.0'),
-        sources: [_apk('9.0.0').url],
+        sources: _sources(_apk('9.0.0').url),
         update: _info('9.0.0'),
       );
       await tester.pump();
@@ -966,7 +969,7 @@ void main() {
           tester,
           context,
           file: _apk('9.0.0', bytes: List<int>.filled(1024, 1)),
-          sources: [_apk('9.0.0').url],
+          sources: _sources(_apk('9.0.0').url),
           update: _info('9.0.0'),
         );
         await tester.pump();
@@ -997,7 +1000,7 @@ void main() {
         tester,
         context,
         file: _apk('9.0.0'),
-        sources: [_apk('9.0.0').url],
+        sources: _sources(_apk('9.0.0').url),
         update: _info('9.0.0'),
       );
       await _until(tester, () => http.opens > 0);
@@ -1028,7 +1031,7 @@ void main() {
         tester,
         context,
         file: _apk('9.0.0'),
-        sources: [_apk('9.0.0').url],
+        sources: _sources(_apk('9.0.0').url),
         update: _info('9.0.0'),
       );
       await _until(tester, () => http.opens > 0);
@@ -1051,7 +1054,7 @@ void main() {
         tester,
         tester.element(find.text('home')),
         file: _apk('9.0.0'),
-        sources: [_apk('9.0.0').url],
+        sources: _sources(_apk('9.0.0').url),
         update: _info('9.0.0'),
       );
       await _until(tester, () => again.opens > 0);
@@ -1088,7 +1091,7 @@ void main() {
           tester,
           context,
           file: _apk('9.0.0'),
-          sources: [_apk('9.0.0').url],
+          sources: _sources(_apk('9.0.0').url),
           update: _info('9.0.0'),
         );
         await _until(tester, () => find.byKey(const ValueKey('download-directory-dialog')).evaluate().isNotEmpty);

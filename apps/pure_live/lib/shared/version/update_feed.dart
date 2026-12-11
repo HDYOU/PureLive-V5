@@ -15,6 +15,17 @@ import 'package:pure_live/shared/version/app_version.dart';
 /// keeps its update files pointing here, so 3.x and 4.x still find 5.x.
 const GitHubMirror updateRepository = GitHubMirror(owner: 'wzgrx', repo: 'PureLive');
 
+/// The GitHub CDN proxy every check and download goes through: the asset
+/// address is appended whole (`https://cdn.gh-proxy.org/<github url>`), so the
+/// origin keeps naming the file and only the host serving it changes.
+const String githubProxyPrefix = 'https://cdn.gh-proxy.org/';
+
+/// [uri] behind [githubProxyPrefix]; other addresses stay as they are.
+Uri proxiedGithubUri(Uri uri) =>
+    uri.scheme == 'https' && (uri.host == 'github.com' || uri.host.endsWith('.github.com') || uri.host.endsWith('.githubusercontent.com'))
+    ? Uri.parse('$githubProxyPrefix$uri')
+    : uri;
+
 /// The project page (3.x `VersionUtil.projectUrl`).
 final Uri projectUrl = Uri.parse('https://github.com/${updateRepository.owner}/${updateRepository.repo}');
 
@@ -462,16 +473,18 @@ enum PackageKind {
   }
 }
 
-/// Retained API compatibility; built-in third-party download proxies are gone.
-const List<String> downloadMirrorPrefixes = [];
+/// The GitHub proxy in front of the release assets; the stored origin
+/// preference no longer adds a second one.
+const List<String> downloadMirrorPrefixes = [githubProxyPrefix];
 
-/// The canonical download source, for either stored [githubOrigin] value.
-/// The legacy preference remains readable without enabling removed proxies.
+/// The download source of [url]: the GitHub asset behind
+/// [githubProxyPrefix]. Its path still ends in the file name, so
+/// [fileMatchesUpdate] keeps identifying the package.
 List<String> downloadSources(String url, {required bool githubOrigin}) {
   final uri = updateDownloadUri(url);
   if (uri == null) return const [];
-  final plain = uri.toString();
-  return List.unmodifiable([plain]);
+  final proxied = proxiedGithubUri(uri).toString();
+  return List.unmodifiable([proxied]);
 }
 
 /// At most [limit] distinct allowed attempts, retaining the canonical origin.
@@ -547,7 +560,8 @@ class UpdateFeed {
     final stamp = '${_now().millisecondsSinceEpoch}';
     final urls = _sourceUrls?.call(path) ?? updateRepository.mirrors(path);
     return [
-      for (final url in urls) url.replace(queryParameters: {...url.queryParameters, 'ts': stamp}),
+      for (final url in urls)
+        proxiedGithubUri(url).replace(queryParameters: {...url.queryParameters, 'ts': stamp}),
     ];
   }
 

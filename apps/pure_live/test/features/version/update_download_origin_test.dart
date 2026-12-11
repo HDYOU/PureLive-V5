@@ -20,7 +20,7 @@ final class _OriginOnlyHttp implements LiveHttp {
   @override
   Future<LiveStreamedResponse> open(LiveRequest request) async {
     opened.add(request.url);
-    final origin = request.url.host == 'github.com';
+    final origin = request.url.host == 'cdn.gh-proxy.org' && request.url.path.contains('github.com');
     return LiveStreamedResponse(
       status: origin ? 200 : 503,
       body: Stream.value(origin ? [1, 2, 3] : <int>[]),
@@ -102,7 +102,7 @@ void main() {
       });
       if (find.byKey(const ValueKey('update-download-retry')).evaluate().isNotEmpty) break;
     }
-    expect(http.opened, [Uri.parse(file.url)]);
+    expect(http.opened, [Uri.parse(downloadSources(file.url, githubOrigin: false).single)]);
     expect(install, findsOneWidget);
     expect(File('${folder.path}/$name').readAsBytesSync(), [1, 2, 3]);
     await tester.runAsync(() async {

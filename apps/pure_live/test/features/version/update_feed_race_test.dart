@@ -27,7 +27,8 @@ final class _Http implements LiveHttp {
   void close() {}
 }
 
-bool _origin(LiveRequest request) => request.url.host == 'raw.githubusercontent.com';
+// Both go through the GitHub proxy; the origin inside the path names them.
+bool _origin(LiveRequest request) => request.url.path.contains('raw.githubusercontent.com');
 bool _mirror(LiveRequest request) => request.url.host == 'metadata-alt.invalid';
 List<Uri> _raceSources(String path) => [updateRepository.raw(path), Uri.https('metadata-alt.invalid', path)];
 Map<String, Object?> _version(String version, [int build = 7000]) => {'version': version, 'build_number': build};
@@ -38,15 +39,15 @@ void main() {
       final http = _Http((request) async => request.url.path.endsWith('releases.json') ? [] : _version('9.0.0'));
       await UpdateFeed(http, githubOrigin: githubOrigin).check();
       expect(http.requests.map((request) => request.url.path).toSet(), {
-        '/wzgrx/PureLive/master/assets/version.json',
-        '/wzgrx/PureLive/master/assets/releases.json',
+        '/https://raw.githubusercontent.com/wzgrx/PureLive/master/assets/version.json',
+        '/https://raw.githubusercontent.com/wzgrx/PureLive/master/assets/releases.json',
       });
       expect(http.requests, hasLength(2));
       expect(
         http.requests.every(
           (request) =>
               request.url.scheme == 'https' &&
-              request.url.host == 'raw.githubusercontent.com' &&
+              request.url.host == 'cdn.gh-proxy.org' &&
               request.url.userInfo.isEmpty,
         ),
         isTrue,
@@ -112,7 +113,7 @@ void main() {
     final http = _Http((_) async => _version('not-a-version'));
     expect(await UpdateFeed(http, githubOrigin: true).latest(), isNull);
     expect(http.requests, hasLength(1));
-    expect(http.requests.single.url.host, 'raw.githubusercontent.com');
+    expect(http.requests.single.url.host, 'cdn.gh-proxy.org');
   });
 
   testWidgets('the selection deadline returns the best answer and cancels a hanging source', (tester) async {
