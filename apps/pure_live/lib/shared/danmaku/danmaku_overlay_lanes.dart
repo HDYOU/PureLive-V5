@@ -44,11 +44,28 @@ extension _DanmakuLanes on DanmakuOverlayState {
     // coming in sit in are kept from the platform's messages by geometry,
     // worked out once a frame and only when there is one.
     List<bool>? localBands;
+    // The bands a message in the air still holds, read from where it is
+    // drawn. The lane index says which lane a message was given, and that is
+    // the same band while the layout stands; but the lanes move under the
+    // ones in the air when the picture goes fullscreen or the bars come and
+    // go, and then a lane the index calls free can hold a message that
+    // entered on the band the lanes now have there — the two overlapping
+    // lines. The spacing rule the index keeps ([_freeAt]), read off each
+    // message instead, once a frame.
+    List<bool>? holding;
     if (lanes > 0) {
+      final width = _size.width;
       for (final item in _items) {
-        if (!item.local || item.fixed != null) continue;
-        if (item.right(_clockOf(item), _size.width) <= _size.width - DanmakuOverlayState.laneGap) continue;
-        final bands = localBands ??= List<bool>.filled(lanes, false);
+        if (item.fixed != null) continue;
+        final local = item.local;
+        if (local
+            ? item.right(_clockOf(item), width) <= width - DanmakuOverlayState.laneGap
+            : item.laneTail(_clockOf(item), width) <= width - DanmakuOverlayState.laneGap) {
+          continue;
+        }
+        final bands = local
+            ? (localBands ??= List<bool>.filled(lanes, false))
+            : (holding ??= List<bool>.filled(lanes, false));
         final bottom = item.y + item.picture.height;
         for (var i = 0; i < lanes; i++) {
           if (item.y < top + (i + 1) * lane && bottom > top + i * lane) bands[i] = true;
@@ -81,6 +98,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
           held: held,
           blockedFixedLanes: blockedFixedLanes,
           localBands: localBands,
+          holding: holding,
           onRemoteFixedPlaced: markBlockedLanes,
         );
         if (!shown) {
@@ -106,6 +124,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
     required Set<int> held,
     required List<bool>? blockedFixedLanes,
     required List<bool>? localBands,
+    required List<bool>? holding,
     required void Function(_Flying item) onRemoteFixedPlaced,
   }) {
     final look = widget.look;
@@ -146,6 +165,9 @@ extension _DanmakuLanes on DanmakuOverlayState {
       if (blockedFixedLanes != null && blockedFixedLanes[i]) continue;
       // A message composed here is still coming in on this band.
       if (localBands != null && localBands[i]) continue;
+      // A message in the air is drawn on this band, whatever lane it was
+      // given: it is too close to the edge for another.
+      if (holding != null && holding[i]) continue;
       final last = _laneLast[i];
       if (last == null) {
         chosen = i;
@@ -298,7 +320,13 @@ extension _DanmakuLanes on DanmakuOverlayState {
     }
     int? chosen;
     for (var i = 0; i < places; i++) {
-      if (!held.contains(i)) {
+      // Where the standing ones are drawn, not the lane each was given: the
+      // lanes move under them when the bars come and go, and the index would
+      // then keep a gift's place while its band is really another's.
+      final bandTop = start + i * lane;
+      final bandBottom = bandTop + lane;
+      final taken = _items.any((item) => item.y < bandBottom && item.y + item.picture.height > bandTop);
+      if (!taken && !held.contains(i)) {
         chosen = i;
         break;
       }
