@@ -4,6 +4,7 @@
 // arriving at 200 a second in a busy room). Each of them owns one paint layer,
 // so one layer's frame never rebuilds the other two and never touches the
 // picture between them.
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live_core/live_core.dart';
@@ -18,6 +19,8 @@ import 'package:pure_live/features/live_play/logic/room_orientation.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/routes/route_args.dart';
 import 'package:pure_live/routes/route_path.dart';
+import 'package:pure_live/shared/danmaku/danmaku_overlay.dart';
+import 'package:pure_live/shared/danmaku/styled_danmaku_overlay.dart';
 
 import '../../support.dart';
 import 'live_play_support.dart';
@@ -42,7 +45,11 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pump();
 }
 
-Future<_Room> _pump(WidgetTester tester, {Size size = const Size(400, 900)}) async {
+Future<_Room> _pump(WidgetTester tester, {Size size = const Size(400, 900), bool phone = false}) async {
+  if (phone) {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  }
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -141,11 +148,7 @@ void main() {
           entry.value: tester.renderObject(find.byKey(entry.key)),
       };
       for (final entry in painters.entries) {
-        expect(
-          entry.value.debugNeedsPaint,
-          isFalse,
-          reason: '${entry.key} starts painted',
-        );
+        expect(entry.value.debugNeedsPaint, isFalse, reason: '${entry.key} starts painted');
       }
       expect(
         find.descendant(of: find.byKey(_bars), matching: find.byKey(_flying)),
@@ -217,6 +220,55 @@ void main() {
       // the bars or the danmaku above it.
       final video = find.ancestor(of: find.byType(LiveVideoView), matching: find.byType(RepaintBoundary)).first;
       expect(find.descendant(of: video, matching: find.byKey(_flying)), findsNothing);
+    } finally {
+      await _close(tester, room);
+    }
+  });
+
+  testWidgets('showing the bars does not build the danmaku frame again', (tester) async {
+    final room = await _pump(tester, phone: true);
+    try {
+      _chat(room.danmaku, 1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final picture = tester.getRect(find.byType(LiveVideoView));
+      final at = Offset(picture.left + 24, picture.center.dy);
+      double opacity() => tester
+          .widget<AnimatedOpacity>(find.descendant(of: find.byKey(_bars), matching: find.byType(AnimatedOpacity)).first)
+          .opacity;
+      final overlay = find.byType(StyledDanmakuOverlay);
+      final lane = find.byType(DanmakuOverlay);
+      expect(opacity(), 1.0);
+      // A tap on the picture hides the bars on a phone...
+      await tester.tapAt(at);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(opacity(), 0.0, reason: 'the tap did hide the bars');
+      expect(tester.state<DanmakuOverlayState>(lane).clearanceTop, 0.0);
+      final hidden = tester.widget<StyledDanmakuOverlay>(overlay);
+
+      final counts = <Key, int>{_bars: 0, _flying: 0, _list: 0};
+      debugOnRebuildDirtyWidget = (element, _) {
+        final key = element.widget.key;
+        if (key != null && counts.containsKey(key)) counts[key] = counts[key]! + 1;
+      };
+      try {
+        // ...and a second one brings them back.
+        await tester.tapAt(at);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      expect(opacity(), 1.0, reason: 'the tap did show the bars');
+      expect(
+        identical(hidden, tester.widget<StyledDanmakuOverlay>(overlay)),
+        isTrue,
+        reason: 'the bars reach the clearance without a new frame',
+      );
+      expect(tester.state<DanmakuOverlayState>(lane).clearanceTop, greaterThan(0));
+      expect(counts[_flying], 0);
+      expect(counts[_list], 0);
     } finally {
       await _close(tester, room);
     }
