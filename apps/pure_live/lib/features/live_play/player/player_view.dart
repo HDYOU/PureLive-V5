@@ -936,6 +936,9 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     required double clearance,
   }) {
     if (_danmakuClearance.value != clearance) _danmakuClearance.value = clearance;
+    final giftClearance = _giftClearance();
+    final room = _room;
+    final session = room.session;
     final inputs = (
       look,
       visible,
@@ -947,12 +950,20 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
       stacked,
       _danmakuHeld,
       _emotes,
+      giftClearance,
       // The on-picture list is laid out from the clearance too, and it is a
       // layer of its own: it takes the number, not the listenable.
       look.listEnabled ? clearance : 0.0,
       // A new closure whenever the marks change; null while there are none,
       // which is the common case and the one the reuse is for.
       markedVideoUsers,
+      // The room's streams and session feed the layer from inside: a room
+      // switch, a fallback or a new session brings new ones, and the cached
+      // layer would otherwise keep listening to the ones it was built with.
+      room,
+      session,
+      room.flying,
+      room.retractions,
       Theme.of(context).colorScheme,
     );
     if (_danmakuLayer != null && inputs == _danmakuInputs) return _danmakuLayer!;
@@ -964,6 +975,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
       pausedBehavior: pausedBehavior,
       maxVisible: maxVisible,
       topClearance: _danmakuClearance,
+      giftClearance: giftClearance,
       stacked: stacked,
     );
   }
@@ -980,6 +992,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     required String pausedBehavior,
     required int maxVisible,
     required ValueListenable<double> topClearance,
+    required EdgeInsets giftClearance,
     bool stacked = false,
   }) => ClipRect(
     // Its own layer: a flying line moving a pixel repaints the danmaku frame,
@@ -1019,7 +1032,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
                 held: _danmakuHeld,
                 emotes: _emotes,
                 // A08.12: gifts fly clear of the bars (fullscreen, landscape).
-                giftClearance: _giftClearance(),
+                giftClearance: giftClearance,
                 // RM-088: keep flying danmaku clear of fullscreen top bar icons.
                 topClearance: topClearance.value,
                 topClearanceListenable: topClearance,

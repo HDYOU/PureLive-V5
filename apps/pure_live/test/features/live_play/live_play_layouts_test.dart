@@ -32,6 +32,7 @@ import 'package:pure_live/features/live_play/player/player_view.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/routes/route_args.dart';
 import 'package:pure_live/routes/route_path.dart';
+import 'package:pure_live/shared/danmaku/danmaku_overlay.dart';
 import 'package:pure_live/shared/danmaku/portrait_chat_overlay.dart';
 import 'package:pure_live/shared/danmaku/styled_danmaku_overlay.dart';
 
@@ -1648,10 +1649,11 @@ void main() {
             );
             expect(scroll.position.maxScrollExtent, 0, reason: '360dp inline bottom bar fits without scroll');
           }
-          // When controls hide, inline topClearance returns to 0.
+          // When controls hide, inline topClearance returns to 0: it reaches
+          // the lanes through the listenable, so the widget is not rebuilt.
           await tester.tap(find.byType(LiveVideoView));
           await tester.pump(const Duration(seconds: 1));
-          expect(tester.widget<StyledDanmakuOverlay>(find.byType(StyledDanmakuOverlay)).topClearance, 0);
+          expect(tester.state<DanmakuOverlayState>(find.byType(DanmakuOverlay)).clearanceTop, 0);
           await _close(tester, room);
         }
       },

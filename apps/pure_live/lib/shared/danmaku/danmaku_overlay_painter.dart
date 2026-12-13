@@ -55,14 +55,8 @@ class _DanmakuPainter extends CustomPainter {
         // rather than hand a disposed image to `drawImageRect`.
         if (!frames.alive) continue;
         final frame = frames.frameAtElapsed(elapsedMs);
-        final (w, h) = slot.size();
         _emotePaint.color = slot.color;
-        canvas.drawImageRect(
-          frame,
-          slot.source,
-          Rect.fromLTWH(slot.xOffset, (picture.height - h) / 2, w, h),
-          _emotePaint,
-        );
+        canvas.drawImageRect(frame, slot.source, slot.dest, _emotePaint);
       }
     }
     canvas.restore();

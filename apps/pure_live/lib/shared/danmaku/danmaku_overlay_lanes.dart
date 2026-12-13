@@ -34,9 +34,25 @@ extension _DanmakuLanes on DanmakuOverlayState {
     }
 
     if ((look.topEnabled || look.bottomEnabled) && lanes > 0) {
-      blockedFixedLanes = List<bool>.filled(lanes, false);
+      blockedFixedLanes = _blockedLanes(lanes);
       for (final item in _items) {
         if (!item.local && item.fixed != null) markBlockedLanes(item);
+      }
+    }
+    // Messages composed here fly in a lane height of their own (their style's
+    // size), so they are not in the lane index: the bands the ones still
+    // coming in sit in are kept from the platform's messages by geometry,
+    // worked out once a frame and only when there is one.
+    List<bool>? localBands;
+    if (lanes > 0) {
+      for (final item in _items) {
+        if (!item.local || item.fixed != null) continue;
+        if (item.right(_clockOf(item), _size.width) <= _size.width - DanmakuOverlayState.laneGap) continue;
+        final bands = localBands ??= List<bool>.filled(lanes, false);
+        final bottom = item.y + item.picture.height;
+        for (var i = 0; i < lanes; i++) {
+          if (item.y < top + (i + 1) * lane && bottom > top + i * lane) bands[i] = true;
+        }
       }
     }
     final placed = <_Waiting>{};
@@ -64,6 +80,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
           top: top,
           held: held,
           blockedFixedLanes: blockedFixedLanes,
+          localBands: localBands,
           onRemoteFixedPlaced: markBlockedLanes,
         );
         if (!shown) {
@@ -88,6 +105,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
     required double top,
     required Set<int> held,
     required List<bool>? blockedFixedLanes,
+    required List<bool>? localBands,
     required void Function(_Flying item) onRemoteFixedPlaced,
   }) {
     final look = widget.look;
@@ -126,6 +144,8 @@ extension _DanmakuLanes on DanmakuOverlayState {
       // Newly enabled fixed styles keep a readable lane clear of scrolling.
       // The legacy gift-only allocation remains unchanged by default.
       if (blockedFixedLanes != null && blockedFixedLanes[i]) continue;
+      // A message composed here is still coming in on this band.
+      if (localBands != null && localBands[i]) continue;
       final last = _laneLast[i];
       if (last == null) {
         chosen = i;
@@ -229,6 +249,16 @@ extension _DanmakuLanes on DanmakuOverlayState {
     return item.start + Duration(microseconds: (px / speed * Duration.microsecondsPerSecond).round());
   }
 
+  /// [DanmakuOverlayState._blocked], cleared to [lanes] false.
+  List<bool> _blockedLanes(int lanes) {
+    final blocked = _blocked;
+    if (blocked.length != lanes) {
+      return _blocked = List<bool>.filled(lanes, false);
+    }
+    blocked.fillRange(0, lanes, false);
+    return blocked;
+  }
+
   /// Builds the lane index for [lanes], when it is missing or stale.
   void _syncLanes(int lanes) {
     if (!_lanesStale && _laneLast.length == lanes) return;
@@ -257,7 +287,9 @@ extension _DanmakuLanes on DanmakuOverlayState {
     required void Function(_Flying item) onPlaced,
   }) {
     final lane = widget.look.lane;
-    final end = top + lanes * lane;
+    // The bottom bar is clear of these too: a precious gift standing behind
+    // it would be half hidden for its four seconds.
+    final end = math.min(top + lanes * lane, _size.height - widget.giftClearance.bottom);
     var start = math.max(top, widget.giftClearance.top);
     var places = ((end - start) / lane).floor();
     if (places <= 0) {
@@ -315,13 +347,19 @@ extension _DanmakuLanes on DanmakuOverlayState {
     // The first free lane from its edge; the first one when all are taken.
     var lane = 0;
     for (var i = 0; i < lanes; i++) {
-      final taken = _items.any(
-        (item) =>
-            item.local &&
-            item.fixed == fixed &&
-            item.lane == i &&
-            (fixed != null || item.right(now, width) >= width - 16),
-      );
+      final bandTop = fixed == LiveMessagePlacement.bottom
+          ? _size.height - look.bottomMargin - (i + 1) * height
+          : top + i * height;
+      final bandBottom = bandTop + height;
+      final taken = _items.any((item) {
+        if (item.fixed != fixed) return false;
+        if (item.local) return item.lane == i && (fixed != null || item.right(now, width) >= width - 16);
+        // A platform message still coming in holds the band it is in: the one
+        // just sent must not land on it (the lane index is not shared: the two
+        // fly in lane heights of their own).
+        if (item.y + item.picture.height <= bandTop || item.y >= bandBottom) return false;
+        return item.right(_clockOf(item), width) >= width - DanmakuOverlayState.laneGap;
+      });
       if (!taken) {
         lane = i;
         break;
