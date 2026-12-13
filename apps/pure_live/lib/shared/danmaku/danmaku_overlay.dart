@@ -229,6 +229,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   bool _lanesStale = true;
   int _laneBuilds = 0;
 
+  /// The scratch a frame marks the lanes fixed styles occupy in, reused
+  /// between frames: a fresh list for each one is garbage at 60 fps.
+  List<bool> _blocked = const [];
+
   /// Waiting messages whose emoticons are not here yet: with all of them like
   /// that nothing can enter, so a frame need not walk the queue at all.
   /// Kept by every path that adds or drops a waiting message: one left over
@@ -468,7 +472,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       _wake();
     }
     if (!widget.visible) {
-      _clear();
+      // A page rebuild while the layer stays hidden must not clear (and
+      // repaint) an empty frame every time.
+      if (oldWidget.visible || _items.isNotEmpty || _pending.isNotEmpty) _clear();
       return;
     }
     // c10: the platform's waiting messages go with the paused video.
@@ -572,10 +578,6 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (marked != null) return [const ChatTextSegment('★ '), ...segments];
     return segments;
   }
-
-  /// Whether anything on screen changes without a message entering or
-  /// leaving: a scrolling one, a pin, or a playing emoticon.
-  bool get _moving => _items.any((item) => item.moves);
 
   /// Whether the ticker has work, including expiry of pictures still loading.
   /// Unready messages need no placement work, but their waiting clock must
@@ -683,11 +685,15 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       _free += delta;
       if (widget.running) _media += delta;
     }
-    // In place: a frame that removes nothing allocates nothing.
+    // In place: a frame that removes nothing allocates nothing. Whether
+    // anything moves on its own (a scrolling one, a pin, a playing emoticon)
+    // is read on this walk rather than in a second one.
     var changed = false;
+    var moving = false;
     var kept = 0;
     for (var i = 0; i < _items.length; i++) {
       final item = _items[i];
+      if (item.moves) moving = true;
       if (item.gone(_clockOf(item), _size.width)) {
         _forget(item);
         if (!item.local && item.fixed == null) {
@@ -717,8 +723,13 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       if (expired > 0) _dropPending((waiting) => _free - waiting.at > maxPendingAge);
     }
     _refreshPending();
-    if (!widget.held && !_size.isEmpty) changed = _enter() || changed;
-    final moving = _moving;
+    if (!widget.held && !_size.isEmpty) {
+      final before = _items.length;
+      changed = _enter() || changed;
+      for (var i = before; i < _items.length; i++) {
+        if (_items[i].moves) moving = true;
+      }
+    }
     // A visible view can receive fewer ticks than the display reports. Once
     // delivered ticks already meet the user's cap, do not halve them again.
     final cap = widget.fps;

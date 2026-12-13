@@ -1669,10 +1669,11 @@ void main() {
             );
             expect(scroll.position.maxScrollExtent, 0, reason: '360dp inline bottom bar fits without scroll');
           }
-          // When controls hide, topClearance remains identically 0 (zero vertical jump).
+          // When controls hide, inline topClearance returns to 0: it reaches
+          // the lanes through the listenable, so the widget is not rebuilt.
           await tester.tap(find.byType(LiveVideoView), warnIfMissed: false);
           await tester.pump(const Duration(seconds: 1));
-          expect(tester.widget<StyledDanmakuOverlay>(find.byType(StyledDanmakuOverlay)).topClearance, 0);
+          expect(tester.state<DanmakuOverlayState>(find.byType(DanmakuOverlay)).clearanceTop, 0);
           await _close(tester, room);
         }
 

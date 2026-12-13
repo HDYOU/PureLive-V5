@@ -284,6 +284,42 @@ void main() {
     }
   });
 
+  testWidgets('a message composed here holds its band: the platform one goes below it', (tester) async {
+    final layer = _Layer(tester);
+    await layer.pump();
+    layer.messages.add(_local);
+    await tester.pump(const Duration(microseconds: 16667));
+    final local = layer.rect(_local);
+    final remote = _chat('远程');
+    layer.messages.add(remote);
+    await tester.pump(const Duration(microseconds: 16667));
+    final rect = layer.rect(remote);
+    expect(
+      rect.top >= local.bottom || rect.bottom <= local.top,
+      isTrue,
+      reason: 'the two fly in lane heights of their own: the bands must not meet',
+    );
+    await layer.close();
+  });
+
+  testWidgets('the platform one coming in holds its band: the one composed here goes below it', (tester) async {
+    final layer = _Layer(tester);
+    await layer.pump();
+    final remote = _chat('远程');
+    layer.messages.add(remote);
+    await tester.pump(const Duration(microseconds: 16667));
+    final rect = layer.rect(remote);
+    layer.messages.add(_local);
+    await tester.pump(const Duration(microseconds: 16667));
+    final local = layer.rect(_local);
+    expect(
+      local.top >= rect.bottom || local.bottom <= rect.top,
+      isTrue,
+      reason: 'the one just sent must not land on the one already there',
+    );
+    await layer.close();
+  });
+
   testWidgets('3.x lanes: the only lane takes the next one only after its last is its width plus laneGap in', (
     tester,
   ) async {
@@ -1064,6 +1100,29 @@ void main() {
       await layer.run(60, 1);
       expect(layer.state.rectOf(gift), isNull, reason: 'gone after 4 s');
       expect(DanmakuOverlayState.giftHold, const Duration(seconds: 4));
+      await layer.close();
+    });
+
+    testWidgets('a precious one keeps clear of the bottom bar too', (tester) async {
+      final layer = _Layer(tester);
+      await layer.pump(giftClearance: const EdgeInsets.only(bottom: 140));
+      final gifts = [for (var i = 0; i < 8; i++) _flyingGift('观众$i 送出 火箭 ×1', tier: LiveGiftTier.precious)];
+      layer.messages
+        ..add(gifts[0])
+        ..add(gifts[1])
+        ..add(gifts[2])
+        ..add(gifts[3])
+        ..add(gifts[4])
+        ..add(gifts[5])
+        ..add(gifts[6])
+        ..add(gifts[7]);
+      await tester.pump();
+      await layer.run(60, 0.4);
+      final shown = [for (final gift in gifts) ?layer.state.rectOf(gift)];
+      expect(shown, isNotEmpty);
+      for (final rect in shown) {
+        expect(rect.bottom, lessThanOrEqualTo(300 - 140), reason: 'above the bottom bar');
+      }
       await layer.close();
     });
 
