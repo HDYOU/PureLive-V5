@@ -284,6 +284,39 @@ void main() {
     }
   });
 
+  testWidgets('the lanes moving under the ones in the air do not put another on them', (tester) async {
+    final layer = _Layer(tester);
+    try {
+      await layer.pump();
+      final first = _chat('第一条弹幕');
+      layer.messages.add(first);
+      await tester.pump();
+      final room = (layer.rect(first).width + DanmakuOverlayState.laneGap) / const DanmakuLook().speed;
+      // The first lane still taken, the next one goes a lane lower.
+      await layer.run(60, room / 2);
+      final second = _chat('第二条弹幕');
+      layer.messages.add(second);
+      await tester.pump();
+      expect(layer.rect(second).top, closeTo(layer.rect(first).top + const DanmakuLook().lane, 0.5));
+      // The bars come in as the first lane frees: the lanes start a lane
+      // lower, on the band the second one is still entering on.
+      await layer.run(60, room / 2 + 0.1);
+      await layer.pump(look: const DanmakuLook(topMargin: 30));
+      await tester.pump();
+      final third = _chat('第三条弹幕');
+      layer.messages.add(third);
+      await tester.pump();
+      final a = layer.rect(first);
+      final b = layer.rect(second);
+      final c = layer.rect(third);
+      expect(b.overlaps(c), isFalse, reason: 'nothing on the one still entering');
+      expect(a.overlaps(c), isFalse);
+      await layer.close();
+    } finally {
+      await layer.close();
+    }
+  });
+
   testWidgets('a message composed here holds its band: the platform one goes below it', (tester) async {
     final layer = _Layer(tester);
     await layer.pump();
