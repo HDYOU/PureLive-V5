@@ -916,7 +916,11 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     double topClearance = 0,
     bool stacked = false,
   }) => ClipRect(
+    // Its own layer: a flying line moving a pixel repaints the danmaku frame,
+    // never the picture under it, the bars over it or the chat list beside it
+    // (the test asserts the three layers never dirty each other).
     child: RepaintBoundary(
+      key: const ValueKey('live-play-danmaku-paint'),
       child: ValueListenableBuilder<DisplayModeInfo?>(
         valueListenable: DisplayMode.info,
         builder: (context, display, _) {
@@ -1336,7 +1340,11 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
                   ],
                 ),
               ),
+            // Its own layer: the 200 ms fade of the bars, and the clock and
+            // battery in them, repaint this layer only — the flying danmaku at
+            // 60 Hz and the chat list keep the frame they already had.
             RepaintBoundary(
+              key: const ValueKey('live-play-controls-paint'),
               child: AnimatedOpacity(
                 opacity: _controls ? 1 : 0,
                 duration: const Duration(milliseconds: 200),

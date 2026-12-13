@@ -252,7 +252,10 @@ class StyledDanmakuOverlayState extends State<StyledDanmakuOverlay> implements D
               topClearance: widget.topClearance,
               markedUserColor: widget.markedUserColor,
             ),
-            if (widget.look.listEnabled) _recent(legacy: false),
+            if (widget.look.listEnabled)
+              // Its own layer too: the on-picture list fades and drops lines on
+              // its own ticker while the flying frame above repaints at 60 Hz.
+              RepaintBoundary(key: const ValueKey('live-play-danmaku-list-paint'), child: _recent(legacy: false)),
           ],
         );
       },
