@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:live_core/live_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pure_live/shared/danmaku/danmaku_overlay.dart';
@@ -24,6 +25,7 @@ class StyledDanmakuOverlay extends StatefulWidget {
     this.emotes = EmoteTable.empty,
     this.giftClearance = EdgeInsets.zero,
     this.topClearance = 0,
+    this.topClearanceListenable,
     this.markedUserColor,
     this.legacyStacked = false,
     super.key,
@@ -67,6 +69,10 @@ class StyledDanmakuOverlay extends StatefulWidget {
 
   /// Additional top clearance keeping flying danmaku below visible top controls (RM-088).
   final double topClearance;
+
+  /// The clearance that changes with the controls, read where a lane is taken:
+  /// showing or hiding the bars does not rebuild this overlay (RM-088).
+  final ValueListenable<double>? topClearanceListenable;
 
   /// Shared cached marked-user presentation.
   final Color? Function(LiveMessage message)? markedUserColor;
@@ -206,8 +212,8 @@ class StyledDanmakuOverlayState extends State<StyledDanmakuOverlay> implements D
     held: widget.held,
     maxVisible: math.min(widget.maxVisible, legacy ? 6 : widget.look.listRows.clamp(1, 6)),
     lifetime: Duration(seconds: legacy ? 8 : widget.look.fixedSeconds.clamp(3, 15)),
-    clearance: widget.topClearance > widget.giftClearance.top
-        ? widget.giftClearance.copyWith(top: widget.topClearance)
+    clearance: (widget.topClearanceListenable?.value ?? widget.topClearance) > widget.giftClearance.top
+        ? widget.giftClearance.copyWith(top: widget.topClearanceListenable?.value ?? widget.topClearance)
         : widget.giftClearance,
     color: widget.color,
     emotes: widget.emotes,
@@ -250,6 +256,7 @@ class StyledDanmakuOverlayState extends State<StyledDanmakuOverlay> implements D
               emotes: widget.emotes,
               giftClearance: clearance,
               topClearance: widget.topClearance,
+              topClearanceListenable: widget.topClearanceListenable,
               markedUserColor: widget.markedUserColor,
             ),
             if (widget.look.listEnabled)

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -243,6 +244,18 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
 
   /// The flying danmaku, asked what a tap hits (F.2b).
   final GlobalKey<StyledDanmakuOverlayState> _flying = GlobalKey(debugLabel: 'room-danmaku');
+
+  /// The top clearance of the flying danmaku, as the controls come and go.
+  /// Handed to the overlay as a listenable rather than as a build argument:
+  /// a tap that shows or hides the bars then tells the lanes they are stale
+  /// instead of building the whole danmaku frame again (RM-088).
+  final ValueNotifier<double> _danmakuClearance = ValueNotifier<double>(0);
+
+  /// The danmaku layer built last and the inputs it was built from: a page
+  /// rebuild for the bars reuses the same widget instance, so its element is
+  /// not even updated while nothing about the danmaku changed.
+  Widget? _danmakuLayer;
+  Object? _danmakuInputs;
 
   /// A flying danmaku's actions are open: the danmaku stand (U.2h c9).
   bool _danmakuHeld = false;
@@ -497,6 +510,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   @override
   void dispose() {
     _disposing = true;
+    _danmakuClearance.dispose();
     widget.replayRemote?.detach(this);
     _replayControls.dispose();
     _zoom.dispose();
@@ -813,6 +827,12 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
   /// danmaku: not on the bars while the controls show, not while locked.
   DanmakuHitTarget? get _danmakuHitTarget => _flying.currentState;
 
+  /// The marked-user colour lookup handed to the danmaku this frame: a new
+  /// closure only when the marks change, so [_danmakuFrame] reuses its layer
+  /// while none are marked.
+  Color? Function(LiveMessage)? get markedVideoUsers =>
+      watchMarkedVideoUsers(ref, _room.room.platform, Theme.of(context).colorScheme);
+
   (DanmakuHitTarget, Offset)? _flyingPoint(Offset global) {
     if (_locked) return null;
     final flying = _danmakuHitTarget;
@@ -902,6 +922,52 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     }
   }
 
+  /// The danmaku layer, kept between builds whose danmaku inputs did not
+  /// change. The bars coming and going reach it through [_danmakuClearance],
+  /// so returning the same widget instance leaves its element untouched: no
+  /// build, no layout, no lane taken again for a frame nobody asked about.
+  Widget _danmakuFrame({
+    required DanmakuLook look,
+    required bool visible,
+    required _FpsSettings fps,
+    required String pausedBehavior,
+    required int maxVisible,
+    required bool stacked,
+    required double clearance,
+  }) {
+    if (_danmakuClearance.value != clearance) _danmakuClearance.value = clearance;
+    final inputs = (
+      look,
+      visible,
+      fps.automatic,
+      fps.configured,
+      fps.mode,
+      pausedBehavior,
+      maxVisible,
+      stacked,
+      _danmakuHeld,
+      _emotes,
+      // The on-picture list is laid out from the clearance too, and it is a
+      // layer of its own: it takes the number, not the listenable.
+      look.listEnabled ? clearance : 0.0,
+      // A new closure whenever the marks change; null while there are none,
+      // which is the common case and the one the reuse is for.
+      markedVideoUsers,
+      Theme.of(context).colorScheme,
+    );
+    if (_danmakuLayer != null && inputs == _danmakuInputs) return _danmakuLayer!;
+    _danmakuInputs = inputs;
+    return _danmakuLayer = _danmaku(
+      look: look,
+      visible: visible,
+      fps: fps,
+      pausedBehavior: pausedBehavior,
+      maxVisible: maxVisible,
+      topClearance: _danmakuClearance,
+      stacked: stacked,
+    );
+  }
+
   /// The flying danmaku, kept inside the picture: they enter from beyond its
   /// right edge, which in the wide room is the chat column. They stand while
   /// the video does not play (U.2h c10; paused, as "暂停时的弹幕" says, B02 c3)
@@ -913,7 +979,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
     required _FpsSettings fps,
     required String pausedBehavior,
     required int maxVisible,
-    double topClearance = 0,
+    required ValueListenable<double> topClearance,
     bool stacked = false,
   }) => ClipRect(
     // Its own layer: a flying line moving a pixel repaints the danmaku frame,
@@ -940,7 +1006,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
                 key: _flying,
                 legacyStacked: stacked,
                 messages: _room.flying,
-                markedUserColor: watchMarkedVideoUsers(ref, _room.room.platform, Theme.of(context).colorScheme),
+                markedUserColor: markedVideoUsers,
                 retractions: _room.retractions,
                 look: look,
                 visible: visible,
@@ -955,7 +1021,8 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
                 // A08.12: gifts fly clear of the bars (fullscreen, landscape).
                 giftClearance: _giftClearance(),
                 // RM-088: keep flying danmaku clear of fullscreen top bar icons.
-                topClearance: topClearance,
+                topClearance: topClearance.value,
+                topClearanceListenable: topClearance,
               );
             },
           );
@@ -1240,18 +1307,18 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
                                       );
                                     },
                                   ),
-                                  _danmaku(
+                                  _danmakuFrame(
                                     look: widget.portraitStream ? _portraitLook(look, portraitDanmaku) : look,
                                     visible: showDanmaku && !(widget.portraitStream && portraitDanmaku == 'hidden'),
                                     fps: fps,
                                     pausedBehavior: pausedBehavior,
                                     maxVisible: maxVisible,
+                                    stacked: portraitRows && portraitChatLayout == 'stacked',
                                     // Keep flying danmaku clear of visible top-bar icons in BOTH
                                     // fullscreen and inline modes (fixes inline overlap with [🎧][📺][⧉]).
-                                    topClearance: _controls && !_locked && pictureHasControls(_room.stage)
+                                    clearance: _controls && !_locked && pictureHasControls(_room.stage)
                                         ? (_inline ? controlBarHeight : padding.top + controlBarHeight + 4)
                                         : 0,
-                                    stacked: portraitRows && portraitChatLayout == 'stacked',
                                   ),
                                 ],
                               ),

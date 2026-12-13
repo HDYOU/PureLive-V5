@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:live_core/live_core.dart';
@@ -64,6 +65,7 @@ class DanmakuOverlay extends StatefulWidget {
     this.emotes = EmoteTable.empty,
     this.giftClearance = EdgeInsets.zero,
     this.topClearance = 0,
+    this.topClearanceListenable,
     this.markedUserColor,
     super.key,
   });
@@ -114,6 +116,12 @@ class DanmakuOverlay extends StatefulWidget {
 
   /// Safe area kept clear of top-bar controls when controls are shown (RM-088).
   final double topClearance;
+
+  /// The same clearance, when it changes while the controls fade in and out of
+  /// the same room: it is read where a lane is taken, so a change only tells
+  /// the lanes they are stale — the layer is not rebuilt, keeping its element,
+  /// its layout and the danmaku already on screen (RM-088).
+  final ValueListenable<double>? topClearanceListenable;
 
   /// Optional cached sender lookup for new incoming messages. It decorates
   /// presentation without changing message identity, moderation or copying.
@@ -339,8 +347,17 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.topClearanceListenable?.addListener(_onClearance);
     _listen();
   }
+
+  /// The bars over the picture came or went: the lanes start elsewhere from
+  /// the next message on. Nothing is rebuilt and the ones in the air fly on.
+  void _onClearance() => _lanesStale = true;
+
+  /// The clearance in force: the listenable's when there is one, else the
+  /// value the widget was built with.
+  double get clearanceTop => widget.topClearanceListenable?.value ?? widget.topClearance;
 
   /// A window that comes back has to be drawn again whatever the gate says:
   /// the layer's last raster may still be on screen (the trail a focus loss
@@ -372,6 +389,11 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   @override
   void didUpdateWidget(DanmakuOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.topClearanceListenable != widget.topClearanceListenable) {
+      oldWidget.topClearanceListenable?.removeListener(_onClearance);
+      widget.topClearanceListenable?.addListener(_onClearance);
+      _lanesStale = true;
+    }
     if (oldWidget.messages != widget.messages || oldWidget.retractions != widget.retractions) {
       unawaited(_messages?.cancel());
       unawaited(_retractions?.cancel());
@@ -688,6 +710,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.topClearanceListenable?.removeListener(_onClearance);
     _idle?.cancel();
     _ticker.dispose();
     unawaited(_messages?.cancel());
