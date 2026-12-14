@@ -213,6 +213,34 @@ void main() {
       expect(RoyalDanmakuProtocol.session(jsonDecode('{"status":"success","localData":{},"userData":{}}')), isNull);
     });
 
+    test("the guest is the web client's userData, without the mobile flags", () {
+      final answer = jsonDecode(_roomData()) as Map<String, Object?>;
+      final guest = RoyalDanmakuProtocol.guest(answer['userData']! as Map<String, Object?>);
+      expect(guest.keys, [
+        'username',
+        'displayName',
+        'location',
+        'chathost',
+        'isRu',
+        'nc',
+        'ts',
+        'isPerformer',
+        'hasStream',
+        'isLogged',
+        'isPayable',
+        'showType',
+      ]);
+      // A guest with no page behind it must not claim the mobile layout: the
+      // backend then never answers the join (checked against the live site).
+      expect(guest.containsKey('isMobile'), isFalse);
+      expect(guest['showType'], 'public');
+      expect(guest['isLogged'], isFalse);
+      // A guest the answer leaves short still gets a place and a time.
+      final sparse = RoyalDanmakuProtocol.guest(const {'username': 'guest1', 'displayName': 'Guest1'});
+      expect(sparse['location'], 'China');
+      expect(sparse['ts'], isA<int>());
+    });
+
     test('join frames and the keep-alive', () {
       final session = RoyalDanmakuProtocol.session(jsonDecode(_roomData()))!;
       expect(
@@ -345,6 +373,11 @@ void main() {
           'isRu': false,
           'nc': true,
           'ts': 1797257706,
+          'isPerformer': false,
+          'hasStream': false,
+          'isLogged': false,
+          'isPayable': false,
+          'showType': 'public',
         },
         '044646a95198a1f9e8380c2a22fc1470',
       ]);
