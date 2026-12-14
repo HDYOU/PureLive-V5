@@ -297,7 +297,7 @@ void main() {
     });
 
     test("the site's emoticon codes become pictures of its CDN", () {
-      final emotes = RoyalDanmakuProtocol.emotes(':big01 :big_130 :big_01 :nope');
+      final emotes = RoyalDanmakuProtocol.emotes(':big01 :big_130 :big_01 :zzz_unknown');
       expect(emotes.map((emote) => emote.code), [':big01', ':big_130']);
       expect(emotes.first.url, 'https://i.bgicdn.com/images/chat/smiles/big/f6caa6b0.gif');
       expect(emotes.last.url, 'https://i.bgicdn.com/images/chat/smiles/big/20150122_49.gif');
@@ -305,6 +305,12 @@ void main() {
       expect(RoyalDanmakuProtocol.emotes('12:05'), isEmpty);
       expect(RoyalDanmakuProtocol.emotes(':big01x'), isEmpty);
       expect(RoyalDanmakuProtocol.emotes(':big01:big01').map((emote) => emote.code), [':big01']);
+      // The small set (":hi", ":wow", ":smile") is a picture on the CDN too,
+      // the static one: its animated source is twice the bytes.
+      expect(RoyalDanmakuProtocol.emotes(':hi :wow').map((emote) => emote.url), [
+        'https://i.bgicdn.com/images/chat/smiles/v3/hi.st.png',
+        'https://i.bgicdn.com/images/chat/smiles/v3/wow.st.png',
+      ]);
     });
 
     test('a chat line carries its emoticons', () {
