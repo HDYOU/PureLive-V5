@@ -34,26 +34,31 @@ final class RoyalRoom {
     required this.isLive,
     required this.status,
     required this.avatar,
-    this.streamFeedUrl,
+    this.vsid,
+    this.master,
   });
 
-  /// The page slug, the room id.
+  /// The room's own slug, the room id.
   final String slug;
 
   /// The name the page shows.
   final String name;
 
-  /// Whether the model is broadcasting (`live` and a public status).
+  /// Whether the model is broadcasting (`isOnline` in the room data).
   final bool isLive;
 
-  /// The platform's own status word (`public`, `private`, `offline`...).
+  /// The platform's own status word (`public`, `private`, `group`...).
   final String status;
 
   /// The profile picture, or empty.
   final String avatar;
 
-  /// The HLS master playlist the page hands out, when it names one.
-  final String? streamFeedUrl;
+  /// The edge number the room's master and its live snapshot come from.
+  final int? vsid;
+
+  /// The HLS master playlist, built from the room data's `videoServerUrl`;
+  /// null while the room is off-line.
+  final Uri? master;
 
   /// Whether only signed-in paying viewers can watch.
   bool get isPrivate => status == 'private' || status == 'group';
@@ -93,10 +98,11 @@ final class RoyalVariant {
   final int? bandwidth;
 }
 
-/// RoyalCams (royalcamslive.com, the BongaCams white label): the pages and
-/// their parsers. Server-rendered HTML, no cookie; every model page hands
-/// out its own HLS master playlist, so nothing is signed and no API key is
-/// needed.
+/// RoyalCams (royalcamslive.com, the BongaCams white label): the pages, the
+/// room data endpoint and their parsers. Listings and search are
+/// server-rendered HTML; a room is the site's own `getRoomData` answer over
+/// `amf.php`, which names the edge, its video server and the performer, so
+/// no page is read to enter a room and nothing is signed.
 abstract final class RoyalApi {
   /// The platform id.
   static const String site = _site;
@@ -143,19 +149,13 @@ abstract final class RoyalApi {
   static String roomDataBody(String slug) =>
       ['method=getRoomData', 'args[]=${Uri.encodeQueryComponent(slug)}', 'args[]=1', 'args[]='].join('&');
 
-  /// `localData.vsid` of a `getRoomData` answer: the edge number that serves
-  /// the room's master and its live snapshot; null when the answer has none.
-  static int? vsid(Object? body) {
-    if (body is! Map) return null;
-    final local = body['localData'];
-    if (local is! Map) return null;
-    final vsid = local['vsid'];
-    return switch (vsid) {
-      final int number => number,
-      final String text => int.tryParse(text.trim()),
-      _ => null,
-    };
-  }
+  /// The edge number of a `getRoomData` answer's `localData.vsid` (the site
+  /// sends a string): it serves both the master and the live snapshot.
+  static int? edge(Object? value) => switch (value) {
+    final int number => number,
+    final String text => int.tryParse(text.trim()),
+    _ => null,
+  };
 
   /// The live snapshot of [slug]'s room, taken from the edge [vsid]: the
   /// site's own player poster (`stream_<slug>.jpg`, dated so it is not
@@ -168,7 +168,7 @@ abstract final class RoyalApi {
   /// Request headers for a media playlist (the CDN wants the site's referer).
   static Map<String, String> mediaHeaders(String slug) => {
     'user-agent': userAgent,
-    'referer': roomPageUrl(slug).toString(),
+    'referer': webPageUrl(slug).toString(),
   };
 
   /// The most cards a listing page has.
@@ -251,33 +251,48 @@ abstract final class RoyalApi {
     return next == null || (next.attributes['href'] ?? '').isNotEmpty;
   }
 
-  /// The room a model page describes; throws [FormatException] when the page
-  /// is not one.
-  static RoyalRoom room(String html) {
-    final root = HtmlElement.parseFragment(html);
-    // The page hands the player its own state, performer included; the whole
-    // object is ordinary JSON (its `\u002F` escapes decode to `/`).
-    final performer = _performerJson(html);
-    if (performer == null) throw const FormatException('No performer in the page');
-    final slug = _text(performer['nameClean']);
-    final name = _text(performer['name']);
-    if (slug.isEmpty) throw const FormatException('No slug in the page');
-    final status = _text(performer['status']);
-    final image = root.query((element) => element.tag == 'meta' && element.attributes['property'] == 'og:image');
+  /// The room a `getRoomData` answer describes; null when the answer is not
+  /// one (no performer, or no usable slug).
+  ///
+  /// The answer carries everything the room needs: the performer's `isOnline`
+  /// and `showType`, the picture, and — for a live room — the edge
+  /// (`localData.vsid`) whose `videoServerUrl` serves the master at
+  /// `/hls/stream_<slug>/playlist.m3u8`.
+  static RoyalRoom? room(Object? body) {
+    if (body is! Map) return null;
+    final performer = body['performerData'];
+    final local = body['localData'];
+    if (performer is! Map) return null;
+    final slug = _text(performer['username']);
+    if (!isSlug(slug)) return null;
+    final name = _clean(_text(performer['displayName']));
+    final status = _text(performer['showType']);
+    final online = performer['isOnline'] == true;
+    final picture = _text(performer['avatarUrl']);
+    final server = local is Map ? _text(local['videoServerUrl']) : '';
     return RoyalRoom(
       slug: slug,
       name: name.isEmpty ? slug : name,
-      // `live` says the cam is up; a private or group show has no public
-      // stream, so it reads as not watchable.
-      isLive: performer['live'] == true && (status.isEmpty || status == 'public' || status == 'pv'),
-      status: status,
-      avatar: image?.attributes['content'] ?? '',
-      streamFeedUrl: switch (_text(performer['streamFeedUrl'])) {
-        final url when url.startsWith('http') => url,
-        _ => null,
-      },
+      isLive: online,
+      status: status.isEmpty ? 'public' : status,
+      avatar: picture.isEmpty ? '' : _absolute(picture),
+      vsid: local is Map ? edge(local['vsid']) : null,
+      master: online && server.isNotEmpty ? masterUrl(server, slug) : null,
     );
   }
+
+  /// The master playlist of [slug] on the video server the room data names
+  /// (`//live-edge68-rn.bcvcdn.com` → `https://…/hls/stream_<slug>/playlist.m3u8`).
+  static Uri? masterUrl(String server, String slug) {
+    final base = server.startsWith('//') ? 'https:$server' : server;
+    final trimmed = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    return Uri.tryParse('$trimmed/hls/stream_${Uri.encodeComponent(slug)}/playlist.m3u8');
+  }
+
+  /// The picture base: the room data gives `avatarUrl` as a path.
+  static const String mediaBase = 'https://i.bgicdn.com';
+
+  static String _absolute(String url) => url.startsWith('http') ? url : '$mediaBase$url';
 
   /// The variants of a master playlist, cheapest last; an unreadable master
   /// gives the whole text as one variant so the room still plays.
@@ -309,47 +324,6 @@ abstract final class RoyalApi {
     }
     variants.sort((a, b) => (b.height ?? 0).compareTo(a.height ?? 0));
     return variants;
-  }
-
-  /// The `performer` object of a model page: the text after `"performer":`
-  /// up to its matching brace, decoded.
-  static Map<String, Object?>? _performerJson(String html) {
-    final at = html.indexOf('"performer":{');
-    if (at < 0) return null;
-    final start = at + '"performer":'.length;
-    var depth = 0;
-    var inString = false;
-    var escaped = false;
-    for (var i = start; i < html.length; i++) {
-      final char = html[i];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (char == r'\') {
-          escaped = true;
-        } else if (char == '"') {
-          inString = false;
-        }
-        continue;
-      }
-      switch (char) {
-        case '"':
-          inString = true;
-        case '{':
-          depth++;
-        case '}':
-          depth--;
-          if (depth == 0) {
-            try {
-              final decoded = jsonDecode(html.substring(start, i + 1));
-              return decoded is Map<String, Object?> ? decoded : null;
-            } on FormatException {
-              return null;
-            }
-          }
-      }
-    }
-    return null;
   }
 
   static String _text(Object? value) => value is String ? value.trim() : '';
