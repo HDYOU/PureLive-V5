@@ -18,19 +18,20 @@ String _roomData({
   String dataKey = '044646a95198a1f9e8380c2a22fc1470',
   String username = 'guest991259388',
   String displayName = 'Guest991259388',
+  String room = _slug,
 }) => jsonEncode({
   'status': 'success',
   'userData': {
     'username': username,
     'displayName': displayName,
     'location': 'China',
-    'chathost': _slug,
+    'chathost': room,
     'isRu': false,
     'nc': true,
     'ts': 1797257706,
   },
   'localData': {'dataKey': dataKey, 'vsid': '65', 'videoServerUrl': r'\/\/live-edge65-rn.bcvcdn.com'},
-  'performerData': {'username': _slug, 'showType': 'public', 'isOnline': true},
+  'performerData': {'username': room, 'showType': 'public', 'isOnline': true},
 });
 
 /// One pushed chat line.
@@ -207,6 +208,7 @@ void main() {
     test('the session keeps the backend guest verbatim', () {
       final session = RoyalDanmakuProtocol.session(jsonDecode(_roomData()))!;
       expect(session.dataKey, '044646a95198a1f9e8380c2a22fc1470');
+      expect(session.room, _slug);
       expect(session.guest['username'], 'guest991259388');
       expect(session.guest['chathost'], _slug);
       expect(RoyalDanmakuProtocol.session(jsonDecode('{"status":"error"}')), isNull);
@@ -427,6 +429,21 @@ void main() {
         {'id': 5, 'name': 'ChatModule.syncUserList', 'args': ['public-chat']},
       ]);
       await connection.close();
+    });
+
+    test('the join takes the backend\'s own name for the room, whatever case was typed', () async {
+      // The backend answers `chathost` in its own capitalisation and answers
+      // `joinRoom` for no other: asking in another case is met with silence,
+      // so the room the user opened is joined under its canonical name.
+      final http = _Http([_roomData(room: 'Na-izi')]);
+      final connector = _Connector();
+      final connection = RoyalDanmakuConnection(http: http, connector: connector.call);
+      await connection.connect(const lc.RoyalDanmakuArgs(slug: 'na-izi'));
+      final join = jsonDecode(connector.channels.single.sent.single as String) as Map<String, Object?>;
+      expect(join['args'], [isA<String>(), isA<Map<String, Object?>>(), isA<String>()]);
+      expect((join['args']! as List<Object?>).first, 'Na-izi');
+      // The bootstrap still asks for the room as it was given.
+      expect(http.requests.single.url.path, '/tools/amf.php');
     });
 
     test('a key refused three times ends without a socket', () async {

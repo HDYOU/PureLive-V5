@@ -13,7 +13,12 @@ import 'package:meta/meta.dart';
 @immutable
 final class RoyalChatSession {
   /// Creates the session.
-  const new({required this.dataKey, required this.guest});
+  const new({required this.room, required this.dataKey, required this.guest});
+
+  /// The backend's own name for the room (`userData.chathost`). It is the
+  /// only capitalisation the join accepts: a slug typed in another case is
+  /// answered by `joinRoom` with silence, forever.
+  final String room;
 
   /// `localData.dataKey`, the room key handed to `joinRoom`.
   final String dataKey;
@@ -24,7 +29,7 @@ final class RoyalChatSession {
   final Map<String, Object?> guest;
 
   @override
-  String toString() => 'RoyalChatSession($dataKey)';
+  String toString() => 'RoyalChatSession($room, $dataKey)';
 }
 
 /// What one frame of RoyalCams' public chat carried.
@@ -109,7 +114,7 @@ abstract final class RoyalDanmakuProtocol {
     final key = _text(local['dataKey']);
     final username = _text(user['username']);
     if (key.isEmpty || username.isEmpty) return null;
-    return RoyalChatSession(dataKey: key, guest: guest(user));
+    return RoyalChatSession(room: _text(user['chathost']), dataKey: key, guest: guest(user));
   }
 
   /// The `userData` the web client sends back, built from the answer's guest:
@@ -358,7 +363,9 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
   @override
   @protected
   Future<DanmakuSocketTarget> target(RoyalDanmakuArgs args, DanmakuRun run) async {
-    final slug = args.slug.trim().toLowerCase();
+    // The slug is asked for as it is: the backend answers its own
+    // capitalisation back, and that is the one the join takes.
+    final slug = args.slug.trim();
     if (slug.isEmpty) throw const DanmakuStartFailure(DanmakuCloseReason.connectionFailed, detail: 'No room');
     final chat = _chat = _Chat(run, slug);
     final session = await _session(chat);
@@ -416,7 +423,7 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
     final data = chat?.session;
     if (chat == null || data == null) return;
     // The join is confirmed by a frame, not by the open socket.
-    session.send(RoyalDanmakuProtocol.joinRoom(_joinId, chat.slug, data));
+    session.send(RoyalDanmakuProtocol.joinRoom(_joinId, data.room.isEmpty ? chat.slug : data.room, data));
   }
 
   @override
