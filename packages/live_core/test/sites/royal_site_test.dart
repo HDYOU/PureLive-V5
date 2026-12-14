@@ -53,25 +53,21 @@ const _listing = '''
 </div></body></html>
 ''';
 
-/// A `getRoomData` answer: the chat's guest and key, and the edge.
-const _roomData = r'''
-{"status":"success","userData":{"username":"guest1","displayName":"Guest1","chathost":"anna-1"},
-"localData":{"dataKey":"k1","vsid":36,"videoServerUrl":"\/\/live-edge36-rn.bcvcdn.com"}}
+/// A `getRoomData` answer of a live room: the chat's guest and key, the edge
+/// with its video server, and the performer.
+const _liveRoomData = r'''
+{"status":"success",
+ "userData":{"username":"guest1","displayName":"Guest1","chathost":"anna-1"},
+ "localData":{"dataKey":"k1","vsid":36,"videoServerUrl":"\/\/live-edge36-rn.bcvcdn.com"},
+ "performerData":{"username":"anna-1","displayName":"Anna","isOnline":true,"showType":"public",
+   "avatarUrl":"\/0da\/anna_profile.jpg","avatarUrl90":"\/0da\/anna_avatarl.jpg"}}
 ''';
 
-const _room = r'''
-<html><head>
-<meta property="og:image" content="https://i.bgicdn.com/anna_profile.jpg"/>
-</head><body><script>
-window['X']={"performer":{"itemId":"bongacash_anna-1","live":true,"name":"Anna","nameClean":"anna-1",
-"status":"public","streamFeedUrl":"https:\u002F\u002Fded1-edge1.bcvcdn.com\u002Fhls\u002Fstream_anna-1\u002Fplaylist.m3u8",
-"iframeFeedURL":"https:\u002F\u002Fbongacams.com\u002Fchat-popup\u002Fanna-1"},"slug":"anna-1"}
-</script></body></html>
-''';
+/// The same room in a private show: live, but without a public stream.
+final String _privateRoomData = _liveRoomData.replaceFirst('"showType":"public"', '"showType":"private"');
 
-final String _privateRoom = _room
-    .replaceFirst('"status":"public"', '"status":"private"')
-    .replaceFirst('"live":true', '"live":false');
+/// The same room once the model has stopped.
+final String _offlineRoomData = _liveRoomData.replaceFirst('"isOnline":true', '"isOnline":false');
 
 const _master = '''
 #EXTM3U
@@ -95,23 +91,33 @@ void main() {
       expect(cards.last.isLive, isFalse);
     });
 
-    test('a model page gives its performer, escaped slashes decoded', () {
-      final room = RoyalApi.room(_room);
+    test('room data gives the room, its edge and its video server', () {
+      final room = RoyalApi.room(jsonDecode(_liveRoomData))!;
       expect(room.slug, 'anna-1');
       expect(room.name, 'Anna');
       expect(room.isLive, isTrue);
-      expect(room.avatar, 'https://i.bgicdn.com/anna_profile.jpg');
-      expect(room.streamFeedUrl, 'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8');
+      expect(room.isPrivate, isFalse);
+      expect(room.avatar, 'https://i.bgicdn.com/0da/anna_profile.jpg');
+      expect(room.vsid, 36);
+      expect(room.master.toString(), 'https://live-edge36-rn.bcvcdn.com/hls/stream_anna-1/playlist.m3u8');
     });
 
-    test('a private show is not live to watch', () {
-      final room = RoyalApi.room(_privateRoom);
-      expect(room.isLive, isFalse);
+    test('a private show is live but not watchable', () {
+      final room = RoyalApi.room(jsonDecode(_privateRoomData))!;
+      expect(room.isLive, isTrue);
       expect(room.isPrivate, isTrue);
     });
 
-    test('a page without a performer is not a room', () {
-      expect(() => RoyalApi.room('<html><title>404</title></html>'), throwsFormatException);
+    test('a stopped room names no master', () {
+      final room = RoyalApi.room(jsonDecode(_offlineRoomData))!;
+      expect(room.isLive, isFalse);
+      expect(room.master, isNull);
+    });
+
+    test('an answer without a performer is not a room', () {
+      expect(RoyalApi.room('<html><title>404</title></html>'), isNull);
+      expect(RoyalApi.room(const {'status': 'error'}), isNull);
+      expect(RoyalApi.room(null), isNull);
     });
 
     test('a master playlist gives its variants, tallest first', () {
@@ -164,15 +170,16 @@ void main() {
       expect(rooms.map((room) => room.roomId), ['anna-1', 'Bob_2']);
     });
 
-    test('a live room carries the master its page names', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room, '/tools/amf.php': _roomData});
+    test('a live room: the master from its video server, the stream as its card', () async {
+      final http = _FakeHttp({'/tools/amf.php': _liveRoomData});
       final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(http.requests.single.path, '/tools/amf.php', reason: 'no page is read');
       expect(room.nick, 'Anna');
       expect(room.isLiveNow, isTrue);
       final data = room.data! as RoyalRoomData;
-      expect(data.master.toString(), 'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8');
+      expect(data.master.toString(), 'https://live-edge36-rn.bcvcdn.com/hls/stream_anna-1/playlist.m3u8');
       // The chat backend never confirms a join to an offline room, so a live
-      // one hands its danmaku arguments out — and only those.
+      // one hands its danmaku arguments out.
       expect((room.danmakuData! as RoyalDanmakuArgs).slug, 'anna-1');
       // The card is the stream itself, from the edge the room data names, and
       // the room opens on the cn mirror.
@@ -181,56 +188,54 @@ void main() {
       expect(room.link, 'https://cn.royalcams.com/anna-1');
     });
 
-    test('a live room whose room data does not answer keeps its picture', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room});
-      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
-      expect(room.cover, 'https://i.bgicdn.com/anna_profile.jpg');
-      expect(room.link, 'https://cn.royalcams.com/anna-1');
-    });
-
-    test('an off-line room is never asked for its edge', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _privateRoom});
-      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
-      expect(http.requests.map((url) => url.path), ['/cam/anna-1']);
-      expect(room.danmakuData, isNull);
-    });
-
     test('a private room reads as offline and restricted', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _privateRoom});
+      final http = _FakeHttp({'/tools/amf.php': _privateRoomData});
       final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
       expect(room.isLiveNow, isFalse);
       expect(room.restriction, LiveRestriction.private);
       expect(room.data, isNull);
       expect(room.danmakuData, isNull);
+      expect(room.cover, 'https://i.bgicdn.com/0da/anna_profile.jpg');
     });
 
-    test('a missing page is a NotFound, not an offline room', () async {
-      final http = _FakeHttp(const {});
-      await expectLater(RoyalSite(http).getRoomDetail(roomId: 'nobody'), throwsA(isA<NotFound>()));
+    test('an off-line room keeps its picture and hands no chat out', () async {
+      final http = _FakeHttp({'/tools/amf.php': _offlineRoomData});
+      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(room.isLiveNow, isFalse);
+      expect(room.cover, 'https://i.bgicdn.com/0da/anna_profile.jpg');
+      expect(room.danmakuData, isNull);
+    });
+
+    test('a missing room is a NotFound, not an offline room', () async {
+      await expectLater(RoyalSite(_FakeHttp(const {})).getRoomDetail(roomId: 'nobody'), throwsA(isA<NotFound>()));
+      await expectLater(
+        RoyalSite(_FakeHttp(const {'/tools/amf.php': '{"status":"error"}'})).getRoomDetail(roomId: 'nobody'),
+        throwsA(isA<NotFound>()),
+      );
     });
 
     test('the master is split into its heights; each quality plays its line', () async {
       final http = _FakeHttp({
-        'https://royalcamslive.com/cam/anna-1': _room,
-        'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8': _master,
+        '/tools/amf.php': _liveRoomData,
+        'https://live-edge36-rn.bcvcdn.com/hls/stream_anna-1/playlist.m3u8': _master,
       });
       final site = RoyalSite(http);
       final room = await site.getRoomDetail(roomId: 'anna-1');
       final qualities = await site.getPlayQualities(detail: room);
       expect(qualities.map((quality) => quality.quality), ['1440p', '640p']);
       final urls = await site.getPlayUrls(detail: room, quality: qualities.first);
-      expect(urls, ['https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/public/stream_anna-1/chunks-hd.m3u8']);
+      expect(urls, ['https://live-edge36-rn.bcvcdn.com/hls/stream_anna-1/public/stream_anna-1/chunks-hd.m3u8']);
     });
 
     test('a master that cannot be read still plays the page address', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room});
+      final http = _FakeHttp({'/tools/amf.php': _liveRoomData});
       final site = RoyalSite(http);
       final room = await site.getRoomDetail(roomId: 'anna-1');
       final qualities = await site.getPlayQualities(detail: room);
       expect(qualities.single.quality, 'auto');
       expect(
         (await site.getPlayUrls(detail: room, quality: qualities.single)).single,
-        'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8',
+        'https://live-edge36-rn.bcvcdn.com/hls/stream_anna-1/playlist.m3u8',
       );
     });
 

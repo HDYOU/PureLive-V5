@@ -29,8 +29,11 @@ final class RoyalRoomData {
 ///   one area each.
 /// - Lists: server-rendered model cards, 60 a page, `?p=<page>`.
 /// - Search: the performer search page, one page of cards.
-/// - Room entry: the model page, whose embedded player state names the HLS
-///   master; qualities are that master's variants, read on demand.
+/// - Room entry: the site's own `getRoomData` (`POST /tools/amf.php`, no page
+///   read), whose `localData` names the edge and its video server and whose
+///   `performerData` gives the online state, the status and the picture; the
+///   master is `<videoServerUrl>/hls/stream_<slug>/playlist.m3u8`, and its
+///   variants are read on demand.
 final class RoyalSite extends LiveSite
     with LiveSiteLinks
     implements LiveSiteDirectoryPager, LiveCancellableSearch, LivePlayUrlResolver, LiveSiteRoomRefresher {
@@ -190,41 +193,40 @@ final class RoyalSite extends LiveSite
   Future<LiveRoom> _detail(String roomId) async {
     final slug = roomId.trim();
     if (!RoyalApi.isSlug(slug)) throw NotFound(_site, 'room id "$roomId" is not a valid slug');
-    final html = await _page(RoyalApi.roomPageUrl(slug));
-    final RoyalRoom room;
-    try {
-      room = RoyalApi.room(html);
-    } on FormatException catch (error) {
-      throw NotFound(_site, 'room page of "$slug": ${error.message}');
-    }
-    final master = room.streamFeedUrl == null ? null : Uri.tryParse(room.streamFeedUrl!);
-    final playable = room.isLive && master != null;
-    // A live room's card shows the stream itself rather than the profile
-    // picture; the edge that serves it is only in the room data answer.
-    final vsid = room.isLive ? await _vsid(room.slug) : null;
+    // The room data answer is the whole room: online state, status, picture,
+    // the edge and its video server. No page has to be read for it.
+    final room = RoyalApi.room(await _roomData(slug));
+    if (room == null) throw NotFound(_site, 'no room data for "$slug"');
+    final master = room.master;
+    // A private or group show is live but has no public stream to hand out.
+    final watchable = room.isLive && !room.isPrivate;
+    final playable = watchable && master != null;
     return LiveRoom(
       roomId: room.slug,
       platform: _site,
       title: room.name,
       nick: room.name,
       avatar: room.avatar,
-      cover: vsid == null ? room.avatar : RoyalApi.snapshotUrl(vsid, room.slug, DateTime.now()).toString(),
+      // A live room's card is the stream itself, taken from its own edge.
+      cover: switch ((watchable, room.vsid)) {
+        (true, final int vsid) => RoyalApi.snapshotUrl(vsid, room.slug, DateTime.now()).toString(),
+        _ => room.avatar,
+      },
       liveStatus: playable ? LiveStatus.live : LiveStatus.offline,
       restriction: room.isPrivate ? LiveRestriction.private : LiveRestriction.none,
       link: RoyalApi.webPageUrl(room.slug).toString(),
       data: playable ? RoyalRoomData(slug: room.slug, master: master) : null,
       // The chat backend never confirms a join to an offline room, so only a
       // live one hands its danmaku arguments out.
-      danmakuData: room.isLive ? RoyalDanmakuArgs(slug: room.slug) : null,
+      danmakuData: watchable ? RoyalDanmakuArgs(slug: room.slug) : null,
     );
   }
 
-  /// The edge number of [slug]'s room, from the same `getRoomData` the chat
-  /// asks for; null when the answer does not come (the room then shows its
-  /// profile picture, as it always did).
-  Future<int?> _vsid(String slug) async {
+  /// The `getRoomData` answer of [slug]'s room, decoded.
+  Future<Object?> _roomData(String slug) async {
+    final LiveResponse response;
     try {
-      final response = await http.send(
+      response = await http.send(
         LiveRequest(
           site: _site,
           url: RoyalApi.roomDataUrl(DateTime.now()),
@@ -234,9 +236,17 @@ final class RoyalSite extends LiveSite
           timeout: const Duration(seconds: 8),
         ),
       );
-      return response.status == 200 ? RoyalApi.vsid(response.json) : null;
-    } on Object {
-      return null;
+    } on TransportFailure catch (failure) {
+      throw NetworkFailure(_site, failure.toString());
+    }
+    if (response.status == 404) throw NotFound(_site, 'no room "$slug"');
+    if (response.status < 200 || response.status >= 300) {
+      throw NetworkFailure(_site, 'HTTP ${response.status} for room "$slug"');
+    }
+    try {
+      return response.json;
+    } on FormatException catch (error) {
+      throw NotFound(_site, 'room data of "$slug": ${error.message}');
     }
   }
 
