@@ -138,6 +138,14 @@ class _ChatListState extends ConsumerState<ChatList> {
   /// What the list shows of the room besides its lines.
   late _RoomFacts _facts;
 
+  /// The room changed while the list was off screen: its facts are read
+  /// again when it comes back, not one `setState` per change nobody saw.
+  bool _factsStale = false;
+
+  /// [ChatFeed.added] at the last look for a line the local user sent: only
+  /// the lines added since are read (see [_takeFreshLocal]).
+  int _localScan = 0;
+
   ChatFeed get _feed => widget.controller.chat;
 
   @override
@@ -178,13 +186,16 @@ class _ChatListState extends ConsumerState<ChatList> {
       if (!_active) {
         _flush?.cancel();
         _flush = null;
-      } else if (_stale) {
-        // Back on screen: the lines it missed in one batch, not one per frame.
+      } else {
+        // Back on screen: the lines it missed in one batch, not one per frame,
+        // and the room's facts as they are now.
         _flush?.cancel();
         _flush = null;
         // After the frame: the lines are the list's to show, not the build's.
         SchedulerBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _active) _show();
+          if (!mounted || !_active) return;
+          if (_factsStale) _applyFacts();
+          if (_stale) _show();
         });
       }
     }
@@ -221,6 +232,8 @@ class _ChatListState extends ConsumerState<ChatList> {
       _unseen.value = 0;
     }
     _facts = _RoomFacts.of(controller);
+    _factsStale = false;
+    _localScan = controller.chat.added;
     // The platform's bundled emoticons (M13.16), read once per platform.
     final library = ref.read(emoteLibraryProvider);
     final platform = controller.site.id;
@@ -245,11 +258,25 @@ class _ChatListState extends ConsumerState<ChatList> {
     controller.chat.removeListener(_onLines);
   }
 
-  /// The room changed: the list rebuilds only for what it shows of it.
+  /// The room changed: the list rebuilds only for what it shows of it, and
+  /// not at all while it is off screen (its facts are read again on the way
+  /// back, see [didUpdateWidget]).
   void _onRoom() {
     if (!mounted) return;
+    if (!_active) {
+      _factsStale = true;
+      return;
+    }
     final facts = _RoomFacts.of(widget.controller);
     if (facts != _facts) setState(() => _facts = facts);
+  }
+
+  /// Reads the room's facts again, after changes nobody saw off screen.
+  void _applyFacts() {
+    _factsStale = false;
+    final facts = _RoomFacts.of(widget.controller);
+    if (facts == _facts) return;
+    setState(() => _facts = facts);
   }
 
   /// The feed changed (at most once a frame): the lines are handed to the
@@ -267,7 +294,9 @@ class _ChatListState extends ConsumerState<ChatList> {
     if (!mounted || !_active || !_stale) return;
     final feed = _feed;
     final pending = feed.added - _seen;
-    final hasFreshLocal = pending > 0 && _hasFreshLocalLine(feed.lines, pending);
+    final hasFreshLocal = pending > 0 && _takeFreshLocal();
+    // First content, taken-back lines, a gift's new count (D07.1) and a
+    // line the local user just sent show at once.
     final mustShowNow =
         !_hasSnapshotContent || hasFreshLocal || feed.removals != _removals || feed.replacements != _replacements;
     if (!mustShowNow && !_following) {
@@ -310,8 +339,17 @@ class _ChatListState extends ConsumerState<ChatList> {
     });
   }
 
-  bool _hasFreshLocalLine(List<ChatLine> lines, int pending) {
-    final start = (lines.length - pending).clamp(0, lines.length);
+  /// Whether a line the local user sent arrived since the last look. Only the
+  /// lines added since then are read: a held list's backlog is not walked
+  /// again in every frame (it was, once per arrival, up to the feed's whole
+  /// capacity).
+  bool _takeFreshLocal() {
+    final feed = _feed;
+    final fresh = feed.added - _localScan;
+    if (fresh <= 0) return false;
+    _localScan = feed.added;
+    final lines = feed.lines;
+    final start = (lines.length - fresh).clamp(0, lines.length);
     for (var i = lines.length - 1; i >= start; i--) {
       final message = lines[i].message;
       if (message != null && message.isLocal) return true;
@@ -345,6 +383,7 @@ class _ChatListState extends ConsumerState<ChatList> {
       _setShown(lines);
       _removals = feed.removals;
       _seen = feed.added;
+      _localScan = feed.added;
       return;
     }
     // Held: a merged gift shows its new count where it is (D07.1); taken-back
@@ -434,6 +473,7 @@ class _ChatListState extends ConsumerState<ChatList> {
     if (!_following) return;
     setState(() => _following = false);
     _removals = _feed.removals;
+    _localScan = _feed.added;
     _unseen.value = _feed.added - _seen;
   }
 
@@ -450,6 +490,7 @@ class _ChatListState extends ConsumerState<ChatList> {
     _replacements = _feed.replacements;
     _removals = _feed.removals;
     _seen = _feed.added;
+    _localScan = _feed.added;
     _unseen.value = 0;
   }
 
