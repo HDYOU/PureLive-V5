@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:live_core/live_core.dart';
 import 'package:live_net/live_net.dart';
@@ -19,10 +20,10 @@ final class RoyalRoomData {
 
 /// The RoyalCams adapter (royalcamslive.com, the BongaCams white label).
 ///
-/// Anonymous and read-only; the platform has no public chat socket this app
-/// can join (its chat is an iframe of bongacams.com), so rooms play without
-/// danmaku. Room ids are page slugs, case-insensitive on the platform's side
-/// (a page's stream is `stream_<SLUG>` in capitals).
+/// Anonymous and read-only; the public chat is a socket of the platform's
+/// own chat service (`packages/live_danmaku`'s royal connection joins it).
+/// Room ids are page slugs, case-insensitive on the platform's side (a
+/// page's stream is `stream_<SLUG>` in capitals).
 ///
 /// - Catalog: the site's own catalogue paths (girls and its tags, couples),
 ///   one area each.
@@ -152,7 +153,7 @@ final class RoyalSite extends LiveSite
     areaId: area?.areaId,
     areaReference: area,
     liveStatus: card.isLive ? LiveStatus.live : LiveStatus.offline,
-    link: RoyalApi.roomPageUrl(card.slug).toString(),
+    link: RoyalApi.webPageUrl(card.slug).toString(),
   );
 
   // Search --------------------------------------------------------------------
@@ -198,21 +199,45 @@ final class RoyalSite extends LiveSite
     }
     final master = room.streamFeedUrl == null ? null : Uri.tryParse(room.streamFeedUrl!);
     final playable = room.isLive && master != null;
+    // A live room's card shows the stream itself rather than the profile
+    // picture; the edge that serves it is only in the room data answer.
+    final vsid = room.isLive ? await _vsid(room.slug) : null;
     return LiveRoom(
       roomId: room.slug,
       platform: _site,
       title: room.name,
       nick: room.name,
       avatar: room.avatar,
-      cover: room.avatar,
+      cover: vsid == null ? room.avatar : RoyalApi.snapshotUrl(vsid, room.slug, DateTime.now()).toString(),
       liveStatus: playable ? LiveStatus.live : LiveStatus.offline,
       restriction: room.isPrivate ? LiveRestriction.private : LiveRestriction.none,
-      link: RoyalApi.roomPageUrl(room.slug).toString(),
+      link: RoyalApi.webPageUrl(room.slug).toString(),
       data: playable ? RoyalRoomData(slug: room.slug, master: master) : null,
       // The chat backend never confirms a join to an offline room, so only a
       // live one hands its danmaku arguments out.
       danmakuData: room.isLive ? RoyalDanmakuArgs(slug: room.slug) : null,
     );
+  }
+
+  /// The edge number of [slug]'s room, from the same `getRoomData` the chat
+  /// asks for; null when the answer does not come (the room then shows its
+  /// profile picture, as it always did).
+  Future<int?> _vsid(String slug) async {
+    try {
+      final response = await http.send(
+        LiveRequest(
+          site: _site,
+          url: RoyalApi.roomDataUrl(DateTime.now()),
+          method: 'POST',
+          headers: RoyalApi.roomDataHeaders(slug),
+          body: utf8.encode(RoyalApi.roomDataBody(slug)),
+          timeout: const Duration(seconds: 8),
+        ),
+      );
+      return response.status == 200 ? RoyalApi.vsid(response.json) : null;
+    } on Object {
+      return null;
+    }
   }
 
   // Streams -------------------------------------------------------------------

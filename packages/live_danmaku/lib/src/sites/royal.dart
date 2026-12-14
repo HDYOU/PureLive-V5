@@ -71,7 +71,7 @@ final class RoyalDanmakuFrame {
 abstract final class RoyalDanmakuProtocol {
   /// The site the chat belongs to: the `cn` mirror answers the same backend
   /// as the white-label domain, and it is the one that serves the chat here.
-  static const String web = 'https://cn.royalcams.com';
+  static const String web = RoyalApi.cn;
 
   /// The browser the site answers.
   static const String userAgent =
@@ -89,25 +89,14 @@ abstract final class RoyalDanmakuProtocol {
   static const Map<String, String> handshakeHeaders = {'origin': web, 'user-agent': userAgent};
 
   /// The room data endpoint, dated so no proxy caches it.
-  static Uri roomDataUrl(DateTime now) =>
-      Uri.parse('$web/tools/amf.php').replace(queryParameters: {'t': '${now.millisecondsSinceEpoch}'});
+  static Uri roomDataUrl(DateTime now) => RoyalApi.roomDataUrl(now);
 
   /// Headers of the room data request: the site's own XHR.
-  static Map<String, String> roomDataHeaders(String slug) => {
-    'user-agent': userAgent,
-    'x-requested-with': 'XMLHttpRequest',
-    'referer': '$web/$slug',
-    'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
-  };
+  static Map<String, String> roomDataHeaders(String slug) => RoyalApi.roomDataHeaders(slug);
 
-  /// The form body of the room data request. `args[]` repeats (the endpoint
-  /// reads them by position), so it cannot be a map.
-  static String roomDataBody(String slug) => [
-    'method=getRoomData',
-    'args[]=${Uri.encodeQueryComponent(slug)}',
-    'args[]=1',
-    'args[]=',
-  ].join('&');
+  /// The form body of the room data request; `args[]` repeats, so it cannot
+  /// be a map.
+  static String roomDataBody(String slug) => RoyalApi.roomDataBody(slug);
 
   /// The session of [body], or null when the answer is not a success with a
   /// key and a guest name.

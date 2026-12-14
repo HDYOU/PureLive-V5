@@ -197,7 +197,7 @@ void main() {
       expect(RoyalDanmakuProtocol.roomDataUrl(DateTime.fromMillisecondsSinceEpoch(1797257800000)).toString(),
           'https://cn.royalcams.com/tools/amf.php?t=1797257800000');
       expect(RoyalDanmakuProtocol.roomDataHeaders(_slug), {
-        'user-agent': RoyalDanmakuProtocol.userAgent,
+        'user-agent': lc.RoyalApi.userAgent,
         'x-requested-with': 'XMLHttpRequest',
         'referer': 'https://cn.royalcams.com/$_slug',
         'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
