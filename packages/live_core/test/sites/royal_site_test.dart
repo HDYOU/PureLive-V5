@@ -90,6 +90,17 @@ const _tagListing = '''
    "thumb_image":"https://i.bgicdn.com/live/0de/bob_profile.{ext}"}]}
 ''';
 
+/// A batch answer (`h=`): the rooms a follow list asks about, with their
+/// concurrent viewers and the `f` flags the site sets for a streaming model.
+const _batchListing = '''
+{"status":"success","th_type":"landing","total_count":2,"online_count":0,
+ "models":[
+  {"username":"anna-1","display_name":"Anna","room":"public","viewers":167,"f":13,"vsid":"36",
+   "thumb_image":"https://i.bgicdn.com/live/0de/anna_profile.{ext}"},
+  {"username":"Bob_2","display_name":"Bob","room":"public","viewers":0,"f":56,"vsid":"65",
+   "thumb_image":"https://i.bgicdn.com/live/0de/bob_profile.{ext}"}]}
+''';
+
 const _master = '''
 #EXTM3U
 #EXT-X-VERSION:3
@@ -305,6 +316,33 @@ void main() {
         RoyalSite(http).getDirectoryPage(category: area),
         throwsA(isA<NotFound>()),
       );
+    });
+
+    test('a follow batch is one request for ten rooms, and it says who is live', () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _batchListing});
+      final site = RoyalSite(http);
+      final rooms = [
+        for (var i = 0; i < 12; i++) LiveRoom(roomId: 'room-$i', platform: 'royal', nick: 'Room $i'),
+        LiveRoom(roomId: 'ANNA-1', platform: 'royal', nick: 'Anna'),
+        LiveRoom(roomId: 'bob_2', platform: 'royal', nick: 'Bob'),
+      ];
+      expect(site.maxFollowBatchSize, 10);
+      final refreshed = await site.refreshFollowBatch(rooms);
+      // Twelve rooms do not fit one request: the site answers ten of them.
+      expect(http.requests, hasLength(2));
+      expect(http.requests.first.queryParameters['h']!.split(','), hasLength(10));
+      expect(http.requests.first.queryParameters['offset'], '0');
+      expect(http.requests.last.queryParameters['h'], 'room-10,room-11,ANNA-1,bob_2');
+      // The answer is keyed by the identity that ignores the case.
+      final anna = refreshed[rooms[12].identityKey]!;
+      expect(anna.nick, 'Anna');
+      expect(anna.isLiveNow, isTrue);
+      expect(anna.watching, '167');
+      expect(anna.cover, 'https://i.bgicdn.com/live/0de/anna_profile.jpg');
+      final bob = refreshed[rooms[13].identityKey]!;
+      expect(bob.isLiveNow, isFalse, reason: 'no viewers and no streaming flag');
+      // A room the answer does not mention is not confirmed.
+      expect(refreshed.containsKey(rooms.first.identityKey), isFalse);
     });
 
     test('a room still opens without its tags', () async {
