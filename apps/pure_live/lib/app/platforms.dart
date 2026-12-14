@@ -249,6 +249,7 @@ SiteRegistry buildSiteRegistry(PlatformDeps deps) {
     SiteIds.lookLive: () => LookLiveSite(http),
     SiteIds.seventeenLive: () => SeventeenLiveSite(http, preferH264: preferH264),
     SiteIds.stripchat: () => StripchatSite(http),
+    SiteIds.royal: () => RoyalSite(http),
     if (deps.iptv case final iptv?) SiteIds.iptv: () => iptv,
   });
 }

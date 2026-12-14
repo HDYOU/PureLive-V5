@@ -242,6 +242,7 @@ void main() {
         'kuaishou',
         'bigo',
         'kick',
+        'royal',
       });
       expect(SiteIds.supported.toSet().containsAll(SiteIds.caseInsensitiveRoomIds), isTrue);
       for (final platform in SiteIds.supported) {
@@ -409,11 +410,14 @@ void main() {
       final platforms = {for (final (_, json) in rooms) '${json['platform']}'.toLowerCase()};
       // Kick has no 3.x output: 3.2.11 retired it before the parsers were
       // recorded (M4.34). Stripchat arrived after 3.x as well, so its fixtures
-      // carry the v2 cam answers rather than 3.x room JSON.
+      // carry the v2 cam answers rather than 3.x room JSON; royal is newer
+      // still and has no 3.x output to record.
       expect(
         platforms,
         containsAll(
-          SiteIds.supported.where((id) => id != SiteIds.iptv && id != SiteIds.kick && id != SiteIds.stripchat),
+          SiteIds.supported.where(
+            (id) => id != SiteIds.iptv && id != SiteIds.kick && id != SiteIds.stripchat && id != SiteIds.royal,
+          ),
         ),
       );
     });

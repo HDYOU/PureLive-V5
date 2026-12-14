@@ -227,6 +227,8 @@ void main() {
       SiteIds.liveMe,
       if (!WebViewXiaohongshuGuest.isAvailable) SiteIds.tiktok,
       SiteIds.iptv,
+      // ROYAL's chat is bongacams.com's iframe: no socket to read.
+      SiteIds.royal,
     };
     expect(danmaku.platforms, [
       for (final id in SiteIds.supported)

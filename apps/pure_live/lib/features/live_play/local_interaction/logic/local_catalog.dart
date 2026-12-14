@@ -427,6 +427,8 @@ abstract final class LocalCatalog {
     _pack(SiteIds.sixRoom, 'site_sixroom', '6R', currency: 'six_coin', level: 'wealth', badgeName: 'guard'),
     _pack(SiteIds.lookLive, 'site_looklive', 'LK', currency: 'note', level: 'noble', badgeName: 'guard'),
     _pack(SiteIds.seventeenLive, 'site_17live', '17', currency: 'baby_coin', level: 'user', badgeName: 'guard'),
+    _pack(SiteIds.stripchat, 'site_stripchat', 'SC'),
+    _pack(SiteIds.royal, 'site_royal', 'RY'),
     _pack(SiteIds.iptv, 'site_iptv', '🌐'),
   ]);
 
