@@ -238,6 +238,8 @@ abstract final class RoyalDanmakuProtocol {
       'CHAT_INCOMING_MESSAGE' => RoyalDanmakuFrame(messages: [?_chat(payload, sentAt: sentAt)]),
       'INCOMING_TIP' => RoyalDanmakuFrame(messages: [?_tip(payload, sentAt: sentAt)]),
       'INCOMING_NOTICE' => RoyalDanmakuFrame(messages: [?_notice(payload, sentAt: sentAt)]),
+      'COUNTDOWN_GOAL_UPDATE' => RoyalDanmakuFrame(messages: _goals(payload, sentAt: sentAt)),
+      'MODEL_OF_HOUR_WINNER' => RoyalDanmakuFrame(messages: [?_winner(payload, sentAt: sentAt)]),
       _ => const RoyalDanmakuFrame(),
     };
   }
@@ -266,19 +268,22 @@ abstract final class RoyalDanmakuProtocol {
     );
   }
 
-  /// A tip: the amount is the site's own unit (`$`), which no gift tier
-  /// rates, so it is never ranked.
+  /// A tip: the token amount, shown as yuan the way the family's other site
+  /// does ([LiveGiftUnit.yuan]); the site names no gift, so the line says
+  /// 代币 and the number is its count.
   static LiveMessage? _tip(Map<String, Object?> body, {DateTime? sentAt}) {
     final amount = _int(body['a']);
     final from = body['f'];
     final user = _user(from is Map<String, Object?> ? from : const {});
-    if (user.name.isEmpty) return null;
+    if (user.name.isEmpty || amount == null || amount <= 0) return null;
     final gift = LiveGift(
-      name: 'Tip',
+      name: '代币',
       id: _text(body['st']),
+      count: amount,
       kind: LiveGiftKind.tip,
-      unitPrice: amount,
+      unitPrice: 1,
       totalValue: amount,
+      unit: LiveGiftUnit.yuan,
     );
     return LiveMessage(
       type: LiveMessageType.gift,
@@ -306,6 +311,62 @@ abstract final class RoyalDanmakuProtocol {
       sentAt: sentAt,
       color: LiveMessageColor.white,
       emotes: emotes(text),
+    );
+  }
+
+  /// The tip goals the site shows under the stream (`COUNTDOWN_GOAL_UPDATE`):
+  /// the running one's progress and any goal it just completed, both in the
+  /// tips' own unit, yuan. An update the site marks as no news carries none.
+  static List<LiveMessage> _goals(Map<String, Object?> body, {DateTime? sentAt}) {
+    final messages = <LiveMessage>[];
+    void add(String text) => messages.add(
+      LiveMessage(
+        type: LiveMessageType.notice,
+        userName: '',
+        message: text,
+        sentAt: sentAt,
+        color: LiveMessageColor.white,
+        data: LiveNoticeKind.system,
+      ),
+    );
+    final completed = body['completedGoals'];
+    if (completed is List) {
+      for (final entry in completed) {
+        if (entry is! Map<String, Object?>) continue;
+        final title = _html(_text(entry['description']));
+        final total = _int(entry['total']) ?? _int(entry['raised']) ?? 0;
+        add('目标「$title」已达成，共 $total 元');
+      }
+    }
+    final current = body['currentGoal'];
+    if (current is Map<String, Object?>) {
+      final raised = _int(current['raised']);
+      final total = _int(current['total']);
+      final remain = _int(current['remain']);
+      final title = _html(_text(current['description']));
+      if (current['isActive'] != false && total != null && total > 0) {
+        final name = title.isEmpty ? '' : '「$title」';
+        final left = remain != null && remain > 0 ? '，还差 $remain 元' : '';
+        add('代币目标$name ${raised ?? 0} / $total 元$left');
+      }
+    }
+    return messages;
+  }
+
+  /// The hour's chart place (`MODEL_OF_HOUR_WINNER`), when the site announces
+  /// one: its place and the viewers it counted.
+  static LiveMessage? _winner(Map<String, Object?> body, {DateTime? sentAt}) {
+    final place = _int(body['place']);
+    if (place == null || place <= 0) return null;
+    final viewers = _int(body['viewersCount']);
+    final seen = viewers == null || viewers <= 0 ? '' : '，$viewers 人正在看';
+    return LiveMessage(
+      type: LiveMessageType.notice,
+      userName: '',
+      message: '本小时榜第 $place 名$seen',
+      sentAt: sentAt,
+      color: LiveMessageColor.white,
+      data: LiveNoticeKind.system,
     );
   }
 
