@@ -105,11 +105,41 @@ abstract final class RoyalDanmakuProtocol {
     if (body['status'] != 'success') return null;
     final local = body['localData'];
     final user = body['userData'];
-    if (local is! Map || user is! Map) return null;
+    if (local is! Map || user is! Map<String, Object?>) return null;
     final key = _text(local['dataKey']);
     final username = _text(user['username']);
     if (key.isEmpty || username.isEmpty) return null;
-    return RoyalChatSession(dataKey: key, guest: {for (final entry in user.entries) '${entry.key}': entry.value});
+    return RoyalChatSession(dataKey: key, guest: guest(user));
+  }
+
+  /// The `userData` the web client sends back, built from the answer's guest:
+  /// the backend identifies the session by this object, so the `false`
+  /// / `public` fields the answer leaves out are filled in.
+  ///
+  /// The web client also sends `isMobile`/`isMobileLayout` when it runs the
+  /// mobile layout; they are left out on purpose. A guest bootstrapped from
+  /// `amf.php` alone (no page, no cookie) that claims a mobile session is
+  /// never answered — `joinRoom` stays silent on every backend host. The
+  /// desktop shape joins.
+  static Map<String, Object?> guest(Map<String, Object?> user) {
+    final ts = _int(user['ts']);
+    return {
+      'username': _text(user['username']),
+      'displayName': _text(user['displayName']),
+      'location': switch (_text(user['location'])) {
+        '' => 'China',
+        final place => place,
+      },
+      'chathost': _text(user['chathost']),
+      'isRu': user['isRu'] == true,
+      'nc': user['nc'] != false,
+      'ts': ts ?? DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      'isPerformer': false,
+      'hasStream': false,
+      'isLogged': false,
+      'isPayable': false,
+      'showType': 'public',
+    };
   }
 
   /// The join frame: the room, the guest of [session] and its key.
