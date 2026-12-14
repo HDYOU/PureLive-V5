@@ -182,7 +182,7 @@ final class RoyalSite extends LiveSite
   // Room ----------------------------------------------------------------------
 
   @override
-  Future<LiveRoom> getRoomDetail({required String roomId}) => _detail(roomId);
+  Future<LiveRoom> getRoomDetail({required String roomId}) => _detail(roomId, withTags: true);
 
   @override
   Future<LiveRoom> getRoomDetailForRefresh({required String roomId}) => _detail(roomId);
@@ -190,7 +190,7 @@ final class RoyalSite extends LiveSite
   @override
   Future<bool> getLiveStatus({required String roomId}) async => (await _detail(roomId)).isLiveNow;
 
-  Future<LiveRoom> _detail(String roomId) async {
+  Future<LiveRoom> _detail(String roomId, {bool withTags = false}) async {
     final slug = roomId.trim();
     if (!RoyalApi.isSlug(slug)) throw NotFound(_site, 'room id "$roomId" is not a valid slug');
     // The room data answer is the whole room: online state, status, picture,
@@ -201,6 +201,9 @@ final class RoyalSite extends LiveSite
     // A private or group show is live but has no public stream to hand out.
     final watchable = room.isLive && !room.isPrivate;
     final playable = watchable && master != null;
+    // The tags come from the chat data, which `getRoomData` does not carry;
+    // they are decoration, so a room detail is still given without them.
+    final tags = withTags ? await _tags(room.slug) : const <String>[];
     return LiveRoom(
       roomId: room.slug,
       platform: _site,
@@ -214,6 +217,8 @@ final class RoyalSite extends LiveSite
       },
       liveStatus: playable ? LiveStatus.live : LiveStatus.offline,
       restriction: room.isPrivate ? LiveRestriction.private : LiveRestriction.none,
+      // The chat header's interests, as the site lists them.
+      area: tags.isEmpty ? '' : tags.join(' · '),
       link: RoyalApi.webPageUrl(room.slug).toString(),
       data: playable ? RoyalRoomData(slug: room.slug, master: master) : null,
       // The chat backend never confirms a join to an offline room, so only a
@@ -247,6 +252,25 @@ final class RoyalSite extends LiveSite
       return response.json;
     } on FormatException catch (error) {
       throw NotFound(_site, 'room data of "$slug": ${error.message}');
+    }
+  }
+
+  /// The room's tags from its chat data, or none: the request is decoration
+  /// and never fails the room.
+  Future<List<String>> _tags(String slug) async {
+    try {
+      final response = await http.send(
+        LiveRequest(
+          site: _site,
+          url: RoyalApi.chatDataUrl(slug),
+          headers: RoyalApi.chatDataHeaders(slug),
+          timeout: const Duration(seconds: 8),
+        ),
+      );
+      if (response.status < 200 || response.status >= 300) return const [];
+      return RoyalApi.tags(response.json);
+    } on Object {
+      return const [];
     }
   }
 

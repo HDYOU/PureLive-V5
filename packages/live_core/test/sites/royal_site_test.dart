@@ -69,6 +69,16 @@ final String _privateRoomData = _liveRoomData.replaceFirst('"showType":"public"'
 /// The same room once the model has stopped.
 final String _offlineRoomData = _liveRoomData.replaceFirst('"isOnline":true', '"isOnline":false');
 
+/// The chat data answer: the mini profile lists the tags the chat header
+/// shows, which the room data does not carry.
+const _chatData = r'''
+{"status":"success","result":{"miniProfile":{"header":{"text":"anna-1","gender":"female"},
+ "tags":{"isAvailable":true,"header":"Interests:","tags":[
+  {"link":{"url":"/female/tags/dancing","text":"dancing"}},
+  {"link":{"url":"/female/tags/big tits","text":"big tits"}},
+  {"link":{"url":"/female/tags/dancing","text":"dancing"}}]}}}}
+''';
+
 const _master = '''
 #EXTM3U
 #EXT-X-VERSION:3
@@ -171,9 +181,13 @@ void main() {
     });
 
     test('a live room: the master from its video server, the stream as its card', () async {
-      final http = _FakeHttp({'/tools/amf.php': _liveRoomData});
+      final http = _FakeHttp({'/tools/amf.php': _liveRoomData, '/get-member-chat-data': _chatData});
       final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
-      expect(http.requests.single.path, '/tools/amf.php', reason: 'no page is read');
+      expect(
+        http.requests.map((url) => url.path),
+        ['/tools/amf.php', '/get-member-chat-data'],
+        reason: 'no page is read',
+      );
       expect(room.nick, 'Anna');
       expect(room.isLiveNow, isTrue);
       final data = room.data! as RoyalRoomData;
@@ -186,6 +200,26 @@ void main() {
       expect(room.cover.split('?').first, 'https://mobile-edge36.bcvcdn.com/stream_anna-1.jpg');
       expect(Uri.parse(room.cover).queryParameters['t'], isNotNull);
       expect(room.link, 'https://cn.royalcams.com/anna-1');
+      // The chat header's interests, deduplicated, in the site's order.
+      expect(room.area, 'dancing · big tits');
+    });
+
+    test('a room still opens without its tags', () async {
+      // The tags are decoration: a chat data answer that fails (or has none)
+      // must not cost the room.
+      final http = _FakeHttp({'/tools/amf.php': _liveRoomData});
+      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(http.requests, hasLength(2));
+      expect(room.nick, 'Anna');
+      expect(room.area, '');
+    });
+
+    test('a refresh and a status poll do not ask for the tags again', () async {
+      final http = _FakeHttp({'/tools/amf.php': _liveRoomData, '/get-member-chat-data': _chatData});
+      final site = RoyalSite(http);
+      await site.getRoomDetailForRefresh(roomId: 'anna-1');
+      await site.getLiveStatus(roomId: 'anna-1');
+      expect([for (final url in http.requests) url.path], ['/tools/amf.php', '/tools/amf.php']);
     });
 
     test('a private room reads as offline and restricted', () async {
