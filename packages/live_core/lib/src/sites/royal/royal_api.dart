@@ -117,6 +117,54 @@ abstract final class RoyalApi {
     'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
   };
 
+  /// The site's Chinese mirror: the same backend, and the host the app links
+  /// a room to (the white label has no `/cam/` prefix there).
+  static const String cn = 'https://cn.royalcams.com';
+
+  /// The room page of [slug] on [cn]: where the app opens a room, and the
+  /// page its chat belongs to.
+  static Uri webPageUrl(String slug) => Uri.parse('$cn/${Uri.encodeComponent(slug)}');
+
+  /// The `getRoomData` endpoint, dated so no proxy caches it.
+  static Uri roomDataUrl(DateTime now) =>
+      Uri.parse('$cn/tools/amf.php').replace(queryParameters: {'t': '${now.millisecondsSinceEpoch}'});
+
+  /// Headers of the room data request: the site's own XHR.
+  static Map<String, String> roomDataHeaders(String slug) => {
+    'user-agent': userAgent,
+    'x-requested-with': 'XMLHttpRequest',
+    'referer': webPageUrl(slug).toString(),
+    'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
+  };
+
+  /// The form body of the room data request. `args[]` repeats and is read by
+  /// position (slug, `1` for the public room, an empty third); a map would
+  /// collapse the repeats and the answer would be the default room.
+  static String roomDataBody(String slug) =>
+      ['method=getRoomData', 'args[]=${Uri.encodeQueryComponent(slug)}', 'args[]=1', 'args[]='].join('&');
+
+  /// `localData.vsid` of a `getRoomData` answer: the edge number that serves
+  /// the room's master and its live snapshot; null when the answer has none.
+  static int? vsid(Object? body) {
+    if (body is! Map) return null;
+    final local = body['localData'];
+    if (local is! Map) return null;
+    final vsid = local['vsid'];
+    return switch (vsid) {
+      final int number => number,
+      final String text => int.tryParse(text.trim()),
+      _ => null,
+    };
+  }
+
+  /// The live snapshot of [slug]'s room, taken from the edge [vsid]: the
+  /// site's own player poster (`stream_<slug>.jpg`, dated so it is not
+  /// cached between frames).
+  static Uri snapshotUrl(int vsid, String slug, DateTime now) => Uri.parse(
+    'https://mobile-edge$vsid.bcvcdn.com/stream_${Uri.encodeComponent(slug)}.jpg'
+    '?t=${now.millisecondsSinceEpoch ~/ 1000}',
+  );
+
   /// Request headers for a media playlist (the CDN wants the site's referer).
   static Map<String, String> mediaHeaders(String slug) => {
     'user-agent': userAgent,
@@ -144,16 +192,23 @@ abstract final class RoyalApi {
   /// Whether [text] is a slug.
   static bool isSlug(String text) => _slug.hasMatch(text);
 
-  /// The slug of a model page link, or null.
+  /// The slug of a model page link, or null. The white label's pages are
+  /// `/cam/<slug>`; the `cn` mirror's are `/<slug>`.
   static String? slugFromUrl(String url) {
     final uri = Uri.tryParse(url.trim());
     if (uri == null) return null;
     final host = uri.host.toLowerCase();
-    if (host != 'royalcamslive.com' && !host.endsWith('.royalcamslive.com')) return null;
     final segments = uri.pathSegments;
-    if (segments.length < 2 || segments.first != 'cam') return null;
-    final slug = segments[1];
-    return isSlug(slug) ? slug : null;
+    final String? slug;
+    if (host == Uri.parse(cn).host) {
+      slug = segments.isEmpty ? null : segments.first;
+    } else if (host == 'royalcamslive.com' || host.endsWith('.royalcamslive.com')) {
+      if (segments.length < 2 || segments.first != 'cam') return null;
+      slug = segments[1];
+    } else {
+      return null;
+    }
+    return slug != null && isSlug(slug) ? slug : null;
   }
 
   /// Whether an element is one of the listing's model cards (the styled

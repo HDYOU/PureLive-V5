@@ -8,7 +8,8 @@ import 'package:live_core/live_core.dart';
 import 'package:live_net/live_net.dart';
 import 'package:test/test.dart';
 
-/// Serves [pages] by URL; anything else is a 404.
+/// Serves [pages] by URL, or by path when the URL is dated (`amf.php?t=…`);
+/// anything else is a 404.
 final class _FakeHttp implements LiveHttp {
   new(this.pages);
 
@@ -18,7 +19,7 @@ final class _FakeHttp implements LiveHttp {
   @override
   Future<LiveResponse> send(LiveRequest request) async {
     requests.add(request.url);
-    final body = pages[request.url.toString()];
+    final body = pages[request.url.toString()] ?? pages[request.url.path];
     if (body == null) {
       return LiveResponse(status: 404, bytes: utf8.encode('<html>404</html>'), url: request.url);
     }
@@ -50,6 +51,12 @@ const _listing = '''
     <a class="cam-info-name" href="/cam/Bob_2?from=list">Bob</a>
   </div>
 </div></body></html>
+''';
+
+/// A `getRoomData` answer: the chat's guest and key, and the edge.
+const _roomData = r'''
+{"status":"success","userData":{"username":"guest1","displayName":"Guest1","chathost":"anna-1"},
+"localData":{"dataKey":"k1","vsid":36,"videoServerUrl":"\/\/live-edge36-rn.bcvcdn.com"}}
 ''';
 
 const _room = r'''
@@ -119,8 +126,11 @@ void main() {
     test('links: a model page is a room, another site is not', () {
       expect(RoyalApi.slugFromUrl('https://royalcamslive.com/cam/anna-1'), 'anna-1');
       expect(RoyalApi.slugFromUrl('https://en.royalcamslive.com/cam/anna-1?x=1'), 'anna-1');
+      expect(RoyalApi.slugFromUrl('https://cn.royalcams.com/anna-1'), 'anna-1');
+      expect(RoyalApi.slugFromUrl('https://cn.royalcams.com/Midnightrose11?x=1'), 'Midnightrose11');
       expect(RoyalApi.slugFromUrl('https://stripchat.com/cam/anna-1'), isNull);
       expect(RoyalApi.slugFromUrl('https://royalcamslive.com/cams/girls'), isNull);
+      expect(RoyalApi.slugFromUrl('https://cn.royalcams.com/'), isNull);
     });
   });
 
@@ -155,7 +165,7 @@ void main() {
     });
 
     test('a live room carries the master its page names', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room});
+      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room, '/tools/amf.php': _roomData});
       final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
       expect(room.nick, 'Anna');
       expect(room.isLiveNow, isTrue);
@@ -164,6 +174,25 @@ void main() {
       // The chat backend never confirms a join to an offline room, so a live
       // one hands its danmaku arguments out — and only those.
       expect((room.danmakuData! as RoyalDanmakuArgs).slug, 'anna-1');
+      // The card is the stream itself, from the edge the room data names, and
+      // the room opens on the cn mirror.
+      expect(room.cover.split('?').first, 'https://mobile-edge36.bcvcdn.com/stream_anna-1.jpg');
+      expect(Uri.parse(room.cover).queryParameters['t'], isNotNull);
+      expect(room.link, 'https://cn.royalcams.com/anna-1');
+    });
+
+    test('a live room whose room data does not answer keeps its picture', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room});
+      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(room.cover, 'https://i.bgicdn.com/anna_profile.jpg');
+      expect(room.link, 'https://cn.royalcams.com/anna-1');
+    });
+
+    test('an off-line room is never asked for its edge', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _privateRoom});
+      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(http.requests.map((url) => url.path), ['/cam/anna-1']);
+      expect(room.danmakuData, isNull);
     });
 
     test('a private room reads as offline and restricted', () async {
