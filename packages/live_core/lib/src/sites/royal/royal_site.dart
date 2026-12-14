@@ -209,6 +209,9 @@ final class RoyalSite extends LiveSite
       restriction: room.isPrivate ? LiveRestriction.private : LiveRestriction.none,
       link: RoyalApi.roomPageUrl(room.slug).toString(),
       data: playable ? RoyalRoomData(slug: room.slug, master: master) : null,
+      // The chat backend never confirms a join to an offline room, so only a
+      // live one hands its danmaku arguments out.
+      danmakuData: room.isLive ? RoyalDanmakuArgs(slug: room.slug) : null,
     );
   }
 
