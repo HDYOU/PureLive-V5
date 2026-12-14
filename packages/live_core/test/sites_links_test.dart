@@ -127,12 +127,13 @@ void main() {
   });
 
   group('SiteIds', () {
-    test('35 supported platforms in 3.x order (Kick back after CHZZK), IPTV last; retired ones are separate', () {
-      expect(SiteIds.supported, hasLength(35));
+    test('37 supported platforms in 3.x order (Kick back after CHZZK), IPTV last; retired ones are separate', () {
+      expect(SiteIds.supported, hasLength(37));
       expect(SiteIds.supported.take(5), ['bilibili', 'douyu', 'huya', 'douyin', 'kuaishou']);
       expect(SiteIds.supported.last, 'iptv');
-      expect(SiteIds.supported.toSet(), hasLength(35));
+      expect(SiteIds.supported.toSet(), hasLength(37));
       expect(SiteIds.supported.skipWhile((id) => id != 'chzzk').take(2), ['chzzk', 'kick']);
+      expect(SiteIds.supported.skipWhile((id) => id != 'stripchat').take(2), ['stripchat', 'royal']);
       expect(SiteIds.supported.toSet().intersection(SiteIds.retired), isEmpty);
       expect(SiteIds.isSupported(' Douyu '), isTrue);
       expect(SiteIds.isSupported('kick'), isTrue);

@@ -150,6 +150,7 @@ abstract final class SearchCapabilities {
     SiteIds.lookLive: SearchCapability(coverage: SearchCoverage.showcaseSnapshot, paged: false),
     SiteIds.seventeenLive: SearchCapability(coverage: SearchCoverage.liveOnly, paged: false),
     SiteIds.stripchat: SearchCapability(coverage: SearchCoverage.liveOnly, paged: true),
+    SiteIds.royal: SearchCapability(coverage: SearchCoverage.liveOnly, paged: false),
     SiteIds.iptv: SearchCapability(coverage: SearchCoverage.localChannels, paged: false),
   };
 

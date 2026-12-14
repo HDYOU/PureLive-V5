@@ -1,0 +1,213 @@
+// RoyalSite (royalcamslive.com, the BongaCams white label) over the pages
+// the site really serves: a listing page's model cards, a model page's
+// embedded player state (which names the HLS master), that master's
+// variants, the search page, and the link parsing.
+import 'dart:convert';
+
+import 'package:live_core/live_core.dart';
+import 'package:live_net/live_net.dart';
+import 'package:test/test.dart';
+
+/// Serves [pages] by URL; anything else is a 404.
+final class _FakeHttp implements LiveHttp {
+  new(this.pages);
+
+  final Map<String, String> pages;
+  final List<Uri> requests = [];
+
+  @override
+  Future<LiveResponse> send(LiveRequest request) async {
+    requests.add(request.url);
+    final body = pages[request.url.toString()];
+    if (body == null) {
+      return LiveResponse(status: 404, bytes: utf8.encode('<html>404</html>'), url: request.url);
+    }
+    return LiveResponse(status: 200, bytes: utf8.encode(body), url: request.url);
+  }
+
+  @override
+  Future<LiveStreamedResponse> open(LiveRequest request) => throw UnimplementedError();
+
+  @override
+  void close() {}
+}
+
+const _listing = '''
+<html><head><style>.x{content:"cam-cardstyled__CamCardStyled"}</style></head><body>
+<div class="grid__Grid-similar-cams-renderer-sc">
+  <div class="cam-cardstyled__CamCardStyled-similar-cams-renderer__sc-c67loc-0 iddyox">
+    <div class="cam-cardstyled__CamImage-similar-cams-renderer__sc-c67loc-3">
+      <img loading="lazy" src="https://i.bgicdn.com/a_profile.jpg" alt="Anna profile"/>
+    </div>
+    <div class="cam-model-infostyled__CamInfoWrapper">
+      <a class="cam-info-name" href="/cam/anna-1">Anna</a>
+      <div class="CamInfoBox"><div data-testid="live-indicator"></div>
+        <img class="flag" src="/flags/unknown.svg" alt="Unknown"/><span>27</span></div>
+    </div>
+  </div>
+  <div class="cam-cardstyled__CamCardStyled-similar-cams-renderer__sc-c67loc-0 iddyox">
+    <div class="cam-cardstyled__CamImage"><img src="https://i.bgicdn.com/b_profile.jpg" alt="Bob"/></div>
+    <a class="cam-info-name" href="/cam/Bob_2?from=list">Bob</a>
+  </div>
+</div></body></html>
+''';
+
+const _room = r'''
+<html><head>
+<meta property="og:image" content="https://i.bgicdn.com/anna_profile.jpg"/>
+</head><body><script>
+window['X']={"performer":{"itemId":"bongacash_anna-1","live":true,"name":"Anna","nameClean":"anna-1",
+"status":"public","streamFeedUrl":"https:\u002F\u002Fded1-edge1.bcvcdn.com\u002Fhls\u002Fstream_anna-1\u002Fplaylist.m3u8",
+"iframeFeedURL":"https:\u002F\u002Fbongacams.com\u002Fchat-popup\u002Fanna-1"},"slug":"anna-1"}
+</script></body></html>
+''';
+
+final String _privateRoom = _room
+    .replaceFirst('"status":"public"', '"status":"private"')
+    .replaceFirst('"live":true', '"live":false');
+
+const _master = '''
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-STREAM-INF:BANDWIDTH=1307253,RESOLUTION=480x640,CODECS="avc1.64001e,mp4a.40.2"
+public/stream_anna-1/chunks.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3307253,RESOLUTION=1080x1440
+public/stream_anna-1/chunks-hd.m3u8
+''';
+
+void main() {
+  group('pages', () {
+    test('a listing page gives its cards, and its CSS is not one', () {
+      final cards = RoyalApi.cards(_listing);
+      expect(cards, hasLength(2));
+      expect(cards.first.slug, 'anna-1');
+      expect(cards.first.name, 'Anna');
+      expect(cards.first.avatar, 'https://i.bgicdn.com/a_profile.jpg');
+      expect(cards.first.isLive, isTrue);
+      expect(cards.last.slug, 'Bob_2');
+      expect(cards.last.isLive, isFalse);
+    });
+
+    test('a model page gives its performer, escaped slashes decoded', () {
+      final room = RoyalApi.room(_room);
+      expect(room.slug, 'anna-1');
+      expect(room.name, 'Anna');
+      expect(room.isLive, isTrue);
+      expect(room.avatar, 'https://i.bgicdn.com/anna_profile.jpg');
+      expect(room.streamFeedUrl, 'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8');
+    });
+
+    test('a private show is not live to watch', () {
+      final room = RoyalApi.room(_privateRoom);
+      expect(room.isLive, isFalse);
+      expect(room.isPrivate, isTrue);
+    });
+
+    test('a page without a performer is not a room', () {
+      expect(() => RoyalApi.room('<html><title>404</title></html>'), throwsFormatException);
+    });
+
+    test('a master playlist gives its variants, tallest first', () {
+      final variants = RoyalApi.variants(_master, source: Uri.parse('https://cdn/x/playlist.m3u8'));
+      expect(variants, hasLength(2));
+      expect(variants.first.height, 1440);
+      expect(variants.first.url, 'https://cdn/x/public/stream_anna-1/chunks-hd.m3u8');
+      expect(variants.last.width, 480);
+      expect(variants.last.bandwidth, 1307253);
+    });
+
+    test('links: a model page is a room, another site is not', () {
+      expect(RoyalApi.slugFromUrl('https://royalcamslive.com/cam/anna-1'), 'anna-1');
+      expect(RoyalApi.slugFromUrl('https://en.royalcamslive.com/cam/anna-1?x=1'), 'anna-1');
+      expect(RoyalApi.slugFromUrl('https://stripchat.com/cam/anna-1'), isNull);
+      expect(RoyalApi.slugFromUrl('https://royalcamslive.com/cams/girls'), isNull);
+    });
+  });
+
+  group('site', () {
+    test('the directory is the site page, one card a room', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/cams/girls?p=1': _listing});
+      final page = await RoyalSite(http).getDirectoryPage();
+      expect(http.requests.single.toString(), 'https://royalcamslive.com/cams/girls?p=1');
+      expect(page.rooms.map((room) => room.roomId), ['anna-1', 'Bob_2']);
+      expect(page.rooms.first.nick, 'Anna');
+      expect(page.rooms.first.isLiveNow, isTrue);
+      expect(page.rooms.last.isLiveNow, isFalse);
+      expect(page.hasMore, isFalse, reason: 'a short page is the last one');
+    });
+
+    test('an area lists its own catalogue path', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/cams/girls/asian?p=2': _listing});
+      const area = LiveArea(platform: 'royal', areaType: 'girls', areaId: 'girls/asian', areaName: '亚洲');
+      final page = await RoyalSite(http).getDirectoryPage(page: 2, category: area);
+      expect(http.requests.single.path, '/cams/girls/asian');
+      expect(http.requests.single.queryParameters['p'], '2');
+      expect(page.page, 2);
+      expect(page.rooms.first.areaId, 'girls/asian');
+    });
+
+    test('search reads the performer search page', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/search/performer?q=Anna': _listing});
+      final rooms = await RoyalSite(http).searchRooms('Anna');
+      expect(http.requests.single.path, '/search/performer');
+      expect(http.requests.single.queryParameters['q'], 'Anna');
+      expect(rooms.map((room) => room.roomId), ['anna-1', 'Bob_2']);
+    });
+
+    test('a live room carries the master its page names', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room});
+      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(room.nick, 'Anna');
+      expect(room.isLiveNow, isTrue);
+      final data = room.data! as RoyalRoomData;
+      expect(data.master.toString(), 'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8');
+    });
+
+    test('a private room reads as offline and restricted', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _privateRoom});
+      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(room.isLiveNow, isFalse);
+      expect(room.restriction, LiveRestriction.private);
+      expect(room.data, isNull);
+    });
+
+    test('a missing page is a NotFound, not an offline room', () async {
+      final http = _FakeHttp(const {});
+      await expectLater(RoyalSite(http).getRoomDetail(roomId: 'nobody'), throwsA(isA<NotFound>()));
+    });
+
+    test('the master is split into its heights; each quality plays its line', () async {
+      final http = _FakeHttp({
+        'https://royalcamslive.com/cam/anna-1': _room,
+        'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8': _master,
+      });
+      final site = RoyalSite(http);
+      final room = await site.getRoomDetail(roomId: 'anna-1');
+      final qualities = await site.getPlayQualities(detail: room);
+      expect(qualities.map((quality) => quality.quality), ['1440p', '640p']);
+      final urls = await site.getPlayUrls(detail: room, quality: qualities.first);
+      expect(urls, ['https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/public/stream_anna-1/chunks-hd.m3u8']);
+    });
+
+    test('a master that cannot be read still plays the page address', () async {
+      final http = _FakeHttp({'https://royalcamslive.com/cam/anna-1': _room});
+      final site = RoyalSite(http);
+      final room = await site.getRoomDetail(roomId: 'anna-1');
+      final qualities = await site.getPlayQualities(detail: room);
+      expect(qualities.single.quality, 'auto');
+      expect(
+        (await site.getPlayUrls(detail: room, quality: qualities.single)).single,
+        'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8',
+      );
+    });
+
+    test('the catalogue groups the site paths, and the id is supported', () async {
+      final site = RoyalSite(_FakeHttp(const {}));
+      final categories = await site.getCategories(1, 30);
+      expect(categories.map((category) => category.id), ['girls', 'couples']);
+      expect(categories.first.children.map((area) => area.areaId), contains('girls/asian'));
+      expect(SiteIds.supported, contains(SiteIds.royal));
+      expect(SiteIds.ignoresRoomIdCase(SiteIds.royal), isTrue);
+    });
+  });
+}

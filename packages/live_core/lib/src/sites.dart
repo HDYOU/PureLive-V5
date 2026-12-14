@@ -107,6 +107,9 @@ abstract final class SiteIds {
   /// Stripchat.
   static const String stripchat = 'stripchat';
 
+  /// ROYAL (royalcamslive.com, the BongaCams white label).
+  static const String royal = 'royal';
+
   /// Custom IPTV sources.
   static const String iptv = 'iptv';
 
@@ -150,6 +153,7 @@ abstract final class SiteIds {
     lookLive,
     seventeenLive,
     stripchat,
+    royal,
     iptv,
   ];
 
@@ -240,6 +244,7 @@ abstract final class SiteIds {
     kuaishou,
     bigo,
     kick,
+    royal,
   };
 
   /// Whether rooms of [platform] are identified without regard to the room
