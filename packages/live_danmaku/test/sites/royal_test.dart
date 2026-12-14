@@ -288,6 +288,27 @@ void main() {
       expect(private.messages, isEmpty);
     });
 
+    test("the site's emoticon codes become pictures of its CDN", () {
+      final emotes = RoyalDanmakuProtocol.emotes(':big01 :big_130 :big_01 :nope');
+      expect(emotes.map((emote) => emote.code), [':big01', ':big_130']);
+      expect(emotes.first.url, 'https://i.bgicdn.com/images/chat/smiles/big/f6caa6b0.gif');
+      expect(emotes.last.url, 'https://i.bgicdn.com/images/chat/smiles/big/20150122_49.gif');
+      // A code is read on a word boundary, the way the web client reads it.
+      expect(RoyalDanmakuProtocol.emotes('12:05'), isEmpty);
+      expect(RoyalDanmakuProtocol.emotes(':big01x'), isEmpty);
+      expect(RoyalDanmakuProtocol.emotes(':big01:big01').map((emote) => emote.code), [':big01']);
+    });
+
+    test('a chat line carries its emoticons', () {
+      final frame = RoyalDanmakuProtocol.decode(_chatPush(message: 'hello :big32 :sad'));
+      final line = frame.messages.single;
+      expect(line.message, 'hello :big32 :sad');
+      expect(line.emotes.map((emote) => emote.code), [':big32', ':sad']);
+      expect(line.emotes.first.url, 'https://i.bgicdn.com/images/chat/smiles/big/24f8835d.gif');
+      // A line without codes carries none.
+      expect(RoyalDanmakuProtocol.decode(_chatPush(message: 'hello')).messages.single.emotes, isEmpty);
+    });
+
     test("a tip is a gift in the site's own unit, unranked", () {
       final msg = RoyalDanmakuProtocol.decode(_tipPush()).messages.single;
       expect(msg.type, lc.LiveMessageType.gift);
@@ -431,7 +452,7 @@ void main() {
       await connection.close();
     });
 
-    test('the join takes the backend\'s own name for the room, whatever case was typed', () async {
+    test("the join takes the backend's own name for the room, whatever case was typed", () async {
       // The backend answers `chathost` in its own capitalisation and answers
       // `joinRoom` for no other: asking in another case is met with silence,
       // so the room the user opened is joined under its canonical name.

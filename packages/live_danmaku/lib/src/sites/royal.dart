@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:live_core/live_core.dart';
 import 'package:live_danmaku/src/connection.dart';
 import 'package:live_danmaku/src/connection_base.dart';
+import 'package:live_danmaku/src/sites/royal_emotes.dart';
 import 'package:live_danmaku/src/socket_connection.dart';
 import 'package:live_net/live_net.dart';
 import 'package:meta/meta.dart';
@@ -181,6 +182,31 @@ abstract final class RoyalDanmakuProtocol {
     color: LiveMessageColor.white,
   );
 
+  /// The emoticons [text] writes: the site's own codes (`:big01`, `:big_130`,
+  /// `:sad`) become pictures of its CDN ([royalEmotes]).
+  ///
+  /// The site matches a code only on a word boundary, the way the web client
+  /// does (`:0` in `12:05` stays text), so the pattern ends every code with
+  /// `\b`; the alternation is longest-first so `:big_130` is not read as
+  /// `:big_13` followed by `0`.
+  static List<LiveEmote> emotes(String text) {
+    if (text.isEmpty || !text.contains(':')) return const [];
+    final seen = <String>{};
+    return [
+      for (final match in _emotePattern.allMatches(text))
+        if (seen.add(match.group(0)!))
+          LiveEmote(code: match.group(0)!, url: royalSmilesBase + royalEmotes[match.group(0)!]!),
+    ];
+  }
+
+  static final RegExp _emotePattern = RegExp(
+    [
+      for (final code in royalEmotes.keys.toList()
+        ..sort((a, b) => b.length.compareTo(a.length)))
+        '${RegExp.escape(code)}\\b',
+    ].join('|'),
+  );
+
   /// Reads one text frame; an unreadable frame carries nothing.
   static RoyalDanmakuFrame decode(String text) {
     final Object? body;
@@ -235,6 +261,7 @@ abstract final class RoyalDanmakuProtocol {
       color: LiveMessageColor.white,
       userLevel: user.level,
       userLevelValue: user.levelValue,
+      emotes: emotes(text),
     );
   }
 
@@ -276,6 +303,7 @@ abstract final class RoyalDanmakuProtocol {
       message: text,
       sentAt: sentAt,
       color: LiveMessageColor.white,
+      emotes: emotes(text),
     );
   }
 
