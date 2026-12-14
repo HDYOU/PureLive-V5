@@ -94,11 +94,28 @@ final class MediaOpener {
   /// Proxy routes, for the engine and the relay.
   final ProxyPolicy proxy;
 
-  /// Prefetch live SOOP, Twitch and YouTube HLS through the existing relay.
-  /// Recording supplies its own window and disables this playback policy.
+  /// Prefetch live HLS through the existing relay: SOOP, Twitch and YouTube
+  /// (overseas, slow per request) and RoyalCams (a three-segment, 2 s window
+  /// that a serial reader outlives). Recording supplies its own window and
+  /// disables this playback policy.
   final bool prefetchLiveHls;
 
-  static const _overseasLiveSites = {'soop', 'twitch', 'youtube'};
+  /// Live HLS whose window slides faster than a serial engine can follow: the
+  /// window keeps a segment the CDN has already dropped from its playlist,
+  /// so mpv and libmdk (both read one segment at a time and reload only
+  /// afterwards) stop logging `skipping N segments ahead, expired from
+  /// playlists` and stop waiting for a segment that is gone.
+  static const _prefetchLiveSites = {
+    // Overseas: a playlist answer costs a second or more, so the upstream
+    // window can turn over between two reloads.
+    'soop',
+    'twitch',
+    'youtube',
+    // RoyalCams publishes three 2 s segments and drops the oldest at every
+    // step: six seconds of window, and a playlist answer from its edge
+    // takes ~1 s.
+    'royal',
+  };
   static const _livePrefetch = HlsPrefetchOptions(
     maxSegments: 12,
     maxBytes: 24 << 20,
@@ -106,6 +123,21 @@ final class MediaOpener {
     concurrency: 3,
     idlePolls: 3,
   );
+
+  /// The window of [site]. A three-segment window needs a patient one: mpv
+  /// and libmdk stop reloading the playlist while their cache is full
+  /// (`cache-secs` 6 s is three of these segments), and the three idle polls
+  /// of [_livePrefetch] would end the prefetch and drop the very segments the
+  /// six-second upstream window can no longer give back.
+  static HlsPrefetchOptions _prefetchFor(String site) => site == 'royal'
+      ? const HlsPrefetchOptions(
+          maxSegments: 24,
+          maxBytes: 24 << 20,
+          maxSegmentBytes: 12 << 20,
+          concurrency: 3,
+          idlePolls: 30,
+        )
+      : _livePrefetch;
 
   /// What the engine can read.
   final EngineProfile engine;
@@ -158,7 +190,7 @@ final class MediaOpener {
         final parallelHls =
             prefetchLiveHls &&
             !onDemand &&
-            _overseasLiveSites.contains(site) &&
+            _prefetchLiveSites.contains(site) &&
             (url.scheme == 'http' || url.scheme == 'https') &&
             (line.format == StreamFormat.hls || (line.format == null && url.path.toLowerCase().endsWith('.m3u8')));
         final route = parallelHls
@@ -193,7 +225,7 @@ final class MediaOpener {
             final input = relay.openHls(
               line,
               site: site,
-              prefetch: parallelHls ? _livePrefetch : null,
+              prefetch: parallelHls ? _prefetchFor(site) : null,
               recipe: HlsRelayRecipe(
                 queryPolicy: queryPolicy,
                 master: variantSelector == null
