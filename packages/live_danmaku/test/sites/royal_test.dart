@@ -270,14 +270,22 @@ void main() {
       expect(msg.message, "Thank you! You're the best ! ❤️");
       expect(msg.messageId, '50');
       expect(msg.sentAt, DateTime.fromMillisecondsSinceEpoch(1797257800000));
-      expect(msg.userLevel, 'Lv7');
+      expect(msg.userLevel, '7');
       expect(msg.userLevelValue, 7);
     });
 
     test("the model's own lines are marked, and private rooms are not read", () {
       final model = RoyalDanmakuProtocol.decode(_chatPush(role: 'model', accessLevel: null)).messages.single;
-      expect(model.userLevel, '主播');
+      // The model is marked in the fan-badge slot; the level slot stays a
+      // number, or the panel writes "Lv.主播".
+      expect(model.fansName, '主播本人');
+      expect(model.userLevel, '');
       expect(model.userLevelValue, isNull);
+      final member = RoyalDanmakuProtocol.decode(_chatPush(accessLevel: 7)).messages.single;
+      // The number only: the panel writes the "Lv." itself.
+      expect(member.userLevel, '7');
+      expect(member.userLevelValue, 7);
+      expect(member.fansName, '');
       expect(RoyalDanmakuProtocol.decode(_chatPush(message: '   ')).messages, isEmpty);
       final private = RoyalDanmakuProtocol.decode(
         jsonEncode({
