@@ -27,7 +27,9 @@ final class RoyalRoomData {
 ///
 /// - Catalog: the site's own catalogue paths (girls and its tags, couples),
 ///   one area each.
-/// - Lists: server-rendered model cards, 60 a page, `?p=<page>`.
+/// - Lists: the site's own `tools/listing_v3.php` (JSON, 72 a page,
+///   `offset`/`limit`), filtered by a curated category or by one interest;
+///   every card carries its concurrent viewers.
 /// - Search: the performer search page, one page of cards.
 /// - Room entry: the site's own `getRoomData` (`POST /tools/amf.php`, no page
 ///   read), whose `localData` names the edge and its video server and whose
@@ -71,29 +73,40 @@ final class RoyalSite extends LiveSite
 
   // Catalog -------------------------------------------------------------------
 
-  /// The site's catalogue: girls with the tags the site itself lists, and
-  /// couples.
-  static const List<({String path, String name})> areas = [
-    (path: 'girls', name: '全部'),
-    (path: 'girls/teen', name: '青年'),
-    (path: 'girls/mature', name: '熟女'),
-    (path: 'girls/milf', name: 'MILF'),
-    (path: 'girls/asian', name: '亚洲'),
-    (path: 'girls/latina', name: '拉丁'),
-    (path: 'girls/ebony', name: '黑人'),
-    (path: 'girls/indian', name: '印度'),
-    (path: 'girls/big-tits', name: '大胸'),
-    (path: 'girls/huge-tits', name: '超大'),
-    (path: 'girls/blonde', name: '金发'),
-    (path: 'girls/brunette', name: '棕发'),
-    (path: 'girls/redhead', name: '红发'),
-    (path: 'girls/lesbian', name: '女同'),
-    (path: 'girls/ukrainian', name: '乌克兰'),
-    (path: 'couples', name: '情侣'),
+  /// The site's catalogue: the female tab's curated categories, and couples.
+  ///
+  /// A category is not an interest: the site filters a listing by one or the
+  /// other, and a value it does not know is silently dropped (the whole tab
+  /// comes back), so every code here was checked against the site's own
+  /// counts. `乌克兰` is the exception the other way round — the site knows it
+  /// as an interest, not a category.
+  static const List<({String id, String name, String tab, String? category, String? tag})> areas = [
+    (id: 'all', name: '全部', tab: 'female', category: null, tag: null),
+    (id: 'teen', name: '青年', tab: 'female', category: 'teens-18', tag: null),
+    (id: 'mature', name: '熟女', tab: 'female', category: 'mature', tag: null),
+    (id: 'asian', name: '亚洲', tab: 'female', category: 'asian', tag: null),
+    (id: 'latina', name: '拉丁', tab: 'female', category: 'latina', tag: null),
+    (id: 'ebony', name: '黑人', tab: 'female', category: 'ebony', tag: null),
+    (id: 'indian', name: '印度', tab: 'female', category: 'indian', tag: null),
+    (id: 'big-tits', name: '大胸', tab: 'female', category: 'big-tits', tag: null),
+    (id: 'huge-tits', name: '超大', tab: 'female', category: 'huge-tits', tag: null),
+    (id: 'blonde', name: '金发', tab: 'female', category: 'blonde', tag: null),
+    (id: 'brunette', name: '棕发', tab: 'female', category: 'brunette', tag: null),
+    (id: 'redhead', name: '红发', tab: 'female', category: 'redhead', tag: null),
+    (id: 'lesbian', name: '女同', tab: 'female', category: 'lesbian', tag: null),
+    (id: 'ukrainian', name: '乌克兰', tab: 'female', category: null, tag: 'ukrainian'),
+    (id: 'couples', name: '情侣', tab: 'couples', category: null, tag: null),
   ];
 
-  LiveArea _area(({String path, String name}) area) =>
-      LiveArea(platform: _site, areaType: 'girls', typeName: '女孩', areaId: area.path, areaName: area.name);
+  /// The area of a catalogue entry: its id keeps the entry, the listing is
+  /// built from it.
+  LiveArea _area(({String id, String name, String tab, String? category, String? tag}) area) => LiveArea(
+    platform: _site,
+    areaType: 'catalog',
+    typeName: '女孩',
+    areaId: area.id,
+    areaName: area.name,
+  );
 
   @override
   Future<List<LiveCategory>> getCategories(int page, int pageSize) async {
@@ -104,7 +117,7 @@ final class RoyalSite extends LiveSite
         name: '女孩',
         children: [
           for (final area in areas)
-            if (area.path == 'girls' || area.path.startsWith('girls/')) _area(area),
+            if (area.tab == 'female') _area(area),
         ],
       ),
       LiveCategory(
@@ -112,7 +125,7 @@ final class RoyalSite extends LiveSite
         name: '情侣',
         children: [
           for (final area in areas)
-            if (area.path == 'couples') _area(area),
+            if (area.tab == 'couples') _area(area),
         ],
       ),
     ];
@@ -120,21 +133,63 @@ final class RoyalSite extends LiveSite
 
   // Directory -----------------------------------------------------------------
 
-  static String _path(LiveArea? area) {
-    if (area == null || area.platform != _site) return 'girls';
-    final path = area.areaId.trim();
-    return areas.any((entry) => entry.path == path) ? path : 'girls';
-  }
+  /// How many rooms a page of a listing carries (the site's own page size).
+  static const int tagPageSize = 72;
 
   @override
   Future<LiveDirectoryPage> getDirectoryPage({int page = 1, LiveArea? category, CancelToken? cancel}) async {
     final number = page < 1 ? 1 : page;
-    final html = await _page(RoyalApi.listUrl(_path(category), number), cancel: cancel);
-    final cards = RoyalApi.cards(html);
+    final target = _target(category);
+    return await _listingPage(target, number, area: category ?? _area(areas.first), cancel: cancel);
+  }
+
+  /// What a listing asks for: the tab and its one filter.
+  static ({String tab, String? category, String? tag}) _target(LiveArea? area) {
+    if (area == null || area.platform != _site) return (tab: 'female', category: null, tag: null);
+    if (area.areaType == 'tag') {
+      // A room's own tag: `female/dancing`.
+      final parts = area.areaId.split('/');
+      if (parts.length == 2 && parts.every((part) => part.trim().isNotEmpty)) {
+        return (tab: parts.first, category: null, tag: parts.last);
+      }
+      return (tab: 'female', category: null, tag: null);
+    }
+    for (final entry in areas) {
+      if (entry.id == area.areaId) return (tab: entry.tab, category: entry.category, tag: entry.tag);
+    }
+    return (tab: 'female', category: null, tag: null);
+  }
+
+  /// One page of a listing: `tools/listing_v3.php` answers JSON with the
+  /// cards, their concurrent viewers and the tab's total room count, so the
+  /// end of the list is known instead of guessed.
+  Future<LiveDirectoryPage> _listingPage(
+    ({String tab, String? category, String? tag}) target,
+    int number, {
+    required LiveArea area,
+    CancelToken? cancel,
+  }) async {
+    final offset = (number - 1) * tagPageSize;
+    final response = await _get(
+      RoyalApi.listingUrl(
+        tab: target.tab,
+        offset: offset,
+        limit: tagPageSize,
+        category: target.category,
+        tag: target.tag,
+      ),
+      cancel: cancel,
+      headers: RoyalApi.listingHeaders(tab: target.tab, tag: target.tag),
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw NetworkFailure(_site, 'HTTP ${response.status} for the ${area.areaName} listing');
+    }
+    final listing = RoyalApi.listing(response.json);
+    if (listing == null) throw NotFound(_site, 'no listing for "${area.areaName}"');
     return LiveDirectoryPage(
-      rooms: [for (final card in cards) _room(card, area: category)],
+      rooms: [for (final card in listing.cards) _room(card, area: area)],
       page: number,
-      hasMore: RoyalApi.hasNextPage(html, cards),
+      hasMore: listing.cards.isNotEmpty && offset + listing.cards.length < listing.total,
     );
   }
 
@@ -156,6 +211,8 @@ final class RoyalSite extends LiveSite
     areaId: area?.areaId,
     areaReference: area,
     liveStatus: card.isLive ? LiveStatus.live : LiveStatus.offline,
+    watching: card.viewers?.toString() ?? '',
+    audienceMetricType: card.viewers == null ? AudienceMetricType.unknown : AudienceMetricType.onlineViewers,
     link: RoyalApi.webPageUrl(card.slug).toString(),
   );
 
@@ -203,7 +260,7 @@ final class RoyalSite extends LiveSite
     final playable = watchable && master != null;
     // The tags come from the chat data, which `getRoomData` does not carry;
     // they are decoration, so a room detail is still given without them.
-    final tags = withTags ? await _tags(room.slug) : const <String>[];
+    final tag = withTags ? await _tag(room.slug) : null;
     return LiveRoom(
       roomId: room.slug,
       platform: _site,
@@ -217,8 +274,20 @@ final class RoyalSite extends LiveSite
       },
       liveStatus: playable ? LiveStatus.live : LiveStatus.offline,
       restriction: room.isPrivate ? LiveRestriction.private : LiveRestriction.none,
-      // The chat header's interests, as the site lists them.
-      area: tags.isEmpty ? '' : tags.join(' · '),
+      // The chat header's first interest names the room, and its tag lists
+      // the rooms of the same interest.
+      area: tag?.name ?? '',
+      areaId: tag?.areaId,
+      areaReference: switch (tag) {
+        final RoyalTag tag => LiveArea(
+          platform: _site,
+          areaType: 'tag',
+          typeName: '标签',
+          areaId: tag.areaId,
+          areaName: tag.name,
+        ),
+        _ => null,
+      },
       link: RoyalApi.webPageUrl(room.slug).toString(),
       data: playable ? RoyalRoomData(slug: room.slug, master: master) : null,
       // The chat backend never confirms a join to an offline room, so only a
@@ -255,9 +324,9 @@ final class RoyalSite extends LiveSite
     }
   }
 
-  /// The room's tags from its chat data, or none: the request is decoration
-  /// and never fails the room.
-  Future<List<String>> _tags(String slug) async {
+  /// The room's own tag from its chat data, or null: the request is
+  /// decoration and never fails the room.
+  Future<RoyalTag?> _tag(String slug) async {
     try {
       final response = await http.send(
         LiveRequest(
@@ -267,10 +336,10 @@ final class RoyalSite extends LiveSite
           timeout: const Duration(seconds: 8),
         ),
       );
-      if (response.status < 200 || response.status >= 300) return const [];
-      return RoyalApi.tags(response.json);
+      if (response.status < 200 || response.status >= 300) return null;
+      return RoyalApi.tag(response.json);
     } on Object {
-      return const [];
+      return null;
     }
   }
 

@@ -9,7 +9,7 @@ const _site = 'royal';
 @immutable
 final class RoyalCard {
   /// Creates the card.
-  const new({required this.slug, required this.name, required this.avatar, required this.isLive});
+  const new({required this.slug, required this.name, required this.avatar, required this.isLive, this.viewers});
 
   /// The model's page slug (`/cam/<slug>`), the room id.
   final String slug;
@@ -22,6 +22,43 @@ final class RoyalCard {
 
   /// Whether the card carries the live indicator.
   final bool isLive;
+
+  /// Concurrent viewers the listing reports (the tag listing does), or null.
+  final int? viewers;
+}
+
+/// A tag of the site's chat header: the code its listing takes and the label
+/// it shows.
+@immutable
+final class RoyalTag {
+  /// Creates the tag.
+  const new({required this.tab, required this.code, required this.name});
+
+  /// The tab the tag belongs to (`female`, `couples`): its listing is that
+  /// tab's.
+  final String tab;
+
+  /// The tag's own code (`dancing`), the `tag` of its listing.
+  final String code;
+
+  /// The label the site shows.
+  final String name;
+
+  /// The room's area: a tag libels a room, and its own list keeps the tab.
+  String get areaId => '$tab/$code';
+}
+
+/// One page of a tag's rooms from `tools/listing_v3.php`.
+@immutable
+final class RoyalListing {
+  /// Creates the page.
+  const new({required this.cards, required this.total});
+
+  /// The rooms of the page, in the site's order.
+  final List<RoyalCard> cards;
+
+  /// How many rooms the tag has in all.
+  final int total;
 }
 
 /// The model a RoyalCams room page describes.
@@ -169,6 +206,96 @@ abstract final class RoyalApi {
     'referer': webPageUrl(slug).toString(),
   };
 
+  /// The site's listing: the rooms of one tab, a page at a time. It is the
+  /// only room list that carries the concurrent viewers.
+  ///
+  /// The filter is one of two, and the site keeps them apart: [category] is a
+  /// curated catalogue code (`asian`, `big-tits`), which an interest is not,
+  /// and [tag] is an interest of the chat header (`dancing`). A value the
+  /// site does not know is dropped and the whole tab comes back, so neither
+  /// is ever guessed.
+  static Uri listingUrl({required String tab, required int offset, required int limit, String? category, String? tag}) =>
+      Uri.parse('$cn/tools/listing_v3.php').replace(
+        queryParameters: {
+          'livetab': tab,
+          'category': ?category,
+          'tag': ?tag,
+          'offset': '$offset',
+          'limit': '$limit',
+        },
+      );
+
+  /// Headers of the listing: the site's own XHR (without it the answer is
+  /// `null`).
+  static Map<String, String> listingHeaders({required String tab, String? tag}) => {
+    'user-agent': userAgent,
+    'x-requested-with': 'XMLHttpRequest',
+    'accept': 'application/json, text/javascript, */*; q=0.01',
+    'referer': tag == null ? '$cn/$tab' : '$cn/$tab/tags/${Uri.encodeComponent(tag)}',
+  };
+
+  /// The page of a tag listing answer, or null when it is not one.
+  static RoyalListing? listing(Object? body) {
+    if (body is! Map) return null;
+    if (body['status'] != 'success') return null;
+    final models = body['models'];
+    if (models is! List) return null;
+    final cards = <RoyalCard>[];
+    final seen = <String>{};
+    for (final model in models) {
+      if (model is! Map) continue;
+      final slug = _text(model['username']);
+      if (!isSlug(slug) || !seen.add(slug)) continue;
+      final name = _clean(_text(model['display_name']));
+      final thumb = _text(model['thumb_image']);
+      cards.add(
+        RoyalCard(
+          slug: slug,
+          name: name.isEmpty ? slug : name,
+          // The listing leaves the picture's extension open.
+          avatar: thumb.isEmpty ? '' : _absolute(thumb.replaceAll('{ext}', 'jpg')),
+          isLive: _text(model['room']) != 'offline',
+          viewers: _intOrNull(model['viewers']),
+        ),
+      );
+    }
+    final total = _intOrNull(body['total_count']) ?? cards.length;
+    return RoyalListing(cards: cards, total: total < cards.length ? cards.length : total);
+  }
+
+  /// The room's own tag: the site shows a row of interests above its chat,
+  /// and the app names the room by the first of them.
+  static RoyalTag? tag(Object? body) {
+    final first = _tagLinks(body).firstOrNull;
+    if (first == null) return null;
+    final segments = Uri.tryParse(first.url)?.pathSegments ?? const <String>[];
+    // `/female/tags/dancing`: the tab first, the code after `tags`.
+    final (tab, code) = switch (segments) {
+      [final tab, 'tags', final code, ...] => (tab, code),
+      _ => ('', ''),
+    };
+    if (code.isEmpty) return null;
+    final name = _clean(first.text);
+    return RoyalTag(tab: tab, code: code, name: name.isEmpty ? code : name);
+  }
+
+  static List<({String url, String text})> _tagLinks(Object? body) {
+    if (body is! Map) return const [];
+    final result = body['result'];
+    final profile = result is Map ? result['miniProfile'] : null;
+    final tags = profile is Map ? profile['tags'] : null;
+    final list = tags is Map ? tags['tags'] : null;
+    if (list is! List) return const [];
+    return [
+      for (final entry in list)
+        if (entry is Map && entry['link'] is Map<Object?, Object?>)
+          (
+            url: _text((entry['link']! as Map<Object?, Object?>)['url']),
+            text: _text((entry['link']! as Map<Object?, Object?>)['text']),
+          ),
+    ];
+  }
+
   /// The tags of a chat data answer (`result.miniProfile.tags.tags[].link.text`),
   /// in the order the site lists them.
   static List<String> tags(Object? body) {
@@ -209,14 +336,6 @@ abstract final class RoyalApi {
     'user-agent': userAgent,
     'referer': webPageUrl(slug).toString(),
   };
-
-  /// The most cards a listing page has.
-  static const int pageSize = 60;
-
-  /// A listing page: [path] is a catalogue path (`girls`, `girls/asian`,
-  /// `couples`...).
-  static Uri listUrl(String path, int page) =>
-      Uri.parse('$web/cams/${path.isEmpty ? 'girls' : path}?p=${page < 1 ? 1 : page}');
 
   /// The model page of [slug].
   static Uri roomPageUrl(String slug) => Uri.parse('$web/cam/${Uri.encodeComponent(slug)}');
@@ -276,18 +395,6 @@ abstract final class RoyalApi {
       );
     }
     return cards;
-  }
-
-  /// Whether a listing page has a page after it: full, or a next-page link.
-  static bool hasNextPage(String html, List<RoyalCard> cards) {
-    if (cards.length < pageSize) return false;
-    final root = HtmlElement.parseFragment(html);
-    final next = root.query((element) {
-      final label = (element.attributes['rel'] ?? '').toLowerCase();
-      final name = (element.attributes['aria-label'] ?? '').toLowerCase();
-      return element.tag == 'a' && (label == 'next' || name == 'next');
-    });
-    return next == null || (next.attributes['href'] ?? '').isNotEmpty;
   }
 
   /// The room a `getRoomData` answer describes; null when the answer is not
@@ -366,6 +473,13 @@ abstract final class RoyalApi {
   }
 
   static String _text(Object? value) => value is String ? value.trim() : '';
+
+  static int? _intOrNull(Object? value) => switch (value) {
+    final int number => number,
+    final double number => number.round(),
+    final String text => int.tryParse(text.trim()),
+    _ => null,
+  };
 
   static String _clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
 }

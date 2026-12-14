@@ -79,6 +79,17 @@ const _chatData = r'''
   {"link":{"url":"/female/tags/dancing","text":"dancing"}}]}}}}
 ''';
 
+/// A tag listing of a live tag: two rooms with their concurrent viewers and
+/// the tag's own total count.
+const _tagListing = '''
+{"status":"success","th_type":"landing","total_count":200,"online_count":190,
+ "models":[
+  {"username":"anna-1","display_name":"Anna","room":"public","viewers":167,"vsid":"36",
+   "thumb_image":"https://i.bgicdn.com/live/0de/anna_profile.{ext}"},
+  {"username":"Bob_2","display_name":"","room":"offline","viewers":0,
+   "thumb_image":"https://i.bgicdn.com/live/0de/bob_profile.{ext}"}]}
+''';
+
 const _master = '''
 #EXTM3U
 #EXT-X-VERSION:3
@@ -99,6 +110,24 @@ void main() {
       expect(cards.first.isLive, isTrue);
       expect(cards.last.slug, 'Bob_2');
       expect(cards.last.isLive, isFalse);
+    });
+
+    test('the first tag of the chat header names the room', () {
+      expect(RoyalApi.tag(jsonDecode(_chatData))?.code, 'dancing');
+      expect(RoyalApi.tag(jsonDecode(_chatData))?.tab, 'female');
+      expect(RoyalApi.tag(jsonDecode(_chatData))?.areaId, 'female/dancing');
+      expect(RoyalApi.tag(jsonDecode(_chatData))?.name, 'dancing');
+      expect(RoyalApi.tag(jsonDecode('{"status":"success","result":{}}')), isNull);
+    });
+
+    test('a tag listing gives its cards, its viewers and its total', () {
+      final listing = RoyalApi.listing(jsonDecode(_tagListing))!;
+      expect(listing.cards, hasLength(2));
+      expect(listing.total, 200);
+      expect(listing.cards.first.viewers, 167);
+      expect(listing.cards.first.isLive, isTrue);
+      expect(listing.cards.first.avatar, endsWith('.jpg'));
+      expect(RoyalApi.listing(jsonDecode('null')), isNull);
     });
 
     test('room data gives the room, its edge and its video server', () {
@@ -151,25 +180,52 @@ void main() {
   });
 
   group('site', () {
-    test('the directory is the site page, one card a room', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cams/girls?p=1': _listing});
+    test('the directory is the female tab, one card a room', () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
       final page = await RoyalSite(http).getDirectoryPage();
-      expect(http.requests.single.toString(), 'https://royalcamslive.com/cams/girls?p=1');
+      final url = http.requests.single;
+      expect(url.path, '/tools/listing_v3.php');
+      expect(url.queryParameters, {'livetab': 'female', 'offset': '0', 'limit': '72'});
       expect(page.rooms.map((room) => room.roomId), ['anna-1', 'Bob_2']);
       expect(page.rooms.first.nick, 'Anna');
       expect(page.rooms.first.isLiveNow, isTrue);
       expect(page.rooms.last.isLiveNow, isFalse);
-      expect(page.hasMore, isFalse, reason: 'a short page is the last one');
+      expect(page.hasMore, isTrue);
     });
 
-    test('an area lists its own catalogue path', () async {
-      final http = _FakeHttp({'https://royalcamslive.com/cams/girls/asian?p=2': _listing});
-      const area = LiveArea(platform: 'royal', areaType: 'girls', areaId: 'girls/asian', areaName: '亚洲');
+    test('an area lists its own category, and asks for its page', () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
+      const area = LiveArea(platform: 'royal', areaType: 'catalog', areaId: 'asian', areaName: '亚洲');
       final page = await RoyalSite(http).getDirectoryPage(page: 2, category: area);
-      expect(http.requests.single.path, '/cams/girls/asian');
-      expect(http.requests.single.queryParameters['p'], '2');
+      final url = http.requests.single;
+      expect(url.queryParameters, {
+        'livetab': 'female',
+        'category': 'asian',
+        'offset': '72',
+        'limit': '72',
+      });
       expect(page.page, 2);
-      expect(page.rooms.first.areaId, 'girls/asian');
+      expect(page.rooms.first.areaId, 'asian');
+      expect(page.rooms.first.area, '亚洲');
+    });
+
+    test('an interest is an area too: the site keeps its own filter', () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
+      const area = LiveArea(platform: 'royal', areaType: 'catalog', areaId: 'ukrainian', areaName: '乌克兰');
+      await RoyalSite(http).getDirectoryPage(category: area);
+      expect(http.requests.single.queryParameters, {
+        'livetab': 'female',
+        'tag': 'ukrainian',
+        'offset': '0',
+        'limit': '72',
+      });
+    });
+
+    test('couples is its own tab', () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
+      const area = LiveArea(platform: 'royal', areaType: 'catalog', areaId: 'couples', areaName: '情侣');
+      await RoyalSite(http).getDirectoryPage(category: area);
+      expect(http.requests.single.queryParameters, {'livetab': 'couples', 'offset': '0', 'limit': '72'});
     });
 
     test('search reads the performer search page', () async {
@@ -200,8 +256,55 @@ void main() {
       expect(room.cover.split('?').first, 'https://mobile-edge36.bcvcdn.com/stream_anna-1.jpg');
       expect(Uri.parse(room.cover).queryParameters['t'], isNotNull);
       expect(room.link, 'https://cn.royalcams.com/anna-1');
-      // The chat header's interests, deduplicated, in the site's order.
-      expect(room.area, 'dancing · big tits');
+      // The chat header's first interest is the room's own tag, and it is the
+      // area the room hands its catalogue navigation.
+      expect(room.area, 'dancing');
+      expect(room.areaId, 'female/dancing');
+      final area = room.areaReference!;
+      expect(area.areaType, 'tag');
+      expect(area.areaId, 'female/dancing');
+      expect(area.areaName, 'dancing');
+    });
+
+    test("a tag lists its own rooms from the site's listing", () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
+      const area = LiveArea(platform: 'royal', areaType: 'tag', areaId: 'female/dancing', areaName: 'dancing');
+      final page = await RoyalSite(http).getDirectoryPage(category: area);
+      final url = http.requests.single;
+      expect(url.path, '/tools/listing_v3.php');
+      expect(url.queryParameters, {'livetab': 'female', 'tag': 'dancing', 'offset': '0', 'limit': '72'});
+      expect(page.rooms.map((room) => room.roomId), ['anna-1', 'Bob_2']);
+      expect(page.rooms.first.nick, 'Anna');
+      // The listing leaves the picture's extension open.
+      expect(page.rooms.first.avatar, 'https://i.bgicdn.com/live/0de/anna_profile.jpg');
+      // It is the one list that carries the concurrent viewers.
+      expect(page.rooms.first.watching, '167');
+      expect(page.rooms.first.audienceMetricType, AudienceMetricType.onlineViewers);
+      // An empty display name falls back to the slug, and an off-line room is
+      // not live.
+      expect(page.rooms.last.nick, 'Bob_2');
+      expect(page.rooms.last.isLiveNow, isFalse);
+      expect(page.hasMore, isTrue, reason: '2 of 200, the tag has more pages');
+    });
+
+    test('a tag listing pages by offset, and its last page ends the list', () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
+      const area = LiveArea(platform: 'royal', areaType: 'tag', areaId: 'female/dancing', areaName: 'dancing');
+      final last = await RoyalSite(http).getDirectoryPage(page: 3, category: area);
+      expect(http.requests.single.queryParameters['offset'], '144');
+      expect(last.hasMore, isTrue);
+      final empty = await RoyalSite(http).getDirectoryPage(page: 4, category: area);
+      expect(http.requests.last.queryParameters['offset'], '216');
+      expect(empty.rooms, hasLength(2));
+    });
+
+    test('a tag answer that is not a listing is a NotFound', () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': 'null'});
+      const area = LiveArea(platform: 'royal', areaType: 'tag', areaId: 'female/dancing', areaName: 'dancing');
+      await expectLater(
+        RoyalSite(http).getDirectoryPage(category: area),
+        throwsA(isA<NotFound>()),
+      );
     });
 
     test('a room still opens without its tags', () async {
@@ -277,7 +380,7 @@ void main() {
       final site = RoyalSite(_FakeHttp(const {}));
       final categories = await site.getCategories(1, 30);
       expect(categories.map((category) => category.id), ['girls', 'couples']);
-      expect(categories.first.children.map((area) => area.areaId), contains('girls/asian'));
+      expect(categories.first.children.map((area) => area.areaId), contains('asian'));
       expect(SiteIds.supported, contains(SiteIds.royal));
       expect(SiteIds.ignoresRoomIdCase(SiteIds.royal), isTrue);
     });
