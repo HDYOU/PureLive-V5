@@ -29,7 +29,9 @@ final class RoyalRoomData {
 ///   one area each.
 /// - Lists: the site's own `tools/listing_v3.php` (JSON, 72 a page,
 ///   `offset`/`limit`), filtered by a curated category or by one interest;
-///   every card carries its concurrent viewers.
+///   every card carries its concurrent viewers. The same endpoint answers a
+///   batch of rooms by name (`h=`, ten at a time), which refreshes a follow
+///   list in one request per ten instead of one per room.
 /// - Search: the performer search page, one page of cards.
 /// - Room entry: the site's own `getRoomData` (`POST /tools/amf.php`, no page
 ///   read), whose `localData` names the edge and its video server and whose
@@ -38,7 +40,13 @@ final class RoyalRoomData {
 ///   variants are read on demand.
 final class RoyalSite extends LiveSite
     with LiveSiteLinks
-    implements LiveSiteDirectoryPager, LiveCancellableSearch, LivePlayUrlResolver, LiveSiteRoomRefresher {
+    implements
+        LiveSiteDirectoryPager,
+        LiveCancellableSearch,
+        LivePlayUrlResolver,
+        LiveSiteRoomRefresher,
+        LiveSiteFollowBatchRefresher,
+        LiveSiteFollowBatchPolicy {
   /// Creates the adapter.
   new(this.http);
 
@@ -217,6 +225,47 @@ final class RoyalSite extends LiveSite
   );
 
   // Search --------------------------------------------------------------------
+
+  // Batch ---------------------------------------------------------------------
+
+  /// Ten rooms a request is the site's own cap; a longer list is split.
+  @override
+  int? get maxFollowBatchSize => RoyalApi.batchLimit;
+
+  /// Refreshes [rooms] from the site's own batch answer (`h=`): one request
+  /// per ten rooms, each answering the room's name, picture, edge, concurrent
+  /// viewers and whether it still streams.
+  @override
+  Future<Map<String, LiveRoom>> refreshFollowBatch(List<LiveRoom> rooms) async {
+    final bySlug = <String, LiveRoom>{};
+    for (final room in rooms) {
+      if (room.platform != _site) continue;
+      final slug = room.roomId.trim();
+      if (!RoyalApi.isSlug(slug)) continue;
+      bySlug.putIfAbsent(slug.toLowerCase(), () => room);
+    }
+    if (bySlug.isEmpty) return const {};
+    final confirmed = <String, LiveRoom>{};
+    // The rooms are asked for by the spelling the app has kept, not by the
+    // key the answer is matched on.
+    final slugs = [for (final room in bySlug.values) room.roomId.trim()];
+    for (var start = 0; start < slugs.length; start += RoyalApi.batchLimit) {
+      final chunk = slugs.sublist(start, (start + RoyalApi.batchLimit).clamp(0, slugs.length));
+      final response = await _get(
+        RoyalApi.batchUrl(chunk),
+        headers: RoyalApi.listingHeaders(tab: 'female'),
+      );
+      if (response.status < 200 || response.status >= 300) continue;
+      final listing = RoyalApi.listing(response.json);
+      if (listing == null) continue;
+      for (final card in listing.cards) {
+        final room = bySlug[card.slug.toLowerCase()];
+        if (room == null) continue;
+        confirmed[room.identityKey] = _room(card, area: room.areaReference);
+      }
+    }
+    return confirmed;
+  }
 
   @override
   Future<List<LiveRoom>> searchRooms(String keyword, {int page = 1, int pageSize = 30}) =>

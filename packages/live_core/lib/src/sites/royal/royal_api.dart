@@ -225,6 +225,16 @@ abstract final class RoyalApi {
         },
       );
 
+  /// The rooms of [slugs] in one answer (`h=`): the batch a follow list is
+  /// refreshed with. The site caps it at ten rooms per request
+  /// ([batchLimit]); a longer list is answered with the first ten only.
+  static Uri batchUrl(List<String> slugs) => Uri.parse('$cn/tools/listing_v3.php').replace(
+    queryParameters: {'offset': '0', 'limit': '$batchLimit', 'h': slugs.join(',')},
+  );
+
+  /// The most rooms one batch request answers.
+  static const int batchLimit = 10;
+
   /// Headers of the listing: the site's own XHR (without it the answer is
   /// `null`).
   static Map<String, String> listingHeaders({required String tab, String? tag}) => {
@@ -254,13 +264,28 @@ abstract final class RoyalApi {
           name: name.isEmpty ? slug : name,
           // The listing leaves the picture's extension open.
           avatar: thumb.isEmpty ? '' : _absolute(thumb.replaceAll('{ext}', 'jpg')),
-          isLive: _text(model['room']) != 'offline',
+          isLive: _isLive(model),
           viewers: _intOrNull(model['viewers']),
         ),
       );
     }
     final total = _intOrNull(body['total_count']) ?? cards.length;
     return RoyalListing(cards: cards, total: total < cards.length ? cards.length : total);
+  }
+
+  /// Whether a listing entry is a live room.
+  ///
+  /// The answer carries no flag of its own: the room is `public` even when
+  /// the model is away, and a stopped room keeps its picture and its edge.
+  /// What does tell is the concurrent viewers (a live room is never at zero
+  /// in the answers seen) and the low bit of `f`, which the site sets for a
+  /// streaming model; either is enough.
+  static bool _isLive(Map<Object?, Object?> model) {
+    if (_text(model['room']) == 'offline') return false;
+    final viewers = _intOrNull(model['viewers']);
+    final flags = _intOrNull(model['f']);
+    if (viewers == null && flags == null) return true;
+    return (viewers ?? 0) > 0 || ((flags ?? 0) & 1) == 1;
   }
 
   /// The room's own tag: the site shows a row of interests above its chat,
