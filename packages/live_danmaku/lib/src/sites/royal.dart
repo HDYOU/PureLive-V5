@@ -261,6 +261,7 @@ abstract final class RoyalDanmakuProtocol {
       color: LiveMessageColor.white,
       userLevel: user.level,
       userLevelValue: user.levelValue,
+      fansName: user.fansName,
       emotes: emotes(text),
     );
   }
@@ -289,6 +290,7 @@ abstract final class RoyalDanmakuProtocol {
       color: LiveMessageColor.white,
       userLevel: user.level,
       userLevelValue: user.levelValue,
+      fansName: user.fansName,
     );
   }
 
@@ -307,7 +309,7 @@ abstract final class RoyalDanmakuProtocol {
     );
   }
 
-  static ({String id, String name, String level, int? levelValue}) _user(Map<String, Object?> author) {
+  static ({String id, String name, String level, int? levelValue, String fansName}) _user(Map<String, Object?> author) {
     final username = _text(author['username']);
     final display = _html(_text(author['displayName']));
     final role = _text(author['role']);
@@ -315,10 +317,13 @@ abstract final class RoyalDanmakuProtocol {
     return (
       id: username,
       name: display.isEmpty ? _html(username) : display,
-      // The model's own lines are marked as such, the way the site shows
-      // them; a member's tier is the site's access level.
-      level: role == 'model' ? '主播' : (access == null ? '' : 'Lv$access'),
-      levelValue: role == 'model' ? null : access,
+      // A member's tier is the site's access level, the number only: the
+      // panel writes the "Lv." in front of it.
+      level: access == null ? '' : '$access',
+      levelValue: access,
+      // The model's own lines are marked as such, in the fan-badge slot: the
+      // level slot is a number, and a word there reads "Lv.主播".
+      fansName: role == 'model' ? '主播本人' : '',
     );
   }
 
