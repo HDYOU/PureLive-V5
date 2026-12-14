@@ -320,17 +320,63 @@ void main() {
       expect(RoyalDanmakuProtocol.decode(_chatPush(message: 'hello')).messages.single.emotes, isEmpty);
     });
 
-    test("a tip is a gift in the site's own unit, unranked", () {
+    test('a tip is a gift of tokens, written in yuan', () {
       final msg = RoyalDanmakuProtocol.decode(_tipPush()).messages.single;
       expect(msg.type, lc.LiveMessageType.gift);
       expect(msg.userName, 'Patron');
       expect(msg.userId, 'patron');
-      expect(msg.message, 'Tip ×1');
+      expect(msg.message, '代币 ×38');
       final gift = msg.data! as lc.LiveGift;
       expect(gift.kind, lc.LiveGiftKind.tip);
+      expect(gift.count, 38);
       expect(gift.totalValue, 38);
-      expect(gift.unit, lc.LiveGiftUnit.other);
-      expect(gift.tier, lc.LiveGiftTier.normal);
+      // The line writes yuan for the tokens, the way the family's other site
+      // counts them.
+      expect(gift.unit, lc.LiveGiftUnit.yuan);
+      // 38 yuan is ranked now that the amount has a unit.
+      expect(gift.tier, lc.LiveGiftTier.valuable);
+      // A tip of nothing is not a line.
+      expect(RoyalDanmakuProtocol.decode(_tipPush(amount: 0)).messages, isEmpty);
+    });
+
+    test('a goal update is the goal and its progress in yuan', () {
+      final goal = RoyalDanmakuProtocol.decode(
+        jsonEncode({
+          'type': 'ServerMessageEvent:COUNTDOWN_GOAL_UPDATE',
+          'body': {
+            'currentGoal': {
+              'id': 'g',
+              'total': 51700,
+              'remain': 47493,
+              'raised': 4207,
+              'description': 'gift for Alice',
+              'isActive': true,
+            },
+            'completedGoals': [
+              {'id': 'done', 'total': 3000, 'raised': 3000, 'description': 'squirt'},
+            ],
+          },
+          'ts': 1797274800420,
+        }),
+      ).messages;
+      expect([for (final message in goal) message.message], [
+        '目标「squirt」已达成，共 3000 元',
+        '代币目标「gift for Alice」 4207 / 51700 元，还差 47493 元',
+      ]);
+      expect(goal.first.type, lc.LiveMessageType.notice);
+      expect(goal.first.data, lc.LiveNoticeKind.system);
+    });
+
+    test('the hour chart announcement is a line', () {
+      final winner = RoyalDanmakuProtocol.decode(
+        jsonEncode({
+          'type': 'ServerMessageEvent:MODEL_OF_HOUR_WINNER',
+          'body': {'type': 'top_rooms', 'place': 2, 'viewersCount': 722},
+          'ts': 1797274885326,
+        }),
+      ).messages.single;
+      expect(winner.type, lc.LiveMessageType.notice);
+      expect(winner.message, '本小时榜第 2 名，722 人正在看');
     });
 
     test("a notice is a line; the site's machine notices are not", () {
@@ -451,7 +497,7 @@ void main() {
       expect([
         for (final message in _messages(events))
           if (message.type != lc.LiveMessageType.online) message.message,
-      ], ['earlier', 'now', 'Tip ×1']);
+      ], ['earlier', 'now', '代币 ×38']);
 
       channel.sent.clear();
       connection.heartbeat();
