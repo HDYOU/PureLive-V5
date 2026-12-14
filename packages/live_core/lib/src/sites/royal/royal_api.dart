@@ -149,6 +149,45 @@ abstract final class RoyalApi {
   static String roomDataBody(String slug) =>
       ['method=getRoomData', 'args[]=${Uri.encodeQueryComponent(slug)}', 'args[]=1', 'args[]='].join('&');
 
+  /// The site's chat data of [slug]: its mini profile lists the tags the chat
+  /// header shows (`Interests:`), which `getRoomData` leaves out.
+  static Uri chatDataUrl(String slug) =>
+      Uri.parse('$cn/get-member-chat-data').replace(queryParameters: {'username': slug, 'withMiniProfile': '1', 'liveTab': 'all'});
+
+  /// A desktop browser's identity for the chat data request: the mobile pages
+  /// answer without the mini profile, so a mobile user agent would get no
+  /// tags at all.
+  static const String desktopUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+      'Chrome/120.0.0.0 Safari/537.36';
+
+  /// Headers of the chat data request: the site's own XHR.
+  static Map<String, String> chatDataHeaders(String slug) => {
+    'user-agent': desktopUserAgent,
+    'x-requested-with': 'XMLHttpRequest',
+    'accept': 'application/json, text/javascript, */*; q=0.01',
+    'referer': webPageUrl(slug).toString(),
+  };
+
+  /// The tags of a chat data answer (`result.miniProfile.tags.tags[].link.text`),
+  /// in the order the site lists them.
+  static List<String> tags(Object? body) {
+    if (body is! Map) return const [];
+    final result = body['result'];
+    final profile = result is Map ? result['miniProfile'] : null;
+    final tags = profile is Map ? profile['tags'] : null;
+    final list = tags is Map ? tags['tags'] : null;
+    if (list is! List) return const [];
+    final seen = <String>{};
+    return [
+      for (final entry in list)
+        if (entry is Map)
+          if (entry['link'] case final Map<Object?, Object?> link)
+            if (_clean(_text(link['text'])) case final String text)
+              if (text.isNotEmpty && seen.add(text.toLowerCase())) text,
+    ];
+  }
+
   /// The edge number of a `getRoomData` answer's `localData.vsid` (the site
   /// sends a string): it serves both the master and the live snapshot.
   static int? edge(Object? value) => switch (value) {

@@ -387,11 +387,24 @@ void main() {
         jsonEncode({'id': 1, 'result': {'status': 'public', 'clientId': 'c-1', 'trackList': <Object>[]}}),
       );
       expect(events.whereType<DanmakuReady>(), hasLength(1));
-      expect(jsonDecode(channel.sent.last as String), {
-        'id': 2,
-        'name': 'ChatModule.connect',
-        'args': ['public-chat'],
-      });
+      expect(
+        channel.sent.map((frame) => jsonDecode(frame as String)),
+        containsAllInOrder([
+          {'id': 2, 'name': 'ChatModule.connect', 'args': ['public-chat']},
+          // The viewer count comes from the user list, not from a push.
+          {'id': 3, 'name': 'ChatModule.syncUserList', 'args': ['public-chat']},
+        ]),
+      );
+      // The user list answer is the room's viewers: members plus guests.
+      await channel.receive(
+        jsonEncode({'id': 3, 'result': {'totalUsers': 20, 'totalGuests': 61, 'userListLimit': -1}, 'error': null}),
+      );
+      final audience = _messages(events).last;
+      expect(audience.type, lc.LiveMessageType.online);
+      expect(audience.data, isA<lc.LiveAudienceUpdate>());
+      final update = audience.data! as lc.LiveAudienceUpdate;
+      expect(update.kind, lc.LiveAudienceMetricKind.onlineViewers);
+      expect(update.value, 81);
 
       await channel.receive(
         jsonEncode({
@@ -401,10 +414,18 @@ void main() {
       );
       await channel.receive(_chatPush(id: '51', message: 'now'));
       await channel.receive(_tipPush());
-      expect([for (final message in _messages(events)) message.message], ['earlier', 'now', 'Tip ×1']);
+      expect([
+        for (final message in _messages(events))
+          if (message.type != lc.LiveMessageType.online) message.message,
+      ], ['earlier', 'now', 'Tip ×1']);
 
+      channel.sent.clear();
       connection.heartbeat();
-      expect(jsonDecode(channel.sent.last as String), {'id': 3, 'name': 'ping', 'args': <Object>[]});
+      // The keep-alive also refreshes the count: the server pushes none.
+      expect(channel.sent.map((frame) => jsonDecode(frame as String)), [
+        {'id': 4, 'name': 'ping', 'args': <Object>[]},
+        {'id': 5, 'name': 'ChatModule.syncUserList', 'args': ['public-chat']},
+      ]);
       await connection.close();
     });
 

@@ -152,6 +152,30 @@ abstract final class RoyalDanmakuProtocol {
   /// The keep-alive: the backend's own `ping` command.
   static String heartbeat(int id) => jsonEncode({'id': id, 'name': 'ping', 'args': <Object>[]});
 
+  /// The viewer count: the chat's own user list, whose answer totals the
+  /// members and the guests in the room. Read after the chat is joined and
+  /// again on every keep-alive, because the server pushes no count of its own.
+  static String userList(int id) =>
+      jsonEncode({'id': id, 'name': 'ChatModule.syncUserList', 'args': ['public-chat']});
+
+  /// The concurrent viewers of a user list answer (`totalUsers` + `totalGuests`).
+  static int? viewers(Map<Object?, Object?> reply) {
+    final members = _int(reply['totalUsers']);
+    final guests = _int(reply['totalGuests']);
+    if (members == null && guests == null) return null;
+    final total = (members ?? 0) + (guests ?? 0);
+    return total < 0 ? null : total;
+  }
+
+  /// The viewer count as a message.
+  static LiveMessage audience(int viewers) => LiveMessage(
+    type: LiveMessageType.online,
+    userName: '',
+    message: '',
+    data: LiveAudienceUpdate(kind: LiveAudienceMetricKind.onlineViewers, value: viewers),
+    color: LiveMessageColor.white,
+  );
+
   /// Reads one text frame; an unreadable frame carries nothing.
   static RoyalDanmakuFrame decode(String text) {
     final Object? body;
@@ -164,6 +188,10 @@ abstract final class RoyalDanmakuProtocol {
     final reply = body['result'];
     if (reply is Map) {
       final joined = reply.containsKey('status');
+      // The user list answer totals the room's viewers; the connect answer
+      // carries the history.
+      final viewers = joined ? null : RoyalDanmakuProtocol.viewers(reply);
+      if (viewers != null) return RoyalDanmakuFrame(messages: [RoyalDanmakuProtocol.audience(viewers)]);
       final history = reply['history'];
       return RoyalDanmakuFrame(
         joined: joined,
@@ -396,6 +424,7 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
   void onData(DanmakuSocketSession session, Object? data) {
     final chat = _of(session);
     if (chat == null) return;
+    chat.socket = session;
     final text = switch (data) {
       final String text => text,
       final List<int> bytes => utf8.decode(bytes, allowMalformed: true),
@@ -407,7 +436,20 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
     if (!frame.joined) return;
     session
       ..ready()
-      ..send(RoyalDanmakuProtocol.connect(_connectId));
+      ..send(RoyalDanmakuProtocol.connect(_connectId))
+      // The viewer count comes from the user list, not from a push.
+      ..send(RoyalDanmakuProtocol.userList(_nextId++));
+  }
+
+  /// Every keep-alive also refreshes the viewer count: the server pushes no
+  /// count of its own, and a room's audience moves within the 30 s cadence.
+  @override
+  void heartbeat() {
+    super.heartbeat();
+    final chat = _chat;
+    final socket = chat?.socket;
+    if (chat == null || socket == null || !chat.run.isConnected) return;
+    socket.send(RoyalDanmakuProtocol.userList(_nextId++));
   }
 
   @override
@@ -434,5 +476,6 @@ final class _Chat {
   final String slug;
   final CancelToken cancel = CancelToken();
   RoyalChatSession? session;
+  DanmakuSocketSession? socket;
   String lastFailure = '';
 }
