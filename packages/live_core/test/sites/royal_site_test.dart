@@ -422,5 +422,22 @@ void main() {
       expect(SiteIds.supported, contains(SiteIds.royal));
       expect(SiteIds.ignoresRoomIdCase(SiteIds.royal), isTrue);
     });
+
+    test("a catalogue entry shows its category's first room as its picture", () async {
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
+      final site = RoyalSite(http);
+      final categories = await site.getCategories(1, 30);
+      final asian = categories.first.children.firstWhere((area) => area.areaId == 'asian');
+      // The site has no cover of its own, so the first room of the listing is
+      // the picture; the extension the listing leaves open is filled in.
+      expect(asian.areaPic, 'https://i.bgicdn.com/live/0de/anna_profile.jpg');
+      expect(http.requests.where((url) => url.path == '/tools/listing_v3.php'), hasLength(15));
+      // A category whose listing has no room, or an answer that fails, keeps
+      // none: the app draws its own artwork for that entry.
+      final bare = await RoyalSite(
+        _FakeHttp({'/tools/listing_v3.php': '{"status":"success","models":[],"total_count":0}'}),
+      ).getCategories(1, 30);
+      expect(bare.first.children.firstWhere((area) => area.areaId == 'asian').areaPic, isEmpty);
+    });
   });
 }

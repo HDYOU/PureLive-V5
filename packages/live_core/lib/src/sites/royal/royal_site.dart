@@ -108,35 +108,60 @@ final class RoyalSite extends LiveSite
 
   /// The area of a catalogue entry: its id keeps the entry, the listing is
   /// built from it.
-  LiveArea _area(({String id, String name, String tab, String? category, String? tag}) area) => LiveArea(
-    platform: _site,
-    areaType: 'catalog',
-    typeName: '女孩',
-    areaId: area.id,
-    areaName: area.name,
-  );
+  LiveArea _area(({String id, String name, String tab, String? category, String? tag}) area, {String picture = ''}) =>
+      LiveArea(
+        platform: _site,
+        areaType: 'catalog',
+        typeName: '女孩',
+        areaId: area.id,
+        areaName: area.name,
+        areaPic: picture,
+      );
 
   @override
   Future<List<LiveCategory>> getCategories(int page, int pageSize) async {
     if (page != 1) return const [];
+    final pictures = await Future.wait([for (final area in areas) _cover(area)]);
+    final byId = {for (final (index, area) in areas.indexed) area.id: pictures[index]};
+    LiveArea area(({String id, String name, String tab, String? category, String? tag}) entry) =>
+        _area(entry, picture: byId[entry.id] ?? '');
     return [
       LiveCategory(
         id: 'girls',
         name: '女孩',
         children: [
-          for (final area in areas)
-            if (area.tab == 'female') _area(area),
+          for (final entry in areas)
+            if (entry.tab == 'female') area(entry),
         ],
       ),
       LiveCategory(
         id: 'couples',
         name: '情侣',
         children: [
-          for (final area in areas)
-            if (area.tab == 'couples') _area(area),
+          for (final entry in areas)
+            if (entry.tab == 'couples') area(entry),
         ],
       ),
     ];
+  }
+
+  /// The picture a catalogue entry shows in the app's area list: the first
+  /// room of its listing, since the site has no cover of its own (its
+  /// catalogue is words and an icon sprite, no picture). A category with no
+  /// live room, or an answer that fails, leaves the entry without one and the
+  /// app draws its own.
+  Future<String> _cover(({String id, String name, String tab, String? category, String? tag}) area) async {
+    try {
+      final response = await _get(
+        RoyalApi.listingUrl(tab: area.tab, offset: 0, limit: 1, category: area.category, tag: area.tag),
+        headers: RoyalApi.listingHeaders(tab: area.tab, tag: area.tag),
+      );
+      if (response.status < 200 || response.status >= 300) return '';
+      final listing = RoyalApi.listing(jsonDecode(response.text));
+      return listing?.cards.firstOrNull?.avatar ?? '';
+    } on Object {
+      return '';
+    }
   }
 
   // Directory -----------------------------------------------------------------
