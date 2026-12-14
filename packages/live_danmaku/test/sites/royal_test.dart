@@ -275,7 +275,7 @@ void main() {
     });
 
     test("the model's own lines are marked, and private rooms are not read", () {
-      final model = RoyalDanmakuProtocol.decode(_chatPush(role: 'model', accessLevel: null)).messages.single;
+      final model = RoyalDanmakuProtocol.decode(_chatPush(role: 'model')).messages.single;
       // The model is marked in the fan-badge slot; the level slot stays a
       // number, or the panel writes "Lv.主播".
       expect(model.fansName, '主播本人');
