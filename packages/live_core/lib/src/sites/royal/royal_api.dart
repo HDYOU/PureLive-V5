@@ -59,6 +59,21 @@ final class RoyalRoom {
   bool get isPrivate => status == 'private' || status == 'group';
 }
 
+/// What a RoyalCams danmaku connection needs to join one room's chat: the
+/// slug only. The guest and the room key are asked for by the connection
+/// itself (`amf.php`), because they expire with the page.
+@immutable
+final class RoyalDanmakuArgs {
+  /// Creates the arguments.
+  const new({required this.slug});
+
+  /// The room's page slug, which is also its chat room.
+  final String slug;
+
+  @override
+  String toString() => 'RoyalDanmakuArgs($slug)';
+}
+
 /// One `#EXT-X-STREAM-INF` variant of a RoyalCams master playlist.
 @immutable
 final class RoyalVariant {

@@ -161,6 +161,9 @@ void main() {
       expect(room.isLiveNow, isTrue);
       final data = room.data! as RoyalRoomData;
       expect(data.master.toString(), 'https://ded1-edge1.bcvcdn.com/hls/stream_anna-1/playlist.m3u8');
+      // The chat backend never confirms a join to an offline room, so a live
+      // one hands its danmaku arguments out — and only those.
+      expect((room.danmakuData! as RoyalDanmakuArgs).slug, 'anna-1');
     });
 
     test('a private room reads as offline and restricted', () async {
@@ -169,6 +172,7 @@ void main() {
       expect(room.isLiveNow, isFalse);
       expect(room.restriction, LiveRestriction.private);
       expect(room.data, isNull);
+      expect(room.danmakuData, isNull);
     });
 
     test('a missing page is a NotFound, not an offline room', () async {

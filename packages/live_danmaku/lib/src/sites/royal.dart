@@ -1,0 +1,419 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:live_core/live_core.dart';
+import 'package:live_danmaku/src/connection.dart';
+import 'package:live_danmaku/src/connection_base.dart';
+import 'package:live_danmaku/src/socket_connection.dart';
+import 'package:live_net/live_net.dart';
+import 'package:meta/meta.dart';
+
+/// One `getRoomData` answer of RoyalCams' `amf.php`: the guest the chat
+/// backend will accept and the key it joins with.
+@immutable
+final class RoyalChatSession {
+  /// Creates the session.
+  const new({required this.dataKey, required this.guest});
+
+  /// `localData.dataKey`, the room key handed to `joinRoom`.
+  final String dataKey;
+
+  /// `userData` as the backend gave it: the guest's `username`,
+  /// `displayName`, `chathost` and `ts`. It is passed back verbatim, which
+  /// is what makes the join answer.
+  final Map<String, Object?> guest;
+
+  @override
+  String toString() => 'RoyalChatSession($dataKey)';
+}
+
+/// What one frame of RoyalCams' public chat carried.
+@immutable
+final class RoyalDanmakuFrame {
+  /// Creates a frame.
+  const new({this.messages = const [], this.joined = false});
+
+  /// Messages in wire order (a `ChatModule.connect` answer carries the
+  /// room's history here).
+  final List<LiveMessage> messages;
+
+  /// The frame answered `joinRoom`; the chat is joined and
+  /// `ChatModule.connect` follows.
+  final bool joined;
+
+  /// Whether the frame carried nothing at all.
+  bool get isEmpty => messages.isEmpty && !joined;
+}
+
+/// RoyalCams' public chat (BongaCams' white-label chat service), without I/O.
+///
+/// The room page is not needed: one POST to `/tools/amf.php` answers the
+/// guest and the `dataKey`, and the socket then joins with them:
+///
+/// 1. `POST /tools/amf.php?t=<ms>` with the body `method=getRoomData` and
+///    **three** `args[]` values (`<slug>`, `1`, empty). The three are
+///    positional; `1` selects the public room and an empty third argument
+///    must still be sent, otherwise the answer is the site's default room
+///    and the join stays silent. Neither a cookie nor the page's
+///    `_csrf_token` is required.
+/// 2. `wss://chatNN.bcccdn.com/websocket`, `origin` the web site: the
+///    backend picks one host per page load, so several are tried.
+/// 3. `{"id":1,"name":"joinRoom","args":[<slug>,<userData>,<dataKey>]}`; the
+///    answer with `result.status` joins the room.
+/// 4. `{"id":2,"name":"ChatModule.connect","args":["public-chat"]}`; its
+///    `result.history` is the chat so far and the pushes follow.
+/// 5. Pushes are `{"type":"ServerMessageEvent:<NAME>","body":…,"ts":…}`;
+///    `CHAT_INCOMING_MESSAGE`, `INCOMING_TIP` and `INCOMING_NOTICE` are read.
+///
+/// The address of an offline room answers, but the join is never confirmed:
+/// only live rooms are joined (the room detail hands the danmaku arguments
+/// out for those).
+abstract final class RoyalDanmakuProtocol {
+  /// The site the chat belongs to: the `cn` mirror answers the same backend
+  /// as the white-label domain, and it is the one that serves the chat here.
+  static const String web = 'https://cn.royalcams.com';
+
+  /// The browser the site answers.
+  static const String userAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+  /// Chat backends, in the order they are tried. `chat06` fails TLS and
+  /// `chat01`, `chat02` and `chat09`+ do not resolve.
+  static const List<String> hosts = ['chat03', 'chat04', 'chat05', 'chat07', 'chat08'];
+
+  /// The chat socket of every backend.
+  static List<Uri> get endpoints => [for (final host in hosts) Uri.parse('wss://$host.bcccdn.com/websocket')];
+
+  /// Handshake headers; the backend reads `origin`, and needs no cookie.
+  static const Map<String, String> handshakeHeaders = {'origin': web, 'user-agent': userAgent};
+
+  /// The room data endpoint, dated so no proxy caches it.
+  static Uri roomDataUrl(DateTime now) =>
+      Uri.parse('$web/tools/amf.php').replace(queryParameters: {'t': '${now.millisecondsSinceEpoch}'});
+
+  /// Headers of the room data request: the site's own XHR.
+  static Map<String, String> roomDataHeaders(String slug) => {
+    'user-agent': userAgent,
+    'x-requested-with': 'XMLHttpRequest',
+    'referer': '$web/$slug',
+    'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
+  };
+
+  /// The form body of the room data request. `args[]` repeats (the endpoint
+  /// reads them by position), so it cannot be a map.
+  static String roomDataBody(String slug) => [
+    'method=getRoomData',
+    'args[]=${Uri.encodeQueryComponent(slug)}',
+    'args[]=1',
+    'args[]=',
+  ].join('&');
+
+  /// The session of [body], or null when the answer is not a success with a
+  /// key and a guest name.
+  static RoyalChatSession? session(Object? body) {
+    if (body is! Map) return null;
+    if (body['status'] != 'success') return null;
+    final local = body['localData'];
+    final user = body['userData'];
+    if (local is! Map || user is! Map) return null;
+    final key = _text(local['dataKey']);
+    final username = _text(user['username']);
+    if (key.isEmpty || username.isEmpty) return null;
+    return RoyalChatSession(dataKey: key, guest: {for (final entry in user.entries) '${entry.key}': entry.value});
+  }
+
+  /// The join frame: the room, the guest of [session] and its key.
+  static String joinRoom(int id, String slug, RoyalChatSession session) =>
+      jsonEncode({'id': id, 'name': 'joinRoom', 'args': [slug, session.guest, session.dataKey]});
+
+  /// The subscription to the room's public chat.
+  static String connect(int id) => jsonEncode({'id': id, 'name': 'ChatModule.connect', 'args': ['public-chat']});
+
+  /// The keep-alive: the backend's own `ping` command.
+  static String heartbeat(int id) => jsonEncode({'id': id, 'name': 'ping', 'args': <Object>[]});
+
+  /// Reads one text frame; an unreadable frame carries nothing.
+  static RoyalDanmakuFrame decode(String text) {
+    final Object? body;
+    try {
+      body = jsonDecode(text);
+    } on FormatException {
+      return const RoyalDanmakuFrame();
+    }
+    if (body is! Map) return const RoyalDanmakuFrame();
+    final reply = body['result'];
+    if (reply is Map) {
+      final joined = reply.containsKey('status');
+      final history = reply['history'];
+      return RoyalDanmakuFrame(
+        joined: joined,
+        messages: history is List ? [for (final entry in history) ?_chat(entry)] : const [],
+      );
+    }
+    final type = _text(body['type']);
+    if (!type.startsWith('ServerMessageEvent:')) return const RoyalDanmakuFrame();
+    final payload = body['body'];
+    if (payload is! Map<String, Object?>) return const RoyalDanmakuFrame();
+    final sentAt = _time(body['ts']);
+    return switch (type.substring('ServerMessageEvent:'.length)) {
+      'CHAT_INCOMING_MESSAGE' => RoyalDanmakuFrame(messages: [?_chat(payload, sentAt: sentAt)]),
+      'INCOMING_TIP' => RoyalDanmakuFrame(messages: [?_tip(payload, sentAt: sentAt)]),
+      'INCOMING_NOTICE' => RoyalDanmakuFrame(messages: [?_notice(payload, sentAt: sentAt)]),
+      _ => const RoyalDanmakuFrame(),
+    };
+  }
+
+  /// A chat line (a push's body or one entry of a history).
+  static LiveMessage? _chat(Object? value, {DateTime? sentAt}) {
+    if (value is! Map) return null;
+    final author = value['author'];
+    final user = _user(author is Map<String, Object?> ? author : const {});
+    final text = _html(_text(value['message']));
+    // Only the public room's lines are read; private shows are not ours.
+    final type = _text(value['type']);
+    if (text.isEmpty || (type.isNotEmpty && type != 'public-chat')) return null;
+    return LiveMessage(
+      type: LiveMessageType.chat,
+      userName: user.name,
+      userId: user.id,
+      message: text,
+      messageId: _text(value['id']),
+      sentAt: sentAt,
+      color: LiveMessageColor.white,
+      userLevel: user.level,
+      userLevelValue: user.levelValue,
+    );
+  }
+
+  /// A tip: the amount is the site's own unit (`$`), which no gift tier
+  /// rates, so it is never ranked.
+  static LiveMessage? _tip(Map<String, Object?> body, {DateTime? sentAt}) {
+    final amount = _int(body['a']);
+    final from = body['f'];
+    final user = _user(from is Map<String, Object?> ? from : const {});
+    if (user.name.isEmpty) return null;
+    final gift = LiveGift(
+      name: 'Tip',
+      id: _text(body['st']),
+      kind: LiveGiftKind.tip,
+      unitPrice: amount,
+      totalValue: amount,
+    );
+    return LiveMessage(
+      type: LiveMessageType.gift,
+      userName: user.name,
+      userId: user.id,
+      message: gift.plainText,
+      data: gift,
+      sentAt: sentAt,
+      color: LiveMessageColor.white,
+      userLevel: user.level,
+      userLevelValue: user.levelValue,
+    );
+  }
+
+  /// A notice; the site also sends machine notices (`{"t":"cb:lovense"}`),
+  /// which are not lines of their own.
+  static LiveMessage? _notice(Map<String, Object?> body, {DateTime? sentAt}) {
+    final text = _html(_text(body['message'])).trim();
+    if (text.isEmpty || text.startsWith('{')) return null;
+    return LiveMessage(
+      type: LiveMessageType.notice,
+      userName: _html(_text(body['u'])),
+      message: text,
+      sentAt: sentAt,
+      color: LiveMessageColor.white,
+    );
+  }
+
+  static ({String id, String name, String level, int? levelValue}) _user(Map<String, Object?> author) {
+    final username = _text(author['username']);
+    final display = _html(_text(author['displayName']));
+    final role = _text(author['role']);
+    final access = _int(author['accessLevel']);
+    return (
+      id: username,
+      name: display.isEmpty ? _html(username) : display,
+      // The model's own lines are marked as such, the way the site shows
+      // them; a member's tier is the site's access level.
+      level: role == 'model' ? '主播' : (access == null ? '' : 'Lv$access'),
+      levelValue: role == 'model' ? null : access,
+    );
+  }
+
+  static String _text(Object? value) => value is String ? value.trim() : '';
+
+  static int? _int(Object? value) => switch (value) {
+    final int number => number,
+    final double number => number.round(),
+    final String text => int.tryParse(text.trim()),
+    _ => null,
+  };
+
+  /// The frame's `ts` in milliseconds.
+  static DateTime? _time(Object? value) {
+    final ms = _int(value);
+    return ms == null || ms <= 0 ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  /// The site escapes its chat text (`&#39;`, `&amp;`), including emotes'
+  /// leading space.
+  static String _html(String text) {
+    if (!text.contains('&')) return text;
+    return text
+        .replaceAllMapped(RegExp('&#(x?)([0-9a-fA-F]+);'), (match) {
+          final code = int.tryParse(match[2]!, radix: match[1]!.isEmpty ? 10 : 16);
+          return code == null || code < 1 || code > 0x10FFFF ? match[0]! : String.fromCharCode(code);
+        })
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&');
+  }
+}
+
+/// RoyalCams' public chat over one of the site's chat backends.
+final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuArgs> {
+  /// Creates the connection; the HTTP client asks `amf.php` for the guest and the
+  /// room key, [connector] replaces `dart:io`'s handshake.
+  new({required this._http, super.proxy, SocketConnector? connector, DateTime Function()? now})
+    : _now = now ?? DateTime.now,
+      super(site: SiteIds.royal, policy: socketPolicy, connector: connector ?? connectIoSocket);
+
+  /// Socket timing: a keep-alive every 30 s and 12 s for the join to be
+  /// confirmed (an offline room never confirms it).
+  static const DanmakuSocketPolicy socketPolicy = DanmakuSocketPolicy(
+    heartbeatInterval: Duration(seconds: 30),
+    joinTimeout: Duration(seconds: 12),
+    maxReconnects: 3,
+  );
+
+  /// Room data requests per connect before giving up.
+  static const int roomDataAttempts = 3;
+
+  /// Longest wait for one room data answer.
+  static const Duration roomDataTimeout = Duration(seconds: 8);
+
+  static const int _joinId = 1;
+  static const int _connectId = 2;
+
+  final LiveHttp _http;
+  final DateTime Function() _now;
+  _Chat? _chat;
+  int _nextId = _connectId + 1;
+
+  static DanmakuSocketTarget _target() =>
+      DanmakuSocketTarget(endpoints: RoyalDanmakuProtocol.endpoints, headers: RoyalDanmakuProtocol.handshakeHeaders);
+
+  @override
+  @protected
+  Future<DanmakuSocketTarget> target(RoyalDanmakuArgs args, DanmakuRun run) async {
+    final slug = args.slug.trim().toLowerCase();
+    if (slug.isEmpty) throw const DanmakuStartFailure(DanmakuCloseReason.connectionFailed, detail: 'No room');
+    final chat = _chat = _Chat(run, slug);
+    final session = await _session(chat);
+    if (!run.isActive) return const DanmakuSocketTarget(endpoints: []);
+    if (session == null) {
+      throw DanmakuStartFailure(DanmakuCloseReason.credentialsUnavailable, detail: chat.lastFailure);
+    }
+    chat.session = session;
+    return _target();
+  }
+
+  /// The guest and key of [chat]'s room, or null when none came.
+  Future<RoyalChatSession?> _session(_Chat chat) async {
+    for (var attempt = 0; attempt < roomDataAttempts; attempt++) {
+      if (attempt > 0 && !await chat.run.delay(Duration(milliseconds: 400 * attempt))) return null;
+      try {
+        final response = await _http.send(
+          LiveRequest(
+            site: SiteIds.royal,
+            url: RoyalDanmakuProtocol.roomDataUrl(_now()),
+            method: 'POST',
+            headers: RoyalDanmakuProtocol.roomDataHeaders(chat.slug),
+            body: utf8.encode(RoyalDanmakuProtocol.roomDataBody(chat.slug)),
+            timeout: roomDataTimeout,
+            cancel: chat.cancel,
+          ),
+        );
+        if (response.status != 200) {
+          chat.lastFailure = 'amf.php answered ${response.status}';
+          continue;
+        }
+        final session = RoyalDanmakuProtocol.session(response.json);
+        if (session == null) {
+          chat.lastFailure = 'amf.php gave no room key';
+          continue;
+        }
+        return session;
+      } on Object catch (error) {
+        chat.lastFailure = '$error';
+        if (!chat.run.isActive) return null;
+      }
+    }
+    return null;
+  }
+
+  _Chat? _of(DanmakuSocketSession session) {
+    final chat = _chat;
+    return chat != null && identical(chat.run, session.run) ? chat : null;
+  }
+
+  @override
+  @protected
+  void onOpen(DanmakuSocketSession session) {
+    final chat = _of(session);
+    final data = chat?.session;
+    if (chat == null || data == null) return;
+    // The join is confirmed by a frame, not by the open socket.
+    session.send(RoyalDanmakuProtocol.joinRoom(_joinId, chat.slug, data));
+  }
+
+  @override
+  @protected
+  void onData(DanmakuSocketSession session, Object? data) {
+    final chat = _of(session);
+    if (chat == null) return;
+    final text = switch (data) {
+      final String text => text,
+      final List<int> bytes => utf8.decode(bytes, allowMalformed: true),
+      _ => null,
+    };
+    if (text == null) return;
+    final frame = RoyalDanmakuProtocol.decode(text);
+    frame.messages.forEach(session.message);
+    if (!frame.joined) return;
+    session
+      ..ready()
+      ..send(RoyalDanmakuProtocol.connect(_connectId));
+  }
+
+  @override
+  @protected
+  Object? heartbeatFrame(DanmakuSocketSession session) =>
+      session.isConnected ? RoyalDanmakuProtocol.heartbeat(_nextId++) : null;
+
+  @override
+  @protected
+  Future<void> stop() async {
+    _chat = null;
+    await super.stop();
+  }
+}
+
+/// The chat of one run: its room, the request that may still be running and
+/// the session the socket joins with.
+final class _Chat {
+  new(this.run, this.slug) {
+    unawaited(run.ended.then((_) => cancel.cancel()));
+  }
+
+  final DanmakuRun run;
+  final String slug;
+  final CancelToken cancel = CancelToken();
+  RoyalChatSession? session;
+  String lastFailure = '';
+}
