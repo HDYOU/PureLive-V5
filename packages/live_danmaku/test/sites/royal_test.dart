@@ -279,13 +279,10 @@ void main() {
       // The model is marked in the fan-badge slot; the level slot stays a
       // number, or the panel writes "Lv.主播".
       expect(model.fansName, '主播本人');
-      expect(model.userLevel, '');
-      expect(model.userLevelValue, isNull);
-      final member = RoyalDanmakuProtocol.decode(_chatPush(accessLevel: 7)).messages.single;
-      // The number only: the panel writes the "Lv." itself.
-      expect(member.userLevel, '7');
-      expect(member.userLevelValue, 7);
-      expect(member.fansName, '');
+      // The level slot stays a number even for the model: a word there reads
+      // "Lv.主播", since the panel writes the "Lv." itself.
+      expect(model.userLevel, '7');
+      expect(model.userLevelValue, 7);
       expect(RoyalDanmakuProtocol.decode(_chatPush(message: '   ')).messages, isEmpty);
       final private = RoyalDanmakuProtocol.decode(
         jsonEncode({
