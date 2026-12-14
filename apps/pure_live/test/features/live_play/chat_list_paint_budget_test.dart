@@ -189,6 +189,69 @@ void main() {
     await _close(tester, room);
   });
 
+  testWidgets('folded away, what the room says of itself waits too, and shows once unfolded', (tester) async {
+    final room = await _pump(tester, size: const Size(1280, 800), settings: {Settings.livePlayChatCollapsed: true});
+    // The list itself, not one of its lines: a `setState` of it is the
+    // rebuild nobody sees.
+    var listBuilds = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is ChatList) listBuilds++;
+    };
+    try {
+      // The connection drops: the room's own change (the failed state at the
+      // top of the list), not a line.
+      room.danmaku.emit(const DanmakuClosed(DanmakuCloseReason.reconnectsExhausted));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    expect(listBuilds, 0, reason: 'the list is not on screen: nothing it shows is rebuilt for it');
+    await tester.runAsync(() => room.services.store.settings.set(Settings.livePlayChatCollapsed, false));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('live-play-chat-failed')),
+      findsOneWidget,
+      reason: 'the news it missed, read when it comes back',
+    );
+    await _close(tester, room);
+  });
+
+  testWidgets('held: the lines that arrive rebuild neither the list nor its rows, only the count', (tester) async {
+    final room = await _pump(tester);
+    _chat(room.danmaku, 60);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.drag(find.byKey(const ValueKey('live-play-chat')), const Offset(0, 300));
+    for (var f = 0; f < 3; f++) {
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    expect(find.byKey(const ValueKey('live-play-new-messages')), findsOneWidget);
+    var listBuilds = 0;
+    var lineBuilds = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget.key == const ValueKey('live-play-chat')) listBuilds++;
+      if (element.widget is ChatLineView) lineBuilds++;
+    };
+    try {
+      for (var f = 0; f < 20; f++) {
+        _chat(room.danmaku, 3);
+        await tester.pump(const Duration(microseconds: 16667));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    // The rows it holds stay as they are: the newcomers are only counted.
+    expect(listBuilds, 0, reason: 'a held list shows what it showed; the count is the label above it');
+    expect(lineBuilds, 0, reason: 'no line it shows is rebuilt for lines it does not show');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.text('60 条新弹幕，点击回到底部'), findsOneWidget, reason: 'sixty arrivals, counted on the label');
+    await _close(tester, room);
+  });
+
   testWidgets('held: the way back to the bottom is a layer of its own, and the lines leave it alone', (tester) async {
     final room = await _pump(tester);
     _chat(room.danmaku, 60);
