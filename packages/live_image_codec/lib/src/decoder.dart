@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:ffi/ffi.dart';
 import 'package:live_image_codec/src/bindings.dart';
+import 'package:live_image_codec/src/workers.dart';
 
 /// A picture decoded to tightly packed RGBA8.
 final class RgbaImage {
@@ -39,8 +40,13 @@ final class ImageCodecException implements Exception {
 }
 
 /// Native memory of one decode, released once.
-final class _Decoded {
-  _Decoded({
+///
+/// Internal to the package: [DecodeWorkers] copies the pixels straight out of
+/// it into a [TransferableTypedData] instead of going through
+/// [RustImageDecoder.decodeRgba], which would copy them into the Dart heap
+/// first. Not exported by `live_image_codec.dart`.
+final class NativeDecode {
+  NativeDecode({
     required this.pixels,
     required this.width,
     required this.height,
@@ -60,6 +66,13 @@ final class _Decoded {
   }
 }
 
+/// Decodes [bytes] into native memory (see [NativeDecode]).
+///
+/// Internal to the package, for [DecodeWorkers]: the pixels stay where Rust
+/// wrote them until the caller copies or uploads them.
+NativeDecode decodeToNative(Uint8List bytes, int? maxDimension) =>
+    RustImageDecoder._allocate(bytes, maxDimension);
+
 /// Decodes pictures with the Rust `live_image_codec` library
 /// (`rust/`, `BENCHMARK.md`): every format `image` reads, sampled straight
 /// into an RGBA8 buffer at the size the caller wants, rows in parallel.
@@ -69,6 +82,13 @@ final class _Decoded {
 /// upload — no intermediate picture, no re-decode. [decodeWithFlutter] is the
 /// fallback when the library is missing (tests, an unsupported platform) or
 /// refuses a file.
+///
+/// Everything here is synchronous and holds the calling isolate for the whole
+/// decode — 5.6 ms for a 1920×1080 cover, ~18 ms for a 3000×2000 photo, 53 ms
+/// for a CMYK scan. **On the UI isolate use [decodeAsync] / [decodeRgbaAsync]**,
+/// which run the decode on a [DecodeWorkers] background isolate and hand the
+/// pixels over without a copy. The synchronous entry points stay for
+/// benchmarks, isolates that are already in the background, and tests.
 abstract final class RustImageDecoder {
   static PliNative? _native;
   static Object? _loadError;
@@ -129,10 +149,14 @@ abstract final class RustImageDecoder {
     if (source != null) calloc.free(source);
   }
 
-  /// Sets the worker count of the Rust pool (`0` leaves rayon's default).
+  /// Sets the worker count of the Rust rayon pool (`0` leaves rayon's
+  /// default). Applies to this isolate and to every [DecodeWorkers] worker,
+  /// before or after they start.
   static void configure({int threads = 0}) {
+    if (threads < 0) return;
+    DecodeWorkers.configure(threads: threads);
     final native = _native;
-    if (native == null || threads < 0) return;
+    if (native == null) return;
     native.setThreads(threads);
   }
 
@@ -174,11 +198,40 @@ abstract final class RustImageDecoder {
     }
   }
 
+  /// Decodes [bytes] on a background isolate and returns the pixels.
+  ///
+  /// Same result as [decodeRgba], without the decode — or the buffer — ever
+  /// touching the calling isolate: the worker's buffer is moved here as
+  /// [TransferableTypedData]. This is the call UI code should make.
+  static Future<RgbaImage> decodeRgbaAsync(
+    Uint8List bytes, {
+    int? maxDimension,
+  }) => DecodeWorkers.decode(bytes, maxDimension: maxDimension);
+
+  /// [decode] with the decode on a background isolate; only the engine upload
+  /// runs on the calling isolate, and it is asynchronous anyway.
+  static Future<ui.Image> decodeAsync(
+    Uint8List bytes, {
+    int? maxDimension,
+  }) async {
+    RgbaImage image;
+    try {
+      image = await DecodeWorkers.decode(bytes, maxDimension: maxDimension);
+    } on ImageCodecException {
+      // Unsupported by this build, or no library at all: let the engine try.
+      return decodeWithFlutter(bytes, targetWidth: maxDimension);
+    }
+    return _upload(image.pixels, image.width, image.height);
+  }
+
   /// Decodes [bytes] into a [ui.Image] at most [maxDimension] on its longest
   /// side, falling back to Flutter's own codec when the library is
   /// unavailable or refuses the file.
+  ///
+  /// The decode runs on the calling isolate; on the UI isolate use
+  /// [decodeAsync] instead.
   static Future<ui.Image> decode(Uint8List bytes, {int? maxDimension}) async {
-    _Decoded decoded;
+    NativeDecode decoded;
     try {
       if (!load())
         return await decodeWithFlutter(bytes, targetWidth: maxDimension);
@@ -207,8 +260,8 @@ abstract final class RustImageDecoder {
     return frame.image;
   }
 
-  /// Decodes into native memory, released by [_Decoded.dispose].
-  static _Decoded _allocate(Uint8List bytes, int? maxDimension) {
+  /// Decodes into native memory, released by [NativeDecode.dispose].
+  static NativeDecode _allocate(Uint8List bytes, int? maxDimension) {
     final native = _require();
     final source = _source(bytes.length);
     final info = calloc<PliImageInfo>();
@@ -234,7 +287,7 @@ abstract final class RustImageDecoder {
       final decodedWidth = info.ref.width;
       final decodedHeight = info.ref.height;
       final pixels = target.asTypedList(decodedWidth * decodedHeight * 4);
-      return _Decoded(
+      return NativeDecode(
         pixels: pixels,
         width: decodedWidth,
         height: decodedHeight,

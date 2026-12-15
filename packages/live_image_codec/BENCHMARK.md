@@ -14,6 +14,7 @@ python3 benchmark/make_corpus.py       # 生成确定性的合成素材（不入
 (cd rust && cargo build --release)     # 只需要装 Rust；hook/build.dart 平时会自动编
 (cd rust && ./target/release/pli_bench ../benchmark/corpus --iters 11)   # Rust 侧
 flutter test benchmark/decode_benchmark.dart                            # 同进程对比 Skia
+flutter test benchmark/workers_benchmark.dart                          # 解码是否占住 UI isolate
 ```
 
 `tools/build_native.sh` 现在只用来做交叉编译或手工放置 `native/<os>-<arch>/` 产物；
@@ -68,6 +69,48 @@ SVG、JXL 与 AVIF、TIFF 一样不在上表：Skia 四个都不解，没有可�
 换成 `fast_image_resize` 之后单文件 41 轮：全尺寸 5.76 ms、缩到 720 px 7.06 ms，
 即 2.67× 收缩约 1.3 ms；这个差值和这台 2 核机的抖动同量级，收益测不出来，
 换掉的是手写内层循环和它的维护成本。
+
+### 解码在哪个 isolate
+
+`pli_decode_into` 是同步的：它返回时整张图已经在 buffer 里。所以 `decode` / `decodeRgba`
+会把调用它的 isolate 占满整段解码时间，放到 UI isolate 上就是掉帧。UI 侧应该用
+`decodeAsync` / `decodeRgbaAsync`，它们把解码交给 `DecodeWorkers` 的后台 isolate，
+像素用 `TransferableTypedData` **搬**回来，只上传那一步留在调用方：
+
+```dart
+final image = await RustImageDecoder.decodeAsync(bytes, maxDimension: 720);
+```
+
+`flutter test benchmark/workers_benchmark.dart`，同一进程，用一个 1 ms 定时器记录主
+isolate 的"最长无响应时长"（`stall`，直接就是掉帧的来源）：
+
+| 文件 | inline 总耗时 | inline stall | worker 总耗时 | worker stall | worker 期间 tick |
+| --- | --- | --- | --- | --- | --- |
+| anim_480x270.gif | 4.09 ms | 4.08 ms | 3.69 ms | 1.99 ms | 3 |
+| avatar_256x256.png | 1.07 ms | 1.07 ms | 0.96 ms | 0.96 ms | 0 |
+| cmyk_1600x1067.jpg | 109.77 ms | 109.77 ms | 78.15 ms | 5.29 ms | 70 |
+| cover_1280x720.jpg | 5.87 ms | 5.87 ms | 4.80 ms | 2.27 ms | 4 |
+| cover_1920x1080.jpg | 10.29 ms | 10.29 ms | 9.95 ms | 1.11 ms | 9 |
+| photo_1600x900.webp | 13.33 ms | 13.33 ms | 11.50 ms | 2.13 ms | 10 |
+| photo_1600x900_lossless.webp | 23.83 ms | 23.83 ms | 30.61 ms | 4.34 ms | 25 |
+| photo_3000x2000.jpg | 44.50 ms | 44.50 ms | 27.39 ms | 2.67 ms | 26 |
+| screenshot_1080x2400.png | 20.61 ms | 20.61 ms | 25.52 ms | 4.04 ms | 20 |
+
+`inline` 的 stall 永远等于整个解码（0 次 tick，一行也画不出来）；`worker` 的 stall 是
+1.0–5.3 ms，即一帧之内。总耗时基本同档，两处例外是无损 WebP 与 1080×2400 截图：
+它们的输出分别是 5.8 MB 和 10.4 MB，多出来的那几毫秒就是跨 isolate 的那一次像素拷贝。
+
+跨 isolate 送大块内存只有 `TransferableTypedData` 一条路，而它从 `fromList` 起就要
+一份副本，Rust 的 calloc buffer 没法直接"过继"给另一个 isolate 的 Dart 堆。所以每个
+像素搬一次，而且是在 worker 侧搬；UI 侧 `materialize()` 是移动，不再复制。worker 里
+因此不能调 `decodeRgba`（它自己还会往 Dart 堆拷一份），而是走内部的 `decodeToNative`、
+直接从未原生 buffer 建 `TransferableTypedData`：`photo_3000x2000.jpg` 这一次改动前后
+是 67.8 ms → 27.4 ms（两次测量，这台机器抖动大，差的主要是那 24 MB 的重复拷贝）。
+
+线程数是另一个旋钮：2 核上 rayon 默认把两个核都占满，接收结果的 isolate 会被挤到
+`photo_3000x2000` 上出现十几毫秒的 stall；`RustImageDecoder.configure(threads: n)`
+或基准里的 `LIVE_IMAGE_CODEC_THREADS=1` 可以给 UI 留一个核。这台 2 核机上两档差别被
+抖动盖住（stall 都在 2–8 ms），手机上核多，默认即可。
 
 ### SVG：没有“解码”，只有“栅格化”
 
