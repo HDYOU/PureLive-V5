@@ -161,6 +161,13 @@ fn native_dims(bytes: &[u8]) -> Result<(u32, u32), Error> {
 /// `width * height * 4` bytes, tightly packed, ready for
 /// `ui.decodeImageFromPixels`/`ui.ImageDescriptor.raw`.
 pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImageInfo, Error> {
+    // SVG answers both questions at once and has no EXIF orientation, so it
+    // takes the shortcut: one usvg parse per decode instead of one per call
+    // into this module.
+    #[cfg(feature = "svg")]
+    if svg::is_svg(bytes) {
+        return svg::decode(bytes, dst, max_dim);
+    }
     let orientation = orient::of(bytes);
     let (width, height) = probe(bytes)?;
     let (dw, dh) = fit(width, height, max_dim);
@@ -261,25 +268,6 @@ fn decode_to(
             });
         }
         jxl::decode_into(bytes, dst, dw, dh, native).map_err(Error::Decode)?;
-        return Ok(PliImageInfo {
-            width: dw,
-            height: dh,
-            stride: dw * 4,
-            format: FORMAT_RGBA8,
-        });
-    }
-    #[cfg(feature = "svg")]
-    if svg::is_svg(bytes) {
-        // SVG is rasterised at the target size, so there is no resample step
-        // and no intermediate pixmap: the caller's buffer is the canvas.
-        let needed = dw as usize * 4 * dh as usize;
-        if dst.len() < needed {
-            return Err(Error::TooSmall {
-                needed,
-                got: dst.len(),
-            });
-        }
-        svg::render_into(bytes, dst, dw, dh).map_err(Error::Decode)?;
         return Ok(PliImageInfo {
             width: dw,
             height: dh,

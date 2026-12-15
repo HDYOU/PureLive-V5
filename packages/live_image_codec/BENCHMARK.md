@@ -83,23 +83,52 @@ SVG 是唯一没有原生像素的格式，所以目标尺寸不是一次重采�
 也就是说封面/宫格那种 256 px 的位置上，一个站标 0.84 ms 就能出图，而且**不存在**
 “解满 512 再缩”的浪费——`resvg` 直接按 256 栅格化。Skia 完全不解 SVG，这一项是净增能力。
 
+### `rust` 那一列比 `rust native` 贵 1.2 ms 是贵在哪
+
+拆开量（512×512，`flutter test` 的 JIT 下，21 次取中位）：
+
+| 步骤 | 耗时 |
+| --- | --- |
+| `pli_decode_into`（复用目标 buffer） | 2.48 ms |
+| `pli_probe` + `pli_decode_into`（SVG 解析两遍） | 2.50 ms |
+| 分配 1 MB `Uint8List` 再 `setRange` 整块拷 | 1.42 ms |
+| 分配 1 MB `Uint8List` 再 `fromList` 整块拷 | 1.35 ms |
+| `RustImageDecoder.decodeRgba` | 3.73 ms |
+
+2.48 + 1.4 ≈ 3.73，也就是说这 1.2 ms **基本全是「新建一个 1 MB 的 Dart typed data
+并填满它」**，不是 FFI 往返、不是解码、也不是拷贝方式：`fromList` 与 `setRange`
+在这台机器上打平（memmove 本身只要 0.1 ms 量级）。`flutter test` 是 JIT + 小堆，
+每次新分配都要走分配器与 GC；AOT 下这一步应退化成一次纯 memcpy。所以这一项没有在
+Dart 侧继续做文章的空间——真要省掉它，只能把「像素放在调用方拥有的原生内存里、
+由调用方释放」做成另一套 API，代价是把 `dispose` 责任推给调用方。
+
+顺带做掉的两个改动（都是净减少工作，不改变输出）：
+
+- **SVG 只解析一次**：`decode` 路径原来要 `probe`（解析出尺寸）+ `render`（再解析一次），
+  现在 `decode_into` 对 SVG 短路，`parse → fit → render` 共用一棵 `usvg::Tree`。
+  在 889 B 的站标上看不出来（解析 0.02 ms 量级），但换成一个 85 KB、1200 条 path 的
+  SVG，单次解析就是 **1.37 ms**，而 256 px 整张解码是 11.37 ms——省一遍等于省 11%。
+- **输入 buffer 池化**：源文件字节不再每次 `calloc`/`free`，`decode`、`decodeRgba`
+  和公开的 `probe` 共用一块按最大值保留的缓冲，少一次每帧 malloc/free 与缺页。
+
 ### 对 flutter_svg：同尺寸出像素，谁快
 
 `flutter test benchmark/svg_benchmark.dart`，同一个 `logo_512x512.svg`，同一进程：
 
 - `rust native`：直接调 `pli_decode_into`，buffer 复用过，等于 usvg 解析 + tiny-skia 栅格化本身；
-- `rust`：`RustImageDecoder.decodeRgba`，多一次「拷进新的 `Uint8List`」；
+- `rust`：`RustImageDecoder.decodeRgba`，多一次「新建 1 MB `Uint8List` 并把像素填进去」；
 - `svg parse`：`vg.loadPicture`，vector_graphics 的整段编译（XML、CSS、变换烘焙），还没出像素；
 - `svg raster`：`picture.toImage(n, n)`，Skia 把 picture 画成位图；
 - `svg total`：解析 + 栅格化，即第一帧的代价。
 
 | 尺寸 | rust native | rust | rust image | svg parse | svg raster | svg total | total ÷ rust native |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 128×128 | 0.33 ms | 0.43 ms | 0.66 ms | 0.16 ms | 0.10 ms | 0.26 ms | 0.78 |
-| 256×256 | 0.83 ms | 1.13 ms | 1.35 ms | 0.15 ms | 0.69 ms | 0.84 ms | 1.00 |
-| 512×512 | 2.55 ms | 3.65 ms | 3.82 ms | 0.14 ms | 1.60 ms | 1.74 ms | 0.68 |
+| 128×128 | 0.31 ms | 0.40 ms | 0.78 ms | 0.12 ms | 0.06 ms | 0.19 ms | 0.60 |
+| 256×256 | 0.81 ms | 1.10 ms | 1.30 ms | 0.15 ms | 0.67 ms | 0.82 ms | 1.00 |
+| 512×512 | 2.48 ms | 3.60 ms | 3.78 ms | 0.15 ms | 1.87 ms | 2.02 ms | 0.81 |
 
-`svg raster` 在 512 上抖动很大（另一轮 1.57、2.40 都有）；128 与 256 两档重复三轮基本稳定。
+`svg raster` 在 512 上抖动很大（多轮之间 1.57、1.87、2.40 都出现过，`svg total` 随之在
+1.74–2.56 之间摆），所以 512 那一行只能看量级；128 与 256 两档重复多轮基本稳定。
 **结论：出同样一张位图，两边同档，flutter_svg 略占优**——128 与 512 两档它的总耗时
 分别是我们的 0.78× 和 0.68×，256 打平。差距的一部分在固定成本：它的编译只要 0.14–0.16 ms，
 我们的 usvg 解析也在同一量级，但 512 的 `svg raster` 一轮 1.60、另一轮 2.40，
@@ -241,7 +270,9 @@ Dart 侧 `@Native(assetId: ...)` 直接解析符号：
 - 4 分量 JPEG（CMYK/YCCK）仍走 `image`：libjpeg-turbo 的 CMYK→RGB 要过一遍内部
   staging，这里反而慢（约 89 ms 对 51 ms），而封面不会是 CMYK。
 - 每张图的 `ui.Image` 上传有且只有一次引擎拷贝，跨 FFI 的“真正零拷贝”在当前
-  Flutter 公开 API 下不可达；`decodeRgba` 会额外复制一份像素给调用方，需要零拷贝时用 `decode()`。
+  Flutter 公开 API 下不可达；`decodeRgba` 还要把像素复制成一个全新的 `Uint8List`
+  交给调用方（512×512 上约 1.2 ms，见下一节，其中大部分是分配本身而不是拷贝），
+  只想要画像、不想要像素时用 `decode()`。
 - 体积：`.so` 从 4.5 MiB（只有 `image`）→ 16 MiB（加 `av1oxide`，把 dav1d 的
   SSE2/AVX2/AVX-512/NEON 各档都编了进来）→ **21.1 MiB**（加 `zenjxl-decoder`）→
   **22.5 MiB**（加 `resvg` + `tiny-skia`）。三者都是可开关特性（`avif`、`jxl`、`svg`，默认开）：

@@ -78,6 +78,10 @@ abstract final class RustImageDecoder {
   /// fault in megabytes per picture.
   static Pointer<Uint8>? _pooled;
   static int _pooledLength = 0;
+
+  /// The encoded bytes of the last decode, kept for the same reason.
+  static Pointer<Uint8>? _pooledSource;
+  static int _pooledSourceLength = 0;
   static String? _libraryPath;
 
   /// The worker count of the Rust pool once loaded, else `null`.
@@ -119,6 +123,10 @@ abstract final class RustImageDecoder {
     _pooled = null;
     _pooledLength = 0;
     if (pooled != null) calloc.free(pooled);
+    final source = _pooledSource;
+    _pooledSource = null;
+    _pooledSourceLength = 0;
+    if (source != null) calloc.free(source);
   }
 
   /// Sets the worker count of the Rust pool (`0` leaves rayon's default).
@@ -135,7 +143,7 @@ abstract final class RustImageDecoder {
   /// produces.
   static (int, int) probe(Uint8List bytes) {
     final native = _require();
-    final source = calloc<Uint8>(bytes.length);
+    final source = _source(bytes.length);
     final info = calloc<PliImageInfo>();
     try {
       source.asTypedList(bytes.length).setAll(0, bytes);
@@ -143,9 +151,7 @@ abstract final class RustImageDecoder {
       if (code != 0) throw ImageCodecException(_error(native, code));
       return (info.ref.width, info.ref.height);
     } finally {
-      calloc
-        ..free(source)
-        ..free(info);
+      calloc.free(info);
     }
   }
 
@@ -156,6 +162,8 @@ abstract final class RustImageDecoder {
   static RgbaImage decodeRgba(Uint8List bytes, {int? maxDimension}) {
     final decoded = _allocate(bytes, maxDimension);
     try {
+      // Measured against `Uint8List(length)..setRange(...)`: no difference, so
+      // the cost is the 1 MB allocation itself, not the copy.
       return RgbaImage(
         pixels: Uint8List.fromList(decoded.pixels),
         width: decoded.width,
@@ -202,9 +210,8 @@ abstract final class RustImageDecoder {
   /// Decodes into native memory, released by [_Decoded.dispose].
   static _Decoded _allocate(Uint8List bytes, int? maxDimension) {
     final native = _require();
-    final source = calloc<Uint8>(bytes.length);
+    final source = _source(bytes.length);
     final info = calloc<PliImageInfo>();
-    var released = false;
     try {
       source.asTypedList(bytes.length).setAll(0, bytes);
       final probed = native.probe(source, bytes.length, info);
@@ -227,24 +234,29 @@ abstract final class RustImageDecoder {
       final decodedWidth = info.ref.width;
       final decodedHeight = info.ref.height;
       final pixels = target.asTypedList(decodedWidth * decodedHeight * 4);
-      released = true;
       return _Decoded(
         pixels: pixels,
         width: decodedWidth,
         height: decodedHeight,
-        onDispose: () {
-          calloc
-            ..free(source)
-            ..free(info);
-        },
+        onDispose: () => calloc.free(info),
       );
-    } finally {
-      if (!released) {
-        calloc
-          ..free(source)
-          ..free(info);
-      }
+    } on Object {
+      calloc.free(info);
+      rethrow;
     }
+  }
+
+  /// The shared input buffer: the encoded bytes are still copied in, but the
+  /// pages are already mapped, so a grid of covers does not page in megabytes
+  /// of source on every decode.
+  static Pointer<Uint8> _source(int size) {
+    final pooled = _pooledSource;
+    if (pooled != null && _pooledSourceLength >= size) return pooled;
+    if (pooled != null) calloc.free(pooled);
+    final grown = calloc<Uint8>(size);
+    _pooledSource = grown;
+    _pooledSourceLength = size;
+    return grown;
   }
 
   /// The shared output buffer, grown to [size] bytes once and reused.

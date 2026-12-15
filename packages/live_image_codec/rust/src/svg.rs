@@ -55,6 +55,10 @@ fn parse(bytes: &[u8]) -> Result<Tree, String> {
 /// The document's own size, the number of pixels it is defined at.
 pub(crate) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     let tree = parse(bytes)?;
+    size_of(&tree)
+}
+
+fn size_of(tree: &Tree) -> Result<(u32, u32), String> {
     let size = tree.size().to_int_size();
     if size.width() == 0 || size.height() == 0 {
         return Err("svg: zero-sized document".to_owned());
@@ -62,9 +66,34 @@ pub(crate) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     Ok((size.width(), size.height()))
 }
 
+/// Parses once and rasterises at the fitted size: the whole decode, with a
+/// single usvg parse rather than one per question asked about the document.
+pub(crate) fn decode(
+    bytes: &[u8],
+    dst: &mut [u8],
+    max_dim: u32,
+) -> Result<crate::PliImageInfo, crate::Error> {
+    let tree = parse(bytes).map_err(crate::Error::Decode)?;
+    let (sw, sh) = size_of(&tree).map_err(crate::Error::Decode)?;
+    let (dw, dh) = crate::fit(sw, sh, max_dim);
+    let needed = dw as usize * 4 * dh as usize;
+    if dst.len() < needed {
+        return Err(crate::Error::TooSmall {
+            needed,
+            got: dst.len(),
+        });
+    }
+    render(&tree, &mut dst[..needed], dw, dh).map_err(crate::Error::Decode)?;
+    Ok(crate::PliImageInfo {
+        width: dw,
+        height: dh,
+        stride: dw * 4,
+        format: crate::FORMAT_RGBA8,
+    })
+}
+
 /// Rasterises the document at exactly `dw × dh`, straight into `dst`.
-pub(crate) fn render_into(bytes: &[u8], dst: &mut [u8], dw: u32, dh: u32) -> Result<(), String> {
-    let tree = parse(bytes)?;
+fn render(tree: &Tree, dst: &mut [u8], dw: u32, dh: u32) -> Result<(), String> {
     let size = tree.size();
     let needed = dw as usize * 4 * dh as usize;
     if dst.len() < needed {
@@ -79,6 +108,6 @@ pub(crate) fn render_into(bytes: &[u8], dst: &mut [u8], dw: u32, dh: u32) -> Res
         dw as f32 / size.width().max(1.0),
         dh as f32 / size.height().max(1.0),
     );
-    resvg::render(&tree, transform, &mut pixmap);
+    resvg::render(tree, transform, &mut pixmap);
     Ok(())
 }
