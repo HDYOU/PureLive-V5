@@ -297,6 +297,7 @@ dependencies = [
  "fast_image_resize",
  "image",
  "libjpeg-turbo-rs",
+ "oxideav-bmp",
  "png",
  "rayon",
  "wpd",
@@ -377,6 +378,12 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "oxideav-bmp"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e9eec7895c4946c6d81816688f44588332f1673fb331254f444c6f81ad75553"
 
 [[package]]
 name = "parking_lot"

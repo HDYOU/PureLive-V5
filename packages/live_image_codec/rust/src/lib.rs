@@ -29,6 +29,7 @@ use image::ImageReader;
 
 #[cfg(feature = "avif")]
 mod avif;
+mod bmp;
 mod jpeg;
 mod orient;
 mod sample;
@@ -124,6 +125,9 @@ pub fn probe(bytes: &[u8]) -> Result<(u32, u32), Error> {
 fn native_dims(bytes: &[u8]) -> Result<(u32, u32), Error> {
     if jpeg::is_jpeg(bytes) {
         return jpeg::dimensions(bytes).map_err(Error::Decode);
+    }
+    if bmp::is_bmp(bytes) {
+        return bmp::dimensions(bytes).map_err(Error::Decode);
     }
     #[cfg(feature = "avif")]
     if avif::is_avif(bytes) {
@@ -231,6 +235,20 @@ fn decode_to(
             stride: dw * 4,
             format: FORMAT_RGBA8,
         });
+    }
+    if bmp::is_bmp(bytes) {
+        // BMP: `oxideav-bmp` decodes, the swizzle writes RGBA straight into
+        // `dst` (an uncompressed format, so this is the whole cost).
+        return match bmp::decode_into(bytes, dst, dw, dh, native) {
+            Ok(()) => Ok(PliImageInfo {
+                width: dw,
+                height: dh,
+                stride: dw * 4,
+                format: FORMAT_RGBA8,
+            }),
+            // An exotic BMP `oxideav-bmp` refuses still has a chance in `image`.
+            Err(_) => decode_with_image(bytes, dst, dw, dh, native),
+        };
     }
     if jpeg::is_jpeg(bytes) && jpeg::components(bytes) != Some(4) {
         // 4-component streams (CMYK/YCCK) stay on `image`: libjpeg-turbo stages
@@ -522,6 +540,24 @@ mod tests {
                 got: 16
             })
         ));
+    }
+
+    #[test]
+    fn decodes_bmp_through_oxideav() {
+        // testdata/tiny_8x4.bmp: 8x4 24 bpp, left half red, right half blue.
+        let bytes = include_bytes!("../testdata/tiny_8x4.bmp");
+        assert!(bmp::is_bmp(bytes));
+        assert_eq!(native_dims(bytes).unwrap(), (8, 4));
+        let mut out = vec![0u8; 8 * 4 * 4];
+        let info = decode_into(bytes, &mut out, 0).unwrap();
+        assert_eq!((info.width, info.height), (8, 4));
+        // Top-left is red, top-right is blue, and BGR arrived in RGB order.
+        assert_eq!(&out[..4], &[255, 0, 0, 255]);
+        assert_eq!(&out[7 * 4..7 * 4 + 4], &[0, 0, 255, 255]);
+        // Half size goes through the shared resizer.
+        let mut small = vec![0u8; 4 * 2 * 4];
+        let info = decode_into(bytes, &mut small, 4).unwrap();
+        assert_eq!((info.width, info.height), (4, 2));
     }
 
     #[test]

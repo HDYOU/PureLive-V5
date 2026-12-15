@@ -27,19 +27,19 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 | 文件 | 体积 | 尺寸 | 中位 | 最好 | MPix/s |
 | --- | --- | --- | --- | --- | --- |
-| anim_480x270.gif | 1.5 MiB | 480×270 | 0.91 ms | 0.89 ms | 142.1 |
-| avatar_256x256.png | 138 KiB | 256×256 | 0.49 ms | 0.47 ms | 134.9 |
-| cmyk_1600x1067.jpg | 2.9 MiB | 3000×2000 | 50.79 ms | 47.96 ms | 118.1 |
-| cover_1280x720.jpg | 141 KiB | 1280×720 | 2.31 ms | 2.29 ms | 398.4 |
-| cover_1920x1080.jpg | 365 KiB | 1920×1080 | 5.99 ms | 5.62 ms | 346.0 |
-| photo_1600x900.avif | 140 KiB | 1600×900 | 40.59 ms | 38.70 ms | 35.5 |
-| photo_1600x900.webp | 108 KiB | 1600×900 | 6.05 ms | 5.74 ms | 238.2 |
-| photo_1600x900_lossless.webp | 2.0 MiB | 1600×900 | 17.78 ms | 17.55 ms | 81.0 |
-| photo_3000x2000.jpg | 1.1 MiB | 3000×2000 | 17.49 ms | 17.18 ms | 343.0 |
-| photo_800x600.bmp | 1.4 MiB | 800×600 | 1.38 ms | 1.24 ms | 348.2 |
-| photo_800x600.tif | 1.5 MiB | 800×600 | 10.89 ms | 10.48 ms | 44.1 |
-| screenshot_1080x2400.png | 4.6 MiB | 1080×2400 | 14.51 ms | 13.57 ms | 178.7 |
-| **合计** | **15.9 MiB** | **23.1 MPix** | **169.2 ms** | | **136.3** |
+| anim_480x270.gif | 1.5 MiB | 480×270 | 0.91 ms | 0.86 ms | 142.8 |
+| avatar_256x256.png | 138 KiB | 256×256 | 0.46 ms | 0.45 ms | 141.8 |
+| cmyk_1600x1067.jpg | 2.9 MiB | 3000×2000 | 48.76 ms | 47.97 ms | 123.0 |
+| cover_1280x720.jpg | 141 KiB | 1280×720 | 2.33 ms | 2.32 ms | 395.6 |
+| cover_1920x1080.jpg | 365 KiB | 1920×1080 | 5.77 ms | 5.66 ms | 359.2 |
+| photo_1600x900.avif | 140 KiB | 1600×900 | 41.46 ms | 39.62 ms | 34.7 |
+| photo_1600x900.webp | 108 KiB | 1600×900 | 6.90 ms | 6.76 ms | 208.7 |
+| photo_1600x900_lossless.webp | 2.0 MiB | 1600×900 | 17.29 ms | 17.23 ms | 83.3 |
+| photo_3000x2000.jpg | 1.1 MiB | 3000×2000 | 17.59 ms | 17.30 ms | 341.1 |
+| photo_800x600.bmp | 1.4 MiB | 800×600 | 1.00 ms | 0.83 ms | 480.4 |
+| photo_800x600.tif | 1.5 MiB | 800×600 | 11.30 ms | 11.24 ms | 42.5 |
+| screenshot_1080x2400.png | 4.6 MiB | 1080×2400 | 16.74 ms | 14.70 ms | 154.8 |
+| **合计** | **15.9 MiB** | **23.1 MPix** | **170.5 ms** | | **135.3** |
 
 ## 同进程对比 Skia（`flutter test benchmark/decode_benchmark.dart`）
 
@@ -48,19 +48,19 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 | 文件 | rust decode | rust image | flutter | decode x | image x |
 | --- | --- | --- | --- | --- | --- |
-| anim_480x270.gif | 0.93 ms | 1.94 ms | 3.10 ms | 3.32 | 1.60 |
-| avatar_256x256.png | 0.59 ms | 3.29 ms | 4.72 ms | 7.96 | 1.44 |
-| cmyk_1600x1067.jpg | 49.51 ms | 76.07 ms | 87.71 ms | 1.77 | 1.15 |
-| cover_1280x720.jpg | 2.37 ms | 7.43 ms | 6.35 ms | 2.67 | 0.85 |
-| cover_1920x1080.jpg | 5.78 ms | 15.37 ms | 15.27 ms | 2.64 | 0.99 |
-| photo_1600x900.webp | 6.24 ms | 8.30 ms | 9.23 ms | 1.48 | 1.11 |
-| photo_1600x900_lossless.webp | 20.11 ms | 26.77 ms | 24.39 ms | 1.21 | 0.91 |
-| photo_3000x2000.jpg | 17.93 ms | 44.31 ms | 43.91 ms | 2.45 | 0.99 |
-| photo_800x600.bmp | 1.31 ms | 3.53 ms | 2.09 ms | 1.59 | 0.59 |
-| screenshot_1080x2400.png | 13.11 ms | 14.53 ms | 27.83 ms | 2.12 | 1.92 |
-| **合计** | **117.88 ms** | **201.54 ms** | **224.61 ms** | **1.91** | **1.11** |
+| anim_480x270.gif | 0.90 ms | 1.49 ms | 2.43 ms | 2.70 | 1.63 |
+| avatar_256x256.png | 0.48 ms | 0.95 ms | 1.53 ms | 3.18 | 1.61 |
+| cmyk_1600x1067.jpg | 52.14 ms | 70.97 ms | 86.13 ms | 1.65 | 1.21 |
+| cover_1280x720.jpg | 2.39 ms | 6.16 ms | 6.23 ms | 2.61 | 1.01 |
+| cover_1920x1080.jpg | 5.74 ms | 13.27 ms | 14.70 ms | 2.56 | 1.11 |
+| photo_1600x900.webp | 6.10 ms | 8.97 ms | 8.82 ms | 1.45 | 0.98 |
+| photo_1600x900_lossless.webp | 19.49 ms | 20.18 ms | 21.76 ms | 1.12 | 1.08 |
+| photo_3000x2000.jpg | 17.23 ms | 26.42 ms | 43.60 ms | 2.53 | 1.65 |
+| photo_800x600.bmp | 0.63 ms | 0.70 ms | 1.14 ms | 1.81 | 1.63 |
+| screenshot_1080x2400.png | 12.85 ms | 17.22 ms | 29.54 ms | 2.30 | 1.72 |
+| **合计** | **117.95 ms** | **166.33 ms** | **215.87 ms** | **1.83** | **1.30** |
 
-封面路径（1920×1080 → 720 px）：Rust 5.88 ms，Skia 6.54 ms（1.11×；另一轮是 7.42 对 6.85）。
+封面路径（1920×1080 → 720 px）：Rust 6.26 ms，Skia 6.55 ms（1.05×；此前的几轮在 1.05–1.11×）。
 换成 `fast_image_resize` 之后单文件 41 轮：全尺寸 5.76 ms、缩到 720 px 7.06 ms，
 即 2.67× 收缩约 1.3 ms；这个差值和这台 2 核机的抖动同量级，收益测不出来，
 换掉的是手写内层循环和它的维护成本。
@@ -73,7 +73,9 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 - **JPEG 现在是强项**：全尺寸 3000×2000 是 17.9 ms 对 43.9 ms（2.45×），
   1920×1080 是 5.78 ms 对 15.27 ms（2.64×）。靠的是 libjpeg-turbo-rs 的 SIMD
   解码，这一项以前是 0.66×。
-- **封面缩略图从 0.34× 变成 1.11×**：libjpeg-turbo 能按 1/2、3/8、1/4、1/8 做
+- **BMP 从垫底变成 1.81×**：`oxideav-bmp` 直接给 BGR/BGRA 行，三/四通道交换按行并行写进调用方 buffer，
+  不再像 `image` 那样先造一张 `RgbaImage` 再拷；`image x` 也从 0.59 到 1.63。
+- **封面缩略图从 0.34× 变成 1.05–1.11×**：libjpeg-turbo 能按 1/2、3/8、1/4、1/8 做
   reduced IDCT，1920×1080 的封面在 1/2 尺寸（960×540）就出图，剩下 960→720 的
   1.33× 收缩只是一次整数 box；以前是解满 1920×1080 再缩，白算 4 倍的 IDCT。
 - PNG 截图 2.12×、头像 7.96×、GIF 3.32×——PNG 与 GIF 仍走 `image` 的 `png`/`gif`，
@@ -86,9 +88,9 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 **Rust 更慢的地方（可解释、已知）**
 
-- BMP 两次跑分别是 0.35×、1.59×（Skia 那侧自己在 0.68–2.09 ms 之间跳）：
+- ~~BMP 两次跑分别是 0.35×、1.59×（Skia 那侧自己在 0.68–2.09 ms 之间跳）：
   BMP 无压缩，纯粹是搬内存 + 转 RGBA，两个实现都已贴着带宽，比值主要反映这台机器的抖动。
-  真要赢就自己写 24 位 BGR→RGBA 的 SIMD 直通，优先级低。
+  真要赢就自己写 24 位 BGR→RGBA 的 SIMD 直通，优先级低。~~ 已换成 `oxideav-bmp`，现在是 1.81×。
 - `rust image` 列普遍比 `rust decode` 多（封面 5.78 → 15.37 ms）：`ui.ImmutableBuffer.fromUint8List`
   必须把像素拷进引擎（Flutter 未公开“从 native 指针建 ImmutableBuffer”的接口），
   这份拷贝躲不掉。这里测到的 10 ms 是 `flutter test` 的 JIT 下 typed-data 拷贝；
@@ -101,26 +103,28 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 1. 只解码：`image` 关闭所有编码器特性，只开解码格式（JPEG、PNG、GIF、BMP、ICO、TIFF、
    TGA、DDS、HDR、EXR、PNM、QOI、farbfeld）。WebP 走 `wpd`，AVIF 走 `av1oxide`，
-   JPEG 走 `libjpeg-turbo-rs`，三者都只解码。
-2. JPEG 按目标尺寸选 DCT 缩放（1/2 … 1/8）：缩放后尺寸正好等于目标时直接写进调用方
+   JPEG 走 `libjpeg-turbo-rs`，BMP 走 `oxideav-bmp`，四者都只解码。
+2. BMP 走 `oxideav-bmp`，原生 BGR/BGRA 行直接洗牌进目标 buffer（4 像素一组），
+   调色板 / 16-bit 包格式才退回 `to_rgba8()` + 共享缩放器。
+3. JPEG 按目标尺寸选 DCT 缩放（1/2 … 1/8）：缩放后尺寸正好等于目标时直接写进调用方
    buffer，否则先写进线程本地复用 buffer，再 box 到目标。
-3. 一次成型：其它格式的解码结果**直接采样进调用方的 RGBA8 buffer**，不再先 `to_rgba8()`
+4. 一次成型：其它格式的解码结果**直接采样进调用方的 RGBA8 buffer**，不再先 `to_rgba8()`
    再拷贝；4000×3000 的图在 720 px 目标下不会先占 48 MB。
-4. 零中间态：RGBA8 源按行 `memcpy`（SSE2/AVX2）；RGB→RGBA 四像素一组写 4 字节；
+5. 零中间态：RGBA8 源按行 `memcpy`（SSE2/AVX2）；RGB→RGBA 四像素一组写 4 字节；
    灰度/灰度+alpha 各有专用行循环；16-bit 等稀有布局先 `to_rgba8()` 再走 RGBA 快路径。
-5. 并行：输出行彼此独立，`par_chunks_mut` 一行一个 rayon 任务；`wpd` 自带线程化解码，
+6. 并行：输出行彼此独立，`par_chunks_mut` 一行一个 rayon 任务；`wpd` 自带线程化解码，
    `av1oxide` 按 tile 并行（单 tile 流无效）。JPEG/PNG 的熵解码仍是单线程，
    能换的只有解码器本身——这次换 JPEG 就是这样把 2.45× 拿到的。
-6. 降采样交给 `fast_image_resize`（`Box` 卷积核，AVX2/SSE4.1/NEON 运行时选档），
+7. 降采样交给 `fast_image_resize`（`Box` 卷积核，AVX2/SSE4.1/NEON 运行时选档），
    直接 resize 进调用方 buffer：RGBA8 源零拷贝借用，其它布局先并行展开一次；
    stride 比 `width * 4` 宽时先缩进紧凑 buffer 再逐行交回。WebP 与 JPEG 仍优先
    在解码期缩放，能用 reduced IDCT / 解码器自己的缩放就不用再缩一遍。
-7. Dart 侧复用一块输出 buffer（`RustImageDecoder` 内部池），翻页时不再为每张图
+8. Dart 侧复用一块输出 buffer（`RustImageDecoder` 内部池），翻页时不再为每张图
    fault in 几十 MB 页；`decode()` 只做一次引擎上传。
-8. EXIF 方向：JPEG 的 `Orientation`（2-8）在解码后转正，`pli_probe` 报的是**转正后**的
+9. EXIF 方向：JPEG 的 `Orientation`（2-8）在解码后转正，`pli_probe` 报的是**转正后**的
    尺寸，所以调用方按 `probe` 分配 buffer 就是最终看到的画面；旋转编排按行并行，
    转正只在需要时占一块线程本地中转 buffer。
-9. 没做什么：没有手写 AVX2 intrinsics（行拷贝是 memcpy，通道展开交给 LLVM 自动向量化）。
+10. 没做什么：没有手写 AVX2 intrinsics（行拷贝是 memcpy，通道展开交给 LLVM 自动向量化）。
 
 ## 换解码器后的像素一致性
 
@@ -169,6 +173,8 @@ Dart 侧 `@Native(assetId: ...)` 直接解析符号：
   `cargo build --release --no-default-features` 把 AVIF 去掉，Dart 侧探到读不了就回退引擎解码。
 - `flutter test benchmark/decode_benchmark.dart` 里 AVIF 和 TIFF 会打印 skipped：
   Skia 不编 libavif，也不解 TIFF，这两行只有 Rust 一侧的数字。
+- BMP 的调色板（1/2/4/8 bpp）与 16-bit 5-5-5 / 5-6-5 布局还没有专用的行写入器，
+  会走 `to_rgba8()` 再缩；语料里只有 24 bpp，这条路径没被测过速度。
 - EXIF 方向目前只处理 JPEG（手机照片都是 JPEG；`wpd`/`av1oxide`/`image` 三条路径都不读 EXIF）。
   有方向的图会多占一块 `width × height × 4` 的线程本地中转 buffer，因为旋转不能原地做。
 - `@Native` 的 `assetId` 必须等于 `CodeAsset` 的 id（`package:<包名>/<name>`），

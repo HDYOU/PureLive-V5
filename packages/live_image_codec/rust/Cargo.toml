@@ -45,6 +45,7 @@ libjpeg-turbo-rs = { version = "0.10", default-features = false, features = ["st
 # libdav1d C ABI) stays off.
 av1oxide = { version = "0.6", default-features = false, features = ["std"], optional = true }
 fast_image_resize = { version = "6", default-features = false, features = ["std", "rayon", "only_u8x4"] }
+oxideav-bmp = { version = "0.1.8", default-features = false }
 
 [features]
 # AVIF costs a few MB of `.so` and covers a format covers rarely use, so it is
