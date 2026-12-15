@@ -256,6 +256,7 @@ final class _Parts {
           url: url,
           memCacheWidth: cacheWidth,
           deferWhileFlinging: true,
+          cacheKeySuffix: coverImageCacheKeySuffix,
           placeholder: (_) => coverPlaceholder(),
           error: (_) => coverPlaceholder(),
         );
