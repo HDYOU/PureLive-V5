@@ -77,7 +77,8 @@ void main() {
       final direct = await _Server.start();
       addTearDown(proxy.close);
       addTearDown(direct.close);
-      final service = imageFileService(SettingsProxyPolicy(store.settings), store.settings);
+      installImageProxySettings(store.settings);
+      final service = imageFileService(SettingsProxyPolicy(store.settings));
 
       await store.settings.setAll({
         Settings.enableAppProxy: true,
@@ -128,12 +129,23 @@ void main() {
     await expectLater(service.get('http://127.0.0.1:1/c.jpg'), throwsA(isA<HttpException>()));
   });
 
+  test('the download service asks the installed settings for the image CDN front', () async {
+    final store = await LiveStore.memory(cipher: FakeCipher());
+    addTearDown(store.close);
+    addTearDown(() => installImageProxySettings(null));
+    await store.settings.setAll({Settings.enableImageProxy: true, Settings.imageProxyGlobal: 'wsrv'});
+    installImageProxySettings(store.settings);
+    final service = imageFileService(const _NoProxy()) as IsolateImageFileService;
+    expect(service.urlFor!('https://i.example/a.jpg'), startsWith('https://wsrv.nl/?url='));
+    await store.settings.set(Settings.enableImageProxy, false);
+    expect(service.urlFor!('https://i.example/a.jpg'), 'https://i.example/a.jpg', reason: 'read for each picture');
+  });
+
   test("the cache follows 3.x's rules under a key of its own", () async {
     final store = await LiveStore.memory(cipher: FakeCipher());
     addTearDown(store.close);
     final config = appImageCacheConfig(
       const _NoProxy(),
-      store.settings,
       repo: NonStoringObjectProvider(),
       fileSystem: MemoryCacheSystem(),
     );
@@ -152,12 +164,8 @@ void main() {
     final previous = AppImageCache.manager;
     addTearDown(() => AppImageCache.manager = previous);
     var legacy = 0;
-    Config memory() => appImageCacheConfig(
-      const _NoProxy(),
-      store.settings,
-      repo: NonStoringObjectProvider(),
-      fileSystem: MemoryCacheSystem(),
-    );
+    Config memory() =>
+        appImageCacheConfig(const _NoProxy(), repo: NonStoringObjectProvider(), fileSystem: MemoryCacheSystem());
 
     AppImageCache.manager = null;
     final manager = AppImageCache.install(memory);
@@ -185,12 +193,7 @@ void main() {
     }))!;
     addTearDown(services.close);
     final manager = CacheManager(
-      appImageCacheConfig(
-        const _NoProxy(),
-        services.store.settings,
-        repo: NonStoringObjectProvider(),
-        fileSystem: MemoryCacheSystem(),
-      ),
+      appImageCacheConfig(const _NoProxy(), repo: NonStoringObjectProvider(), fileSystem: MemoryCacheSystem()),
     );
     AppImageCache.manager = manager;
     final strings = (await tester.runAsync(loadStrings))!;

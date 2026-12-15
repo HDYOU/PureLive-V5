@@ -22,6 +22,16 @@ const String appImageCacheKey = 'pureLiveImages';
 /// `IOFileSystem` layout).
 Directory appImageCacheFolder(Directory temporary) => Directory(p.join(temporary.path, appImageCacheKey));
 
+/// The store the image CDN front is read from; installed with the app's
+/// services ([installImageProxySettings]), like [AppImageCache.manager] a seam
+/// the app fills. Null fetches every picture's own address.
+SettingsStore? _imageProxySettings;
+
+/// Points the image CDN front at [settings] (the same store the proxy policy
+/// reads); null clears it. Call before [AppImageCache.install], whose factory
+/// builds the download service at once.
+void installImageProxySettings(SettingsStore? settings) => _imageProxySettings = settings;
+
 /// flutter_cache_manager's download service (3.x
 /// `CustomImageCacheManager._createManager`): on an isolate of its own
 /// (R01.3), through the app proxy of [proxy]; idle connections close after
@@ -29,26 +39,23 @@ Directory appImageCacheFolder(Directory temporary) => Directory(p.join(temporary
 /// (`urlFor`), so a picture keeps its own address as cache key, request
 /// identity and widget URL. The directive is [ProxyRoute.directive] as is:
 /// Android resolves anything else in it as a host name.
-FileService imageFileService(ProxyPolicy proxy, SettingsStore settings) => IsolateImageFileService(
+FileService imageFileService(ProxyPolicy proxy) => IsolateImageFileService(
   directiveFor: (url) => proxy.routeFor(imageProxySite, url).directive,
-  // The user's image CDN front, read for each picture so a changed setting
-  // applies to the next one; the disk key stays the picture's own address.
-  urlFor: (url) => imageProxyUrl(settings, url),
+  // Read for each picture, so a changed setting applies to the next one; the
+  // disk key stays on the picture's own address.
+  urlFor: (url) => switch (_imageProxySettings) {
+    final settings? => imageProxyUrl(settings, url),
+    null => url,
+  },
 );
 
 /// The image cache's rules (3.x): 30 minutes before a file is asked for
-/// again, at most 320 files, downloads through [proxy] and the image CDN
-/// front of [settings]. [repo] and [fileSystem] replace the on-disk ones in
-/// tests.
-Config appImageCacheConfig(
-  ProxyPolicy proxy,
-  SettingsStore settings, {
-  CacheInfoRepository? repo,
-  FileSystem? fileSystem,
-}) {
+/// again, at most 320 files, downloads through [proxy]. [repo] and
+/// [fileSystem] replace the on-disk ones in tests.
+Config appImageCacheConfig(ProxyPolicy proxy, {CacheInfoRepository? repo, FileSystem? fileSystem}) {
   const stalePeriod = Duration(minutes: 30);
   const maxNrOfCacheObjects = 320;
-  final fileService = imageFileService(proxy, settings);
+  final fileService = imageFileService(proxy);
   if (repo == null || fileSystem == null) {
     return Config(
       appImageCacheKey,
