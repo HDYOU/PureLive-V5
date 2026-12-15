@@ -74,7 +74,8 @@ final String _offlineRoomData = _liveRoomData.replaceFirst('"isOnline":true', '"
 const _chatData = r'''
 {"status":"success","result":{"miniProfile":{"header":{"text":"anna-1","gender":"female"},
  "tags":{"isAvailable":true,"header":"Interests:","tags":[
-  {"link":{"url":"/female/tags/dancing","text":"dancing"}},
+  {"link":{"url":"/female/tags/dancing","text":"dancing"},
+   "icon":{"componentType":"image","src":"https://i.bgicdn.com/images/tags/default/dancing/{size}/2x/img.{ext}"}},
   {"link":{"url":"/female/tags/big tits","text":"big tits"}},
   {"link":{"url":"/female/tags/dancing","text":"dancing"}}]}}}}
 ''';
@@ -275,6 +276,9 @@ void main() {
       expect(area.areaType, 'tag');
       expect(area.areaId, 'female/dancing');
       expect(area.areaName, 'dancing');
+      // The tag carries the site's icon template, and [RoyalApi.tag] fills
+      // its size and extension in; a room's own area keeps no picture.
+      expect(RoyalApi.tag(jsonDecode(_chatData))?.icon, 'https://i.bgicdn.com/images/tags/default/dancing/16/2x/img.webp');
     });
 
     test("a tag lists its own rooms from the site's listing", () async {
@@ -438,6 +442,19 @@ void main() {
         _FakeHttp({'/tools/listing_v3.php': '{"status":"success","models":[],"total_count":0}'}),
       ).getCategories(1, 30);
       expect(bare.first.children.firstWhere((area) => area.areaId == 'asian').areaPic, isEmpty);
+
+      // An interest the site gives an icon gets that icon instead, its size
+      // and extension filled in (the site spells it with underscores).
+      final icons = await RoyalSite(
+        _FakeHttp({
+          'https://i.bgicdn.com/images/tags/default/big_tits/16/2x/img.webp': '',
+          '/tools/listing_v3.php': _tagListing,
+        }),
+      ).getCategories(1, 30);
+      expect(
+        icons.first.children.firstWhere((area) => area.areaId == 'big-tits').areaPic,
+        'https://i.bgicdn.com/images/tags/default/big_tits/16/2x/img.webp',
+      );
     });
   });
 }
