@@ -72,13 +72,20 @@ final class ImageDownloadRequest {
     required Map<String, String> headers,
     required this.directive,
     required this.maxBytes,
-  }) : headers = Map.unmodifiable(headers),
+    String? source,
+  }) : source = source ?? url,
+       headers = Map.unmodifiable(headers),
        _headersIdentity = jsonEncode([
          for (final key in headers.keys.toList()..sort()) [key, headers[key]],
        ]);
 
-  /// Complete source address.
+  /// The address the UI and the disk cache know this picture by.
   final String url;
+
+  /// The address the bytes are fetched from: [url] itself, or the picture CDN
+  /// front the user chose. Identity, coalescing and the disk key stay on [url],
+  /// so a rewritten picture is still one request and one cached file.
+  final String source;
 
   /// Existing disk-cache identity.
   final String canonicalKey;
