@@ -275,7 +275,7 @@ Dart 侧 `@Native(assetId: ...)` 直接解析符号：
   只想要画像、不想要像素时用 `decode()`。
 - 体积：`.so` 从 4.5 MiB（只有 `image`）→ 16 MiB（加 `av1oxide`，把 dav1d 的
   SSE2/AVX2/AVX-512/NEON 各档都编了进来）→ **21.1 MiB**（加 `zenjxl-decoder`）→
-  **22.5 MiB**（加 `resvg` + `tiny-skia`）。三者都是可开关特性（`avif`、`jxl`、`svg`，默认开）：
+  **22.6 MiB**（加 `resvg` + `tiny-skia`，再算上 `image` 的 `rayon` 特性约 35 KiB）。三者都是可开关特性（`avif`、`jxl`、`svg`，默认开）：
   `cargo build --release --no-default-features` 把它们一起去掉，Dart 侧探到读不了就回退引擎解码。
 - `flutter test benchmark/decode_benchmark.dart` 里 JXL、AVIF 和 TIFF 会打印 skipped：
   Skia 不编 libjxl、libavif，也不解 TIFF，这三行只有 Rust 一侧的数字。

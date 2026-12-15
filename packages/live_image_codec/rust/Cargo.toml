@@ -13,8 +13,9 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 # Decoding only: every format `image` can read is on, its encoders are not
-# compiled in. `rayon` is the crate's own parallel filter feature and is used
-# by our resampling as well.
+# compiled in. Its `rayon` feature only reaches `imageops`, which this crate
+# does not call (resampling is `fast_image_resize`), so it is here so the
+# fallback path can grow parallel ops without another Cargo edit.
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
     "png",
@@ -30,6 +31,11 @@ image = { version = "0.25", default-features = false, features = [
     "pnm",
     "qoi",
     "ff",
+    # Makes `image`'s row-wise ops (`imageops` resize/blur, some
+    # `DynamicImage` bulk conversions) rayon-parallel. Nothing in this crate
+    # calls them today -- decoders are sequential, resampling is
+    # `fast_image_resize` -- so it changes no number, only availability.
+    "rayon",
 ] }
 rayon = "1.10"
 # WebP: a pure-Rust decoder with portable SIMD that decodes straight into the
