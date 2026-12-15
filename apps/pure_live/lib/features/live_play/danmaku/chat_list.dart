@@ -25,6 +25,7 @@ import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/danmaku/chat_list_settings.dart';
 import 'package:pure_live/shared/danmaku/emotes.dart';
+import 'package:pure_live/shared/danmaku/royal_emote_lookup.dart';
 import 'package:pure_live/shared/danmaku/user_marks.dart';
 import 'package:pure_live/shared/images.dart';
 import 'package:pure_live/shared/rooms/platform_texts.dart';
@@ -190,8 +191,19 @@ class _ChatListState extends ConsumerState<ChatList> {
     }
   }
 
+  /// A code the site resolved by name (`:neznost`): the lines that showed its
+  /// text are made again, so the picture takes its place.
+  void _onEmoteResolved() {
+    if (!mounted) return;
+    for (final line in _shown.value) {
+      _views[line] = null;
+    }
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    RoyalEmoteLookup.revision.removeListener(_onEmoteResolved);
     _flush?.cancel();
     _detach(widget.controller);
     _scroll.dispose();
@@ -220,6 +232,8 @@ class _ChatListState extends ConsumerState<ChatList> {
       _removals = controller.chat.removals;
       _unseen.value = 0;
     }
+    RoyalEmoteLookup.revision.removeListener(_onEmoteResolved);
+    RoyalEmoteLookup.revision.addListener(_onEmoteResolved);
     _facts = _RoomFacts.of(controller);
     // The platform's bundled emoticons (M13.16), read once per platform.
     final library = ref.read(emoteLibraryProvider);

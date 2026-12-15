@@ -43,6 +43,7 @@ export 'src/sites/pandalive.dart';
 export 'src/sites/picarto.dart';
 export 'src/sites/seventeenlive.dart';
 export 'src/sites/royal.dart';
+export 'src/sites/royal_emotes.dart';
 export 'src/sites/showroom.dart';
 export 'src/sites/sixroom.dart';
 export 'src/sites/soop.dart';

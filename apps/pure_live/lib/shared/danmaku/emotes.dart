@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:live_core/live_core.dart';
 import 'package:live_danmaku/live_danmaku.dart';
 import 'package:live_ui/live_ui.dart';
+import 'package:pure_live/shared/danmaku/royal_emote_lookup.dart';
 
 /// One emoticon of a bundled list: its picture in the app
 /// (`assets/emo/images/<platform>/<file>`, empty without one) and the
@@ -17,24 +18,38 @@ typedef BundledEmote = ({String asset, String url});
 /// code a message writes (`[笑哭]`, Huya's `/{dx` too) → its picture.
 @immutable
 final class EmoteTable {
-  const new _(this.codes, this._others, this._pattern);
+  const new _(this.codes, this._others, this._pattern, {this.platform = '', this.boundary = false});
 
   /// A table of [codes].
-  factory of(Map<String, BundledEmote> codes) {
+  factory of(Map<String, BundledEmote> codes, {String platform = '', bool boundary = false}) {
     final others = [
       for (final code in codes.keys)
         if (!_bracket.hasMatch(code) || _bracket.firstMatch(code)!.group(0) != code) code,
     ]..sort((a, b) => b.length.compareTo(a.length));
-    final pattern = others.isEmpty ? null : others.map(RegExp.escape).join('|');
+    // A code that is a word (ROYAL's `:hi`, `:0`) matches only when it ends
+    // there, so a clock's `12:05` is not a `:0` emoticon.
+    final pattern = others.isEmpty
+        ? null
+        : others.map((code) => '${RegExp.escape(code)}${boundary ? '(?![A-Za-z0-9_])' : ''}').join('|');
     return EmoteTable._(
       Map.unmodifiable(codes),
       pattern,
       codes.isEmpty ? null : RegExp([_bracket.pattern, ?pattern].join('|')),
+      platform: platform,
+      boundary: boundary,
     );
   }
 
   /// No codes.
   static const EmoteTable empty = EmoteTable._({}, null, null);
+
+  /// The platform the table belongs to, empty when it is none: ROYAL's codes
+  /// beyond the built-in ones are resolved by name as they are seen.
+  final String platform;
+
+  /// Whether a code matches only where the word ends (no letter or digit
+  /// after it), as the sites that write `:hi` mean it.
+  final bool boundary;
 
   /// The codes and their pictures.
   final Map<String, BundledEmote> codes;
@@ -71,6 +86,7 @@ final class EmoteLibrary {
     SiteIds.kuaishou,
     SiteIds.soop,
     SiteIds.xiaohongshu,
+    SiteIds.royal,
   };
 
   /// [platform]'s table once loaded, else empty.
@@ -86,6 +102,14 @@ final class EmoteLibrary {
 
   Future<EmoteTable> _read(String platform) async {
     var table = EmoteTable.empty;
+    if (platform == SiteIds.royal) {
+      // ROYAL's emoticons are the site's own table, not a bundled list, and
+      // its codes are words: `:hi`, `:0`, `:big_130`.
+      return _tables[platform] = EmoteTable.of({
+        for (final entry in royalEmotes.entries)
+          entry.key: (asset: '', url: '$royalSmilesBase${entry.value}'),
+      }, platform: platform, boundary: true);
+    }
     try {
       final emojis = DanmakuEmoji.parseList(await _bundle.loadString(danmakuEmojiListAsset(platform)), platform);
       final codes = <String, BundledEmote>{};
@@ -166,7 +190,7 @@ class _EmoteTableBuilderState extends ConsumerState<EmoteTableBuilder> {
 
 /// Each message's pieces with the table they were made with: the chat list
 /// and the flying layer get the same message and share one parse (B09 c7).
-final Expando<(EmoteTable, List<ChatSegment>)> _parsed = Expando('chat segments');
+final Expando<(EmoteTable, int, List<ChatSegment>)> _parsed = Expando('chat segments');
 
 /// The pieces of [message] for `EmoteText` (M13.16, UPGRADES B-12, B-13):
 /// the codes the message names ([LiveMessage.emotes]: CHZZK, YouTube,
@@ -178,15 +202,24 @@ final Expando<(EmoteTable, List<ChatSegment>)> _parsed = Expando('chat segments'
 /// Parsed once per message and table (B09 c7: the chat list and the flying
 /// danmaku each parsed it); the list is shared and cannot be changed.
 List<ChatSegment> chatSegments(LiveMessage message, [EmoteTable table = EmoteTable.empty]) {
-  if (_parsed[message] case (final of, final segments) when identical(of, table)) return segments;
+  final revision = RoyalEmoteLookup.revision.value;
+  if (_parsed[message] case (final of, final seen, final segments)
+      when identical(of, table) && seen == revision) {
+    return segments;
+  }
   final segments = List<ChatSegment>.unmodifiable(_parse(message, table));
-  _parsed[message] = (table, segments);
+  _parsed[message] = (table, revision, segments);
   return segments;
 }
 
 List<ChatSegment> _parse(LiveMessage message, EmoteTable table) {
   final text = message.message;
   final named = {
+    // A code whose picture the site resolves by name (ROYAL's uploaded ones)
+    // is already an emote; the rest are asked for as they are seen.
+    ...?(table.platform == SiteIds.royal
+        ? RoyalEmoteLookup.resolveIn(text, table.codes)
+        : null),
     for (final emote in message.emotes)
       if (emote.code.isNotEmpty) emote.code: emote.url,
   };
