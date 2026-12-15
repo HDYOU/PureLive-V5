@@ -11,6 +11,9 @@ void main() {
     expect(siteFromImageUrl('https://huyatt-cdn.huya.com/xxx.jpg'), 'huya');
     expect(siteFromImageUrl('https://p16-sign.douyin.com/img/x.jpg'), 'douyin');
     expect(siteFromImageUrl('https://xhscdn.com/img.jpg'), 'xiaohongshu');
+    expect(siteFromImageUrl('https://i.bgicdn.com/royal/cover.jpg'), 'royal');
+    expect(siteFromImageUrl('https://img.strpst.com/thumbs/1700000000/1_webp'), 'stripchat');
+    expect(siteFromImageUrl('https://img.doppiocdn.live/thumbs/1700000000/1_webp'), 'stripchat');
     expect(siteFromImageUrl('https://example.com/img.jpg'), isNull, reason: 'unrecognised host');
     expect(siteFromImageUrl('not a url'), isNull, reason: 'unparseable');
   });
