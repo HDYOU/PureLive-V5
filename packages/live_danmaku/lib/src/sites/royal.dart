@@ -37,7 +37,7 @@ final class RoyalChatSession {
 @immutable
 final class RoyalDanmakuFrame {
   /// Creates a frame.
-  const new({this.messages = const [], this.joined = false});
+  const new({this.messages = const [], this.joined = false, this.codes = const {}});
 
   /// Messages in wire order (a `ChatModule.connect` answer carries the
   /// room's history here).
@@ -46,6 +46,12 @@ final class RoyalDanmakuFrame {
   /// The frame answered `joinRoom`; the chat is joined and
   /// `ChatModule.connect` follows.
   final bool joined;
+
+  /// The emoticon codes of the lines that the site's own table does not
+  /// cover (`:neznost`, `:open_dk`: pictures its users uploaded), which the
+  /// site resolves by name. The connection asks for them and reads the frame
+  /// again with the answers.
+  final Set<String> codes;
 
   /// Whether the frame carried nothing at all.
   bool get isEmpty => messages.isEmpty && !joined;
@@ -103,6 +109,19 @@ abstract final class RoyalDanmakuProtocol {
   /// The form body of the room data request; `args[]` repeats, so it cannot
   /// be a map.
   static String roomDataBody(String slug) => RoyalApi.roomDataBody(slug);
+
+  /// The address that answers the picture of [code]: the site's own smile
+  /// search, which its chat panel calls for the codes a user uploaded
+  /// (`:neznost`, `:open_dk`) — those are not in its built-in table.
+  static Uri emoteUrl(String code) => RoyalApi.emoteUrl(code);
+
+  /// Headers of the smile search: an XHR of a desktop browser.
+  static Map<String, String> get emoteHeaders => RoyalApi.emoteHeaders;
+
+  /// The picture of [code] out of the smile search's answer: the entry whose
+  /// `sh` is exactly [code] (the search matches on a prefix, so `:open_dk`
+  /// also answers `:open_dk11`), its `ur` on the picture host.
+  static String? emotePicture(String code, Object? body) => RoyalApi.emotePicture(code, body);
 
   /// The session of [body], or null when the answer is not a success with a
   /// key and a guest name.
@@ -189,15 +208,41 @@ abstract final class RoyalDanmakuProtocol {
   /// does (`:0` in `12:05` stays text), so the pattern ends every code with
   /// `\b`; the alternation is longest-first so `:big_130` is not read as
   /// `:big_13` followed by `0`.
-  static List<LiveEmote> emotes(String text) {
+  static List<LiveEmote> emotes(String text, [Map<String, String> resolved = const {}]) {
     if (text.isEmpty || !text.contains(':')) return const [];
     final seen = <String>{};
     return [
       for (final match in _emotePattern.allMatches(text))
         if (seen.add(match.group(0)!))
           LiveEmote(code: match.group(0)!, url: royalSmilesBase + royalEmotes[match.group(0)!]!),
+      // The codes the site answered by name carry their picture already.
+      for (final MapEntry(key: code, value: url) in resolved.entries)
+        if (seen.add(code) && _codeIn(text, code)) LiveEmote(code: code, url: url),
     ];
   }
+
+  /// Whether [text] writes [code] on a word boundary.
+  static bool _codeIn(String text, String code) =>
+      RegExp('${RegExp.escape(code)}(?![A-Za-z0-9_])').hasMatch(text);
+
+  /// The emoticon codes of [text] that the site's table does not cover, so
+  /// they are asked for by name (`:neznost`, `:open_dk`). A code ends on a
+  /// word boundary, the way the web client reads it.
+  static Set<String> openCodes(String text) {
+    if (text.isEmpty || !text.contains(':')) return const {};
+    final codes = <String>{};
+    for (final match in _codePattern.allMatches(text)) {
+      final code = match.group(0);
+      // A name holds a letter: `12:05` is a clock, not a code.
+      if (code != null && _letter.hasMatch(code) && !royalEmotes.containsKey(code)) codes.add(code);
+    }
+    return codes;
+  }
+
+  static final RegExp _letter = RegExp('[A-Za-z]');
+
+  /// The pattern of a code as a chat line writes it.
+  static final RegExp _codePattern = RegExp(r':[A-Za-z0-9_\-]{2,24}(?![A-Za-z0-9_])');
 
   static final RegExp _emotePattern = RegExp(
     [
@@ -207,8 +252,10 @@ abstract final class RoyalDanmakuProtocol {
     ].join('|'),
   );
 
-  /// Reads one text frame; an unreadable frame carries nothing.
-  static RoyalDanmakuFrame decode(String text) {
+  /// Reads one text frame; an unreadable frame carries nothing. [resolved]
+  /// holds the pictures the site answered for the codes of this frame, so a
+  /// second read of it carries them.
+  static RoyalDanmakuFrame decode(String text, {Map<String, String> resolved = const {}}) {
     final Object? body;
     try {
       body = jsonDecode(text);
@@ -224,10 +271,10 @@ abstract final class RoyalDanmakuProtocol {
       final viewers = joined ? null : RoyalDanmakuProtocol.viewers(reply);
       if (viewers != null) return RoyalDanmakuFrame(messages: [RoyalDanmakuProtocol.audience(viewers)]);
       final history = reply['history'];
-      return RoyalDanmakuFrame(
-        joined: joined,
-        messages: history is List ? [for (final entry in history) ?_chat(entry)] : const [],
-      );
+      final messages = history is List
+          ? [for (final entry in history) ?_chat(entry, resolved: resolved)]
+          : const <LiveMessage>[];
+      return RoyalDanmakuFrame(joined: joined, messages: messages, codes: _codesOf(messages, resolved));
     }
     final type = _text(body['type']);
     if (!type.startsWith('ServerMessageEvent:')) return const RoyalDanmakuFrame();
@@ -235,17 +282,30 @@ abstract final class RoyalDanmakuProtocol {
     if (payload is! Map<String, Object?>) return const RoyalDanmakuFrame();
     final sentAt = _time(body['ts']);
     return switch (type.substring('ServerMessageEvent:'.length)) {
-      'CHAT_INCOMING_MESSAGE' => RoyalDanmakuFrame(messages: [?_chat(payload, sentAt: sentAt)]),
+      'CHAT_INCOMING_MESSAGE' => _frame([?_chat(payload, sentAt: sentAt, resolved: resolved)], resolved),
       'INCOMING_TIP' => RoyalDanmakuFrame(messages: [?_tip(payload, sentAt: sentAt)]),
-      'INCOMING_NOTICE' => RoyalDanmakuFrame(messages: [?_notice(payload, sentAt: sentAt)]),
+      'INCOMING_NOTICE' => _frame([?_notice(payload, sentAt: sentAt, resolved: resolved)], resolved),
       'COUNTDOWN_GOAL_UPDATE' => RoyalDanmakuFrame(messages: _goals(payload, sentAt: sentAt)),
       'MODEL_OF_HOUR_WINNER' => RoyalDanmakuFrame(messages: [?_winner(payload, sentAt: sentAt)]),
       _ => const RoyalDanmakuFrame(),
     };
   }
 
+  /// A frame of [messages] and the codes its lines ask the site for.
+  static RoyalDanmakuFrame _frame(List<LiveMessage> messages, Map<String, String> resolved) =>
+      RoyalDanmakuFrame(messages: messages, codes: _codesOf(messages, resolved));
+
+  /// The codes of [messages] the site's own table does not cover, asked for
+  /// once (the ones [resolved] already answered are not).
+  static Set<String> _codesOf(List<LiveMessage> messages, Map<String, String> resolved) => {
+    for (final message in messages)
+      if (message.type == LiveMessageType.chat || message.type == LiveMessageType.notice)
+        for (final code in openCodes(message.message))
+          if (!resolved.containsKey(code)) code,
+  };
+
   /// A chat line (a push's body or one entry of a history).
-  static LiveMessage? _chat(Object? value, {DateTime? sentAt}) {
+  static LiveMessage? _chat(Object? value, {DateTime? sentAt, Map<String, String> resolved = const {}}) {
     if (value is! Map) return null;
     final author = value['author'];
     final user = _user(author is Map<String, Object?> ? author : const {});
@@ -264,7 +324,7 @@ abstract final class RoyalDanmakuProtocol {
       userLevel: user.level,
       userLevelValue: user.levelValue,
       fansName: user.fansName,
-      emotes: emotes(text),
+      emotes: emotes(text, resolved),
     );
   }
 
@@ -308,7 +368,7 @@ abstract final class RoyalDanmakuProtocol {
   /// What the app leaves out is what the web leaves out of the lines: the
   /// notices that only announce people (`cb:activity`: a follower, a friend),
   /// machine events with no line of their own, and the newsletter's markup.
-  static LiveMessage? _notice(Map<String, Object?> body, {DateTime? sentAt}) {
+  static LiveMessage? _notice(Map<String, Object?> body, {DateTime? sentAt, Map<String, String> resolved = const {}}) {
     final raw = _text(body['message']);
     final text = _html(raw.startsWith('{') ? _machine(raw) : raw).trim();
     if (text.isEmpty) return null;
@@ -318,7 +378,7 @@ abstract final class RoyalDanmakuProtocol {
       message: text,
       sentAt: sentAt,
       color: LiveMessageColor.white,
-      emotes: emotes(text),
+      emotes: emotes(text, resolved),
     );
   }
 
@@ -481,6 +541,21 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
   _Chat? _chat;
   int _nextId = _connectId + 1;
 
+  /// The pictures the site answered for chat codes, by code, for the run.
+  final Map<String, String> _pictures = {};
+
+  /// The codes that answered no picture, so they are not asked again.
+  final Set<String> _missingCodes = {};
+
+  /// Frames wait their turn here, so a held line keeps its place.
+  Future<void> _queue = Future<void>.value();
+
+  /// How many codes of one line are asked for (a line writes few).
+  static const int codesPerLine = 6;
+
+  /// Longest wait for one picture.
+  static const Duration pictureTimeout = Duration(seconds: 5);
+
   static DanmakuSocketTarget _target() =>
       DanmakuSocketTarget(endpoints: RoyalDanmakuProtocol.endpoints, headers: RoyalDanmakuProtocol.handshakeHeaders);
 
@@ -563,6 +638,19 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
     };
     if (text == null) return;
     final frame = RoyalDanmakuProtocol.decode(text);
+    if (frame.codes.isEmpty) {
+      _emit(session, frame);
+      return;
+    }
+    // The site answers a user's own picture by name; the line waits for that
+    // answer, so the chat draws the picture from its first frame, the way
+    // bilibili's lines carry theirs. A code the site cannot answer stays text.
+    _queue = _queue.then((_) => _resolve(session, chat, text, frame)).catchError((Object _) {});
+  }
+
+  /// Sends [frame]'s messages on, and joins the chat when it confirmed the
+  /// join.
+  void _emit(DanmakuSocketSession session, RoyalDanmakuFrame frame) {
     frame.messages.forEach(session.message);
     if (!frame.joined) return;
     session
@@ -570,6 +658,42 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
       ..send(RoyalDanmakuProtocol.connect(_connectId))
       // The viewer count comes from the user list, not from a push.
       ..send(RoyalDanmakuProtocol.userList(_nextId++));
+  }
+
+  /// Asks the site for the pictures of [frame]'s codes, then reads the frame
+  /// once more with them and sends it on.
+  Future<void> _resolve(DanmakuSocketSession session, _Chat chat, String text, RoyalDanmakuFrame frame) async {
+    await Future.wait([
+      for (final code in frame.codes.take(codesPerLine))
+        if (!_pictures.containsKey(code) && !_missingCodes.contains(code)) _ask(chat, code),
+    ]);
+    if (!chat.run.isActive) return;
+    _emit(session, RoyalDanmakuProtocol.decode(text, resolved: _pictures));
+  }
+
+  /// Asks the site for [code]'s picture: its smile search, read as the picture
+  /// host's address, kept for the run (a code it cannot answer is remembered
+  /// too, so a busy chat asks once).
+  Future<void> _ask(_Chat chat, String code) async {
+    try {
+      final response = await _http.send(
+        LiveRequest(
+          site: SiteIds.royal,
+          url: RoyalDanmakuProtocol.emoteUrl(code),
+          headers: RoyalDanmakuProtocol.emoteHeaders,
+          timeout: pictureTimeout,
+          cancel: chat.cancel,
+        ),
+      );
+      final picture = response.status == 200 ? RoyalDanmakuProtocol.emotePicture(code, response.text) : null;
+      if (picture == null) {
+        _missingCodes.add(code);
+        return;
+      }
+      _pictures[code] = picture;
+    } on Object {
+      _missingCodes.add(code);
+    }
   }
 
   /// Every keep-alive also refreshes the viewer count: the server pushes no
@@ -592,6 +716,8 @@ final class RoyalDanmakuConnection extends DanmakuSocketConnection<RoyalDanmakuA
   @protected
   Future<void> stop() async {
     _chat = null;
+    _pictures.clear();
+    _missingCodes.clear();
     await super.stop();
   }
 }

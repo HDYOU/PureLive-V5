@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:live_core/live_core.dart';
 import 'package:live_danmaku/live_danmaku.dart';
 import 'package:live_ui/live_ui.dart';
-import 'package:pure_live/shared/danmaku/royal_emote_lookup.dart';
 
 /// One emoticon of a bundled list: its picture in the app
 /// (`assets/emo/images/<platform>/<file>`, empty without one) and the
@@ -283,7 +282,7 @@ final class EmoteLibrary {
       return _tables[platform] = EmoteTable.of({
         for (final entry in royalEmotes.entries)
           entry.key: (asset: '', url: '$royalSmilesBase${entry.value}'),
-      }, platform: platform, boundary: true);
+      }, boundary: true);
     }
     try {
       final emojis = DanmakuEmoji.parseList(await _bundle.loadString(danmakuEmojiListAsset(platform)), platform);
@@ -365,7 +364,7 @@ class _EmoteTableBuilderState extends ConsumerState<EmoteTableBuilder> {
 
 /// Each message's pieces with the table they were made with: the chat list
 /// and the flying layer get the same message and share one parse (B09 c7).
-final Expando<(EmoteTable, int, List<ChatSegment>)> _parsed = Expando('chat segments');
+final Expando<(EmoteTable, List<ChatSegment>)> _parsed = Expando('chat segments');
 
 /// The pieces of [message] for `EmoteText` (M13.16, UPGRADES B-12, B-13):
 /// the codes the message names ([LiveMessage.emotes]: CHZZK, YouTube,
@@ -377,13 +376,9 @@ final Expando<(EmoteTable, int, List<ChatSegment>)> _parsed = Expando('chat segm
 /// Parsed once per message and table (B09 c7: the chat list and the flying
 /// danmaku each parsed it); the list is shared and cannot be changed.
 List<ChatSegment> chatSegments(LiveMessage message, [EmoteTable table = EmoteTable.empty]) {
-  final revision = RoyalEmoteLookup.revision.value;
-  if (_parsed[message] case (final of, final seen, final segments)
-      when identical(of, table) && seen == revision) {
-    return segments;
-  }
+  if (_parsed[message] case (final of, final segments) when identical(of, table)) return segments;
   final segments = List<ChatSegment>.unmodifiable(_parse(message, table));
-  _parsed[message] = (table, revision, segments);
+  _parsed[message] = (table, segments);
   return segments;
 }
 
@@ -391,11 +386,6 @@ List<ChatSegment> _parse(LiveMessage message, EmoteTable table) {
   final text = message.message;
   String plain(String value) => table.unicodeFallback ? replaceUnmatchedEmoteCodes(value) : value;
   final named = {
-    // A code whose picture the site resolves by name (ROYAL's uploaded ones)
-    // is already an emote; the rest are asked for as they are seen.
-    ...?(table.platform == SiteIds.royal
-        ? RoyalEmoteLookup.resolveIn(text, table.codes)
-        : null),
     for (final emote in message.emotes)
       if (emote.code.isNotEmpty) emote.code: emote.url,
   };
