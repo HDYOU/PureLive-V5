@@ -2,7 +2,7 @@
 name = "live_image_codec"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.89"
 description = "Decode-only image codec for PureLive: any format to RGBA8, parallel and SIMD friendly"
 license = "MIT"
 publish = false
@@ -46,13 +46,23 @@ libjpeg-turbo-rs = { version = "0.10", default-features = false, features = ["st
 av1oxide = { version = "0.6", default-features = false, features = ["std"], optional = true }
 fast_image_resize = { version = "6", default-features = false, features = ["std", "rayon", "only_u8x4"] }
 oxideav-bmp = { version = "0.1.8", default-features = false }
+# JPEG XL: a pure-Rust port of libjxl with runtime-dispatched SSE4.2/AVX2/AVX-512/
+# NEON and (with `threads`) rayon-parallel group decode. Decoding only: no
+# encoder, no C. Needs rustc 1.89 (edition 2024 upstream), hence the bump from
+# our previous 1.80 floor.
+zenjxl-decoder = { version = "0.4", default-features = false, features = [
+    "std",
+    "all-simd",
+    "threads",
+], optional = true }
 
 [features]
 # AVIF costs a few MB of `.so` and covers a format covers rarely use, so it is
 # switchable: `cargo build --release --no-default-features` drops it, and Dart
 # falls back to the engine decoder when a file it cannot read appears.
-default = ["avif"]
+default = ["avif", "jxl"]
 avif = ["dep:av1oxide"]
+jxl = ["dep:zenjxl-decoder"]
 
 [dev-dependencies]
 png = "0.18"

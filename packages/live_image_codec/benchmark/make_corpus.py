@@ -7,7 +7,8 @@ Writes `benchmark/corpus/`: the shapes the app really decodes — 16:9 covers,
 avatars, phone screenshots, an animated GIF, lossless and lossy WebP, AVIF, BMP
 and TIFF — so the numbers in BENCHMARK.md can be reproduced on any machine. The
 folder is not committed (see `.gitignore`). AVIF needs `avifenc` (Debian:
-`libavif-bin`); the file is skipped when it is not installed.
+`libavif-bin`) and JPEG XL needs `pillow-jxl-plugin`; those files are skipped
+when the encoder is not installed.
 """
 
 from __future__ import annotations
@@ -74,6 +75,15 @@ def main() -> None:
     # reference decoder has no chroma upsampling to argue about.
     source = OUT / "photo_1600x900.png"
     picture(1600, 900, seed=13).save(source)
+    # JPEG XL: `pillow-jxl-plugin` ships libjxl through ctypes, so the same
+    # 1600x900 frame is encoded to a bare codestream (no container, no alpha).
+    try:
+        import pillow_jxl  # noqa: F401  (registers the JXL plugin)
+    except ImportError:
+        print("pillow-jxl-plugin not found: skipping photo_1600x900.jxl")
+    else:
+        picture(1600, 900, seed=13).save(OUT / "photo_1600x900.jxl", quality=90)
+
     if shutil.which("avifenc"):
         subprocess.run(
             ["avifenc", "--min", "20", "--max", "24", "-y", "444", "--speed", "6",

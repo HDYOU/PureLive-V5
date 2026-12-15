@@ -63,7 +63,7 @@ pub(crate) fn apply(
                 to.copy_from_slice(&src[from..from + row_bytes]);
                 return;
             }
-            for (x, pixel) in to.chunks_exact_mut(4).enumerate() {
+            for (x, pixel) in to.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let (sx, sy) = source_of(x as u32, y, sw, sh, orientation);
                 let index = sy as usize * src_stride + sx as usize * 4;
                 pixel.copy_from_slice(&src[index..index + 4]);

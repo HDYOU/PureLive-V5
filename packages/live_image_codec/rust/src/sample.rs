@@ -256,13 +256,18 @@ fn copy_row(pixels: &Pixels<'_>, y: u32, row: &mut [u8], sw: u32, width: u32) {
         }
         Pixels::Luma8(source) => {
             let from = &source[start..start + count];
-            for (pixel, value) in row[..count * 4].chunks_exact_mut(4).zip(from) {
+            for (pixel, value) in row[..count * 4].as_chunks_mut::<4>().0.iter_mut().zip(from) {
                 pixel.copy_from_slice(&[*value, *value, *value, 255]);
             }
         }
         Pixels::LumaA8(source) => {
             let from = &source[start * 2..start * 2 + count * 2];
-            for (index, pixel) in row[..count * 4].chunks_exact_mut(4).enumerate() {
+            for (index, pixel) in row[..count * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 let value = from[index * 2];
                 pixel.copy_from_slice(&[value, value, value, from[index * 2 + 1]]);
             }
@@ -287,7 +292,7 @@ fn shrink_row(
     let to = &mut row[..width as usize * 4];
     if let Pixels::Rgba8(source) = pixels {
         let stride = sw as usize * 4;
-        for (x, out) in to.chunks_exact_mut(4).enumerate() {
+        for (x, out) in to.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x0 = (x as u64 * sw as u64 / width as u64) as usize;
             let x1 = (((x as u64 + 1) * sw as u64).div_ceil(width as u64))
                 .clamp(x0 as u64 + 1, sw as u64) as usize;
@@ -314,7 +319,7 @@ fn shrink_row(
         }
         return;
     }
-    for (x, out) in to.chunks_exact_mut(4).enumerate() {
+    for (x, out) in to.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x0 = (x as u64 * sw as u64 / width as u64) as u32;
         let x1 = (((x as u64 + 1) * sw as u64).div_ceil(width as u64))
             .clamp(x0 as u64 + 1, sw as u64) as u32;
@@ -347,7 +352,12 @@ fn nearest_row(
     height: u32,
 ) {
     let sy = (y as u64 * sh as u64 / height as u64) as u32;
-    for (x, out) in row[..width as usize * 4].chunks_exact_mut(4).enumerate() {
+    for (x, out) in row[..width as usize * 4]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
         let sx = (x as u64 * sw as u64 / width as u64) as u32;
         out.copy_from_slice(&pixels.rgba_at(sx, sy, sw));
     }

@@ -5,8 +5,9 @@
 //! * **Decoding only.** The `image` crate is compiled without its encoders;
 //!   every format its decoders cover is on (JPEG, PNG, GIF, BMP, ICO, TIFF,
 //!   TGA, DDS, HDR, EXR, PNM, QOI, farbfeld). JPEG goes through
-//!   `libjpeg-turbo-rs`, WebP through `wpd`, AVIF through `av1oxide` — all
-//!   three purely to decode, all three without a C dependency.
+//!   `libjpeg-turbo-rs`, WebP through `wpd`, AVIF through `av1oxide`, BMP
+//!   through `oxideav-bmp`, JPEG XL through `zenjxl-decoder` — all purely to
+//!   decode, all without a C dependency.
 //! * **One pass, no intermediate RGBA copy.** The decoded image is sampled
 //!   straight into the caller's RGBA8 buffer, at the requested size, so a
 //!   4000 × 3000 cover decoded at 720 px never allocates 48 MB of RGBA.
@@ -31,6 +32,8 @@ use image::ImageReader;
 mod avif;
 mod bmp;
 mod jpeg;
+#[cfg(feature = "jxl")]
+mod jxl;
 mod orient;
 mod sample;
 mod webp;
@@ -128,6 +131,10 @@ fn native_dims(bytes: &[u8]) -> Result<(u32, u32), Error> {
     }
     if bmp::is_bmp(bytes) {
         return bmp::dimensions(bytes).map_err(Error::Decode);
+    }
+    #[cfg(feature = "jxl")]
+    if jxl::is_jxl(bytes) {
+        return jxl::dimensions(bytes).map_err(Error::Decode);
     }
     #[cfg(feature = "avif")]
     if avif::is_avif(bytes) {
@@ -229,6 +236,25 @@ fn decode_to(
             });
         }
         avif::decode_into(bytes, dst, dw, dh, (sw, sh)).map_err(Error::Decode)?;
+        return Ok(PliImageInfo {
+            width: dw,
+            height: dh,
+            stride: dw * 4,
+            format: FORMAT_RGBA8,
+        });
+    }
+    #[cfg(feature = "jxl")]
+    if jxl::is_jxl(bytes) {
+        // JPEG XL: `zenjxl-decoder` renders straight into `dst` when the file
+        // has no alpha and needs no scaling, otherwise through `sample`.
+        let needed = dw as usize * 4 * dh as usize;
+        if dst.len() < needed {
+            return Err(Error::TooSmall {
+                needed,
+                got: dst.len(),
+            });
+        }
+        jxl::decode_into(bytes, dst, dw, dh, native).map_err(Error::Decode)?;
         return Ok(PliImageInfo {
             width: dw,
             height: dh,
@@ -577,6 +603,30 @@ mod tests {
         let mut small = vec![0u8; 2 * 2 * 4];
         let info = decode_into(WEBP, &mut small, 2).unwrap();
         assert_eq!((info.width, info.height), (2, 2));
+    }
+
+    /// 8×4 lossless JPEG XL (bare codestream, `pillow-jxl`): left half red,
+    /// right half blue, no alpha, so it takes the straight-into-`dst` path.
+    #[cfg(feature = "jxl")]
+    const JXL: &[u8] = include_bytes!("../testdata/tiny_8x4.jxl");
+
+    #[cfg(feature = "jxl")]
+    #[test]
+    fn decodes_jxl_through_zenjxl() {
+        assert!(jxl::is_jxl(JXL));
+        assert_eq!(probe(JXL).unwrap(), (8, 4));
+        let mut out = vec![0u8; 8 * 4 * 4];
+        let info = decode_into(JXL, &mut out, 0).unwrap();
+        assert_eq!((info.width, info.height, info.stride), (8, 4, 32));
+        // Lossless and colour without extra channels: written in place.
+        assert_eq!(&out[..4], &[255, 0, 0, 255]);
+        assert_eq!(&out[7 * 4..7 * 4 + 4], &[0, 0, 255, 255]);
+        assert_eq!(&out[out.len() - 4..], &[0, 0, 255, 255]);
+        // Half size goes through the shared resizer.
+        let mut small = vec![0u8; 4 * 2 * 4];
+        let info = decode_into(JXL, &mut small, 4).unwrap();
+        assert_eq!((info.width, info.height), (4, 2));
+        assert_eq!(&small[..4], &[255, 0, 0, 255]);
     }
 
     /// 8×8 AVIF, `--lossless -y 444` (see `testdata/`), red with a blue corner.
