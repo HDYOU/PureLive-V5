@@ -20,6 +20,7 @@ workspace:
   - packages/live_store
   - packages/live_ui
   - packages/live_vod
+  - packages/live_image_codec
   - tools/check_latest
   - tools/live_cli
 

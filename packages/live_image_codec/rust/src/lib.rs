@@ -1,0 +1,399 @@
+//! Decode-only image codec for PureLive (`W06`).
+//!
+//! Design rules:
+//!
+//! * **Decoding only.** The `image` crate is compiled without its encoders;
+//!   every format its decoders cover is on (JPEG, PNG, GIF, WebP, BMP, ICO,
+//!   TIFF, TGA, DDS, HDR, EXR, PNM, QOI, farbfeld).
+//! * **One pass, no intermediate RGBA copy.** The decoded image is sampled
+//!   straight into the caller's RGBA8 buffer, at the requested size, so a
+//!   4000 × 3000 cover decoded at 720 px never allocates 48 MB of RGBA.
+//! * **Parallel.** Output rows are independent, so sampling, channel
+//!   expansion and downscaling run on the global rayon pool
+//!   (`par_chunks_mut`), one row per thread chunk.
+//! * **SIMD where it pays.** Full-size rows are copied with `memcpy`
+//!   (already vectorised, and the only correct choice for RGBA→RGBA), the
+//!   RGB→RGBA and grey→RGBA expansions are written as fixed-width chunk
+//!   loops that LLVM turns into SSE2/AVX2 or NEON, and the shrink path uses
+//!   integer sums that vectorise the same way.
+//!
+//! The C ABI below is what the Dart package `live_image_codec` binds to.
+
+use std::cell::RefCell;
+use std::ffi::{c_char, CStr, CString};
+use std::slice;
+
+use image::ImageReader;
+
+mod sample;
+mod webp;
+
+/// Pixel layouts this codec can hand back. Only [`FORMAT_RGBA8`] is produced
+/// today; the field exists so a future decoder can return premultiplied or
+/// 16-bit data without a new entry point.
+pub const FORMAT_RGBA8: u32 = 0;
+
+/// Return codes of the C entry points.
+pub const OK: i32 = 0;
+pub const ERR_ARGS: i32 = -1;
+pub const ERR_DECODE: i32 = -2;
+pub const ERR_TOO_SMALL: i32 = -3;
+
+/// Geometry of a decoded picture, `repr(C)` for the Dart side.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PliImageInfo {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Bytes per row (`width * 4` for RGBA8).
+    pub stride: u32,
+    /// One of the `FORMAT_*` constants.
+    pub format: u32,
+}
+
+/// A Rust-owned decode result: `data` is `len` bytes of RGBA8.
+#[repr(C)]
+pub struct PliImage {
+    /// Pixel buffer, freed by [`pli_image_free`].
+    pub data: *mut u8,
+    /// Length of `data` in bytes.
+    pub len: usize,
+    /// Geometry of `data`.
+    pub info: PliImageInfo,
+}
+
+/// A decode failure with a message worth showing in a log.
+#[derive(Debug)]
+pub enum Error {
+    /// The bytes are not an image this build can read.
+    Decode(String),
+    /// The caller's buffer is smaller than the picture.
+    TooSmall {
+        /// Needed bytes.
+        needed: usize,
+        /// Provided bytes.
+        got: usize,
+    },
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Decode(message) => write!(f, "{message}"),
+            Self::TooSmall { needed, got } => write!(f, "buffer too small: {needed} > {got}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+thread_local! {
+    static LAST_ERROR: RefCell<CString> = RefCell::new(CString::new("").unwrap());
+}
+
+fn set_last_error(message: &str) {
+    let sanitized = message.replace('\0', " ");
+    LAST_ERROR.with(|slot| {
+        *slot.borrow_mut() = CString::new(sanitized).unwrap_or_else(|_| CString::new("error").unwrap());
+    });
+}
+
+/// Reads the header and returns the picture's own size, without decoding
+/// pixels (JPEG and PNG answer from the header alone).
+pub fn probe(bytes: &[u8]) -> Result<(u32, u32), Error> {
+    let reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| Error::Decode(error.to_string()))?;
+    reader
+        .into_dimensions()
+        .map_err(|error| Error::Decode(error.to_string()))
+}
+
+/// Decodes `bytes` and writes RGBA8 into `dst`, scaled down so that neither
+/// side exceeds `max_dim` (`0` keeps the original size).
+///
+/// Returns the written geometry; the pixels are exactly
+/// `width * height * 4` bytes, tightly packed, ready for
+/// `ui.decodeImageFromPixels`/`ui.ImageDescriptor.raw`.
+pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImageInfo, Error> {
+    if webp::is_webp(bytes) {
+        // WebP is decoded by wpd straight into `dst`, at the target size.
+        let (sw, sh) = probe(bytes)?;
+        let (dw, dh) = fit(sw, sh, max_dim);
+        webp::decode_into(bytes, dst, dw, dh, (sw, sh))?;
+        return Ok(PliImageInfo {
+            width: dw,
+            height: dh,
+            stride: dw * 4,
+            format: FORMAT_RGBA8,
+        });
+    }
+    let reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| Error::Decode(error.to_string()))?;
+    let image = reader
+        .decode()
+        .map_err(|error| Error::Decode(error.to_string()))?;
+    let (sw, sh) = (image.width(), image.height());
+    if sw == 0 || sh == 0 {
+        return Err(Error::Decode("empty picture".to_owned()));
+    }
+    let (dw, dh) = fit(sw, sh, max_dim);
+    let stride = dw as usize * 4;
+    let needed = stride * dh as usize;
+    if dst.len() < needed {
+        return Err(Error::TooSmall {
+            needed,
+            got: dst.len(),
+        });
+    }
+    sample::write(&image, &mut dst[..needed], dw, dh, stride);
+    Ok(PliImageInfo {
+        width: dw,
+        height: dh,
+        stride: stride as u32,
+        format: FORMAT_RGBA8,
+    })
+}
+
+/// Decodes into a buffer this library owns (see [`pli_decode_alloc`]).
+pub fn decode(bytes: &[u8], max_dim: u32) -> Result<(Vec<u8>, PliImageInfo), Error> {
+    let (w, h) = probe(bytes)?;
+    let (dw, dh) = fit(w, h, max_dim);
+    let mut buffer = vec![0u8; dw as usize * dh as usize * 4];
+    let info = decode_into(bytes, &mut buffer, max_dim)?;
+    Ok((buffer, info))
+}
+
+/// Fits `sw × sh` into `max_dim` (longest side), never enlarging.
+#[inline]
+fn fit(sw: u32, sh: u32, max_dim: u32) -> (u32, u32) {
+    let longest = sw.max(sh);
+    if max_dim == 0 || longest <= max_dim {
+        return (sw, sh);
+    }
+    let scale = max_dim as f64 / longest as f64;
+    let dw = ((sw as f64 * scale).round() as u32).max(1);
+    let dh = ((sh as f64 * scale).round() as u32).max(1);
+    (dw, dh)
+}
+
+/// Sets the rayon worker count (`0` keeps the machine's own).
+#[no_mangle]
+pub extern "C" fn pli_set_threads(threads: u32) -> i32 {
+    let threads = threads as usize;
+    let builder = rayon::ThreadPoolBuilder::new();
+    let result = if threads == 0 {
+        builder.build_global()
+    } else {
+        builder.num_threads(threads).build_global()
+    };
+    match result {
+        Ok(()) => OK,
+        Err(error) => {
+            set_last_error(&error.to_string());
+            ERR_ARGS
+        }
+    }
+}
+
+/// Number of rayon workers.
+#[no_mangle]
+pub extern "C" fn pli_threads() -> u32 {
+    rayon::current_num_threads() as u32
+}
+
+/// Reads the picture's size without decoding pixels.
+///
+/// # Safety
+/// `src` must point to `len` readable bytes, `out` to a writable
+/// [`PliImageInfo`].
+#[no_mangle]
+pub unsafe extern "C" fn pli_probe(src: *const u8, len: usize, out: *mut PliImageInfo) -> i32 {
+    if src.is_null() || out.is_null() || len == 0 {
+        set_last_error("null pointer or empty input");
+        return ERR_ARGS;
+    }
+    let bytes = slice::from_raw_parts(src, len);
+    match probe(bytes) {
+        Ok((width, height)) => {
+            *out = PliImageInfo {
+                width,
+                height,
+                stride: width * 4,
+                format: FORMAT_RGBA8,
+            };
+            OK
+        }
+        Err(error) => {
+            set_last_error(&error.to_string());
+            ERR_DECODE
+        }
+    }
+}
+
+/// Decodes `src` into the caller's RGBA8 buffer, scaled so the longest side
+/// is at most `max_dim` (`0` = original).
+///
+/// # Safety
+/// `src`/`dst` must be valid for `len`/`dst_len` bytes and must not overlap;
+/// `out` must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn pli_decode_into(
+    src: *const u8,
+    len: usize,
+    dst: *mut u8,
+    dst_len: usize,
+    max_dim: u32,
+    out: *mut PliImageInfo,
+) -> i32 {
+    if src.is_null() || dst.is_null() || out.is_null() || len == 0 || dst_len == 0 {
+        set_last_error("null pointer or empty buffer");
+        return ERR_ARGS;
+    }
+    let bytes = slice::from_raw_parts(src, len);
+    let target = slice::from_raw_parts_mut(dst, dst_len);
+    match decode_into(bytes, target, max_dim) {
+        Ok(info) => {
+            *out = info;
+            OK
+        }
+        Err(Error::TooSmall { needed, got }) => {
+            set_last_error(&format!("buffer too small: {needed} > {got}"));
+            ERR_TOO_SMALL
+        }
+        Err(error) => {
+            set_last_error(&error.to_string());
+            ERR_DECODE
+        }
+    }
+}
+
+/// Decodes into a buffer the library allocates; free it with
+/// [`pli_image_free`].
+///
+/// # Safety
+/// `src` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pli_decode_alloc(src: *const u8, len: usize, max_dim: u32) -> *mut PliImage {
+    if src.is_null() || len == 0 {
+        set_last_error("null pointer or empty input");
+        return std::ptr::null_mut();
+    }
+    let bytes = slice::from_raw_parts(src, len);
+    match decode(bytes, max_dim) {
+        Ok((mut buffer, info)) => {
+            let image = Box::new(PliImage {
+                data: buffer.as_mut_ptr(),
+                len: buffer.len(),
+                info,
+            });
+            std::mem::forget(buffer);
+            Box::into_raw(image)
+        }
+        Err(error) => {
+            set_last_error(&error.to_string());
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Frees a [`PliImage`] from [`pli_decode_alloc`].
+///
+/// # Safety
+/// `image` must come from [`pli_decode_alloc`] and be freed once.
+#[no_mangle]
+pub unsafe extern "C" fn pli_image_free(image: *mut PliImage) {
+    if image.is_null() {
+        return;
+    }
+    let image = Box::from_raw(image);
+    if !image.data.is_null() {
+        drop(Vec::from_raw_parts(image.data, image.len, image.len));
+    }
+}
+
+/// The last error message of the calling thread (never null, may be empty).
+#[no_mangle]
+pub extern "C" fn pli_last_error() -> *const c_char {
+    LAST_ERROR.with(|slot| slot.borrow().as_ptr())
+}
+
+/// A build marker the Dart side logs once, to be sure which library it bound.
+#[no_mangle]
+pub extern "C" fn pli_version() -> *const c_char {
+    static VERSION: &CStr = c"live_image_codec/0.1.0 (decode-only, rayon)";
+    VERSION.as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let data: Vec<u8> = color.iter().copied().cycle().take((width * height * 4) as usize).collect();
+            writer.write_image_data(&data).unwrap();
+        }
+        bytes
+    }
+
+    #[test]
+    fn decodes_at_the_original_size() {
+        let bytes = png(4, 3, [10, 20, 30, 255]);
+        let mut out = vec![0u8; 4 * 3 * 4];
+        let info = decode_into(&bytes, &mut out, 0).unwrap();
+        assert_eq!((info.width, info.height, info.stride), (4, 3, 16));
+        assert_eq!(&out[..4], &[10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn shrinks_to_the_longest_side() {
+        let bytes = png(400, 200, [200, 100, 50, 255]);
+        let mut out = vec![0u8; 100 * 50 * 4];
+        let info = decode_into(&bytes, &mut out, 100).unwrap();
+        assert_eq!((info.width, info.height), (100, 50));
+        assert_eq!(&out[..4], &[200, 100, 50, 255], "a flat picture stays flat under a box filter");
+    }
+
+    #[test]
+    fn refuses_a_small_buffer() {
+        let bytes = png(8, 8, [0, 0, 0, 255]);
+        let mut out = vec![0u8; 16];
+        assert!(matches!(
+            decode_into(&bytes, &mut out, 0),
+            Err(Error::TooSmall { needed: 256, got: 16 })
+        ));
+    }
+
+    #[test]
+    fn decodes_webp_through_wpd() {
+        // 4x4 lossless WebP: a 10/20/30 field with a red first row.
+        const WEBP: &[u8] = &[
+            82, 73, 70, 70, 34, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 21, 0, 0, 0, 47, 3, 192, 0, 0, 15, 48, 20,
+            95, 248, 31, 143, 249, 15, 45, 204, 67, 68, 255, 195, 1, 0,
+        ];
+        assert!(webp::is_webp(WEBP));
+        let mut out = vec![0u8; 4 * 4 * 4];
+        let info = decode_into(WEBP, &mut out, 0).unwrap();
+        assert_eq!((info.width, info.height), (4, 4));
+        assert_eq!(&out[..4], &[255, 0, 0, 255]);
+        assert_eq!(&out[4 * 4..4 * 4 + 4], &[10, 20, 30, 255]);
+        // And at half size, through wpd's scaler.
+        let mut small = vec![0u8; 2 * 2 * 4];
+        let info = decode_into(WEBP, &mut small, 2).unwrap();
+        assert_eq!((info.width, info.height), (2, 2));
+    }
+
+    #[test]
+    fn reports_garbage() {
+        assert!(probe(b"not an image").is_err());
+    }
+}

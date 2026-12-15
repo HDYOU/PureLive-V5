@@ -46,6 +46,7 @@
 ```text
 apps/pure_live
   ├─ live_ui（主题、通用组件）
+  ├─ live_image_codec（Rust 图片解码，FFI，只解码不编码）
   ├─ live_player（media_kit 绑定） → live_media（取流管线、中继、恢复）
   ├─ live_record → live_media
   ├─ live_danmaku、live_iptv、live_cast、live_vod

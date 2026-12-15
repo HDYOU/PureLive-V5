@@ -26,6 +26,8 @@ ALLOWED = {
     'packages/live_store': {'live_core'},
     'packages/live_cast': set(),
     'packages/live_ui': set(),
+    # Image decoding only (no live_* dependencies); depends on Flutter for ui.Image.
+    'packages/live_image_codec': set(),
     'packages/live_vod': {'live_core', 'live_net'},
     'apps/pure_live': {
         'live_ui', 'live_media', 'live_player', 'live_record', 'live_danmaku', 'live_iptv', 'live_store', 'live_core',

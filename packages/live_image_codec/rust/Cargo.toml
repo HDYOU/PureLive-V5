@@ -1,0 +1,56 @@
+[package]
+name = "live_image_codec"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Decode-only image codec for PureLive: any format to RGBA8, parallel and SIMD friendly"
+license = "MIT"
+publish = false
+
+[lib]
+name = "live_image_codec"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+# Decoding only: every format `image` can read is on, its encoders are not
+# compiled in. `rayon` is the crate's own parallel filter feature and is used
+# by our resampling as well.
+image = { version = "0.25", default-features = false, features = [
+    "jpeg",
+    "png",
+    "gif",
+    "webp",
+    "bmp",
+    "ico",
+    "tiff",
+    "tga",
+    "dds",
+    "hdr",
+    "exr",
+    "pnm",
+    "qoi",
+    "ff",
+] }
+rayon = "1.10"
+# WebP: a pure-Rust decoder with portable SIMD that decodes straight into the
+# caller's buffer and can scale while decoding (upstream `image-webp` is 3x
+# slower and has no scaled decode).
+wpd = { git = "https://github.com/halidecx/wpd", rev = "32db2ea1759d2ebf05b6c38bc0d99d84b5876c17" }
+
+[dev-dependencies]
+png = "0.18"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
+[profile.bench]
+inherits = "release"
+debug = false
+
+[[bin]]
+name = "pli_bench"
+path = "src/bin/pli_bench.rs"

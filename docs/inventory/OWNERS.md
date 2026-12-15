@@ -6,7 +6,7 @@
 
 路径规则按 OWNERS.toml 里的顺序第一条匹配的生效，所以一条目录规则只管前面的规则没拿走的文件。本页只随归属表、设置、来源和通道变化，加删代码文件不用重新生成。
 
-路径规则 277 条；设置 358 个（分节默认 24 条、单独指定 120 个）；来源 35 个；通道 26 个。
+路径规则 278 条；设置 358 个（分节默认 24 条、单独指定 120 个）；来源 35 个；通道 26 个。
 
 | 子分类 | 路径规则 | 设置 | 播放 | 弹幕 | 通道 |
 |---|---:|---:|---:|---:|---:|
@@ -84,7 +84,7 @@
 | Q03 原生HTTP和WebSocket | 3 |  |  |  | 1 |
 | Q04 网络状态和权限 | 1 |  |  |  |  |
 | R02 刷新率 | 3 | 2 |  |  |  |
-| R03 内存和图片 | 3 |  |  |  |  |
+| R03 内存和图片 | 4 |  |  |  |  |
 | R05 耗电 | 1 |  |  |  |  |
 | S01 自动测试 | 2 |  |  |  |  |
 | V01 新功能提议 | 2 |  |  |  |  |
@@ -462,7 +462,7 @@
 
 ## R03 内存和图片
 
-- 代码：`apps/pure_live/lib/app/image_cache.dart`、`apps/pure_live/lib/app/image_request_broker.dart`、`apps/pure_live/lib/shared/images.dart`
+- 代码：`apps/pure_live/lib/app/image_cache.dart`、`apps/pure_live/lib/app/image_request_broker.dart`、`apps/pure_live/lib/shared/images.dart`、`packages/live_image_codec/`（Rust 图片解码（只解码））
 
 ## R05 耗电
 

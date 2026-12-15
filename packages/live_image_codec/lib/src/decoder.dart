@@ -1,0 +1,345 @@
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:ffi/ffi.dart';
+import 'package:live_image_codec/src/bindings.dart';
+
+/// A picture decoded to tightly packed RGBA8.
+final class RgbaImage {
+  /// Creates a decoded picture.
+  const RgbaImage({
+    required this.pixels,
+    required this.width,
+    required this.height,
+  });
+
+  /// `width * height * 4` bytes, row-major, no padding.
+  final Uint8List pixels;
+
+  /// Width in pixels.
+  final int width;
+
+  /// Height in pixels.
+  final int height;
+}
+
+/// Thrown when the Rust decoder refuses a file.
+final class ImageCodecException implements Exception {
+  /// Creates the exception with the library's own message.
+  const ImageCodecException(this.message);
+
+  /// What the decoder said.
+  final String message;
+
+  @override
+  String toString() => 'ImageCodecException: $message';
+}
+
+/// Native memory of one decode, released once.
+final class _Decoded {
+  _Decoded({
+    required this.pixels,
+    required this.width,
+    required this.height,
+    required void Function() onDispose,
+  }) : _onDispose = onDispose;
+
+  final Uint8List pixels;
+  final int width;
+  final int height;
+  final void Function() _onDispose;
+  bool _disposed = false;
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _onDispose();
+  }
+}
+
+/// Decodes pictures with the Rust `live_image_codec` library
+/// (`rust/`, `BENCHMARK.md`): every format `image` reads, sampled straight
+/// into an RGBA8 buffer at the size the caller wants, rows in parallel.
+///
+/// [decode] hands the buffer to the engine as it is
+/// ([ui.ImageDescriptor.raw]), so the only copy left is the engine's own
+/// upload — no intermediate picture, no re-decode. [decodeWithFlutter] is the
+/// fallback when the library is missing (tests, an unsupported platform) or
+/// refuses a file.
+abstract final class RustImageDecoder {
+  static PliNative? _native;
+  static Object? _loadError;
+
+  /// The pixels of the last decode, kept to decode the next one into: the
+  /// pages are already mapped, so a grid scrolling through covers does not
+  /// fault in megabytes per picture.
+  static Pointer<Uint8>? _pooled;
+  static int _pooledLength = 0;
+  static String? _libraryPath;
+
+  /// The worker count of the Rust pool once loaded, else `null`.
+  static int? get threads => _native?.threads();
+
+  /// Whether a native library is bound.
+  static bool get isAvailable => _native != null;
+
+  /// Why [load] failed, or `null`.
+  static Object? get loadError => _loadError;
+
+  /// The file the library was loaded from (`null` for a process build, or
+  /// before [load]).
+  static String? get libraryPath => _libraryPath;
+
+  /// Binds the native library, once. [path] overrides the search (a test, a
+  /// packaged desktop build); an empty [path] keeps the built-in order:
+  /// `LIVE_IMAGE_CODEC_LIB`, `native/<os>-<arch>/`, `rust/target/release/`,
+  /// the process itself.
+  static bool load({String? path}) {
+    if (_native != null) return true;
+    try {
+      final (library, libraryPath) = _open(path);
+      _native = PliNative(library);
+      _libraryPath = libraryPath;
+      _loadError = null;
+      return true;
+    } on Object catch (error) {
+      _loadError = error;
+      _native = null;
+      return false;
+    }
+  }
+
+  /// Releases the buffer kept for the next decode (a desktop window closing,
+  /// a memory-pressure callback).
+  static void clearPool() {
+    final pooled = _pooled;
+    _pooled = null;
+    _pooledLength = 0;
+    if (pooled != null) calloc.free(pooled);
+  }
+
+  /// Sets the worker count of the Rust pool (`0` leaves rayon's default).
+  static void configure({int threads = 0}) {
+    final native = _native;
+    if (native == null || threads < 0) return;
+    native.setThreads(threads);
+  }
+
+  /// Decodes [bytes] to a copy of the RGBA8 pixels, scaled down so the
+  /// longest side is at most [maxDimension] (`null` keeps the size).
+  ///
+  /// The copy is for callers that keep the pixels; [decode] avoids it.
+  static RgbaImage decodeRgba(Uint8List bytes, {int? maxDimension}) {
+    final decoded = _allocate(bytes, maxDimension);
+    try {
+      return RgbaImage(
+        pixels: Uint8List.fromList(decoded.pixels),
+        width: decoded.width,
+        height: decoded.height,
+      );
+    } finally {
+      decoded.dispose();
+    }
+  }
+
+  /// Decodes [bytes] into a [ui.Image] at most [maxDimension] on its longest
+  /// side, falling back to Flutter's own codec when the library is
+  /// unavailable or refuses the file.
+  static Future<ui.Image> decode(Uint8List bytes, {int? maxDimension}) async {
+    _Decoded decoded;
+    try {
+      if (!load())
+        return await decodeWithFlutter(bytes, targetWidth: maxDimension);
+      decoded = _allocate(bytes, maxDimension);
+    } on ImageCodecException {
+      // Unsupported by this build: let the engine try.
+      return decodeWithFlutter(bytes, targetWidth: maxDimension);
+    }
+    try {
+      return await _upload(decoded.pixels, decoded.width, decoded.height);
+    } finally {
+      decoded.dispose();
+    }
+  }
+
+  /// Flutter's own decoder (Skia): the baseline the benchmark compares to.
+  static Future<ui.Image> decodeWithFlutter(
+    Uint8List bytes, {
+    int? targetWidth,
+  }) async {
+    final codec = await ui.instantiateImageCodec(
+      bytes,
+      targetWidth: targetWidth,
+    );
+    final frame = await codec.getNextFrame();
+    return frame.image;
+  }
+
+  /// Decodes into native memory, released by [_Decoded.dispose].
+  static _Decoded _allocate(Uint8List bytes, int? maxDimension) {
+    final native = _require();
+    final source = calloc<Uint8>(bytes.length);
+    final info = calloc<PliImageInfo>();
+    var released = false;
+    try {
+      source.asTypedList(bytes.length).setAll(0, bytes);
+      final probed = native.probe(source, bytes.length, info);
+      if (probed != 0) throw ImageCodecException(_error(native, probed));
+      final (width, height) = _fit(
+        info.ref.width,
+        info.ref.height,
+        maxDimension,
+      );
+      final target = _buffer(width * height * 4);
+      final result = native.decodeInto(
+        source,
+        bytes.length,
+        target,
+        width * height * 4,
+        maxDimension ?? 0,
+        info,
+      );
+      if (result != 0) throw ImageCodecException(_error(native, result));
+      final decodedWidth = info.ref.width;
+      final decodedHeight = info.ref.height;
+      final pixels = target.asTypedList(decodedWidth * decodedHeight * 4);
+      released = true;
+      return _Decoded(
+        pixels: pixels,
+        width: decodedWidth,
+        height: decodedHeight,
+        onDispose: () {
+          calloc
+            ..free(source)
+            ..free(info);
+        },
+      );
+    } finally {
+      if (!released) {
+        calloc
+          ..free(source)
+          ..free(info);
+      }
+    }
+  }
+
+  /// The shared output buffer, grown to [size] bytes once and reused.
+  static Pointer<Uint8> _buffer(int size) {
+    final pooled = _pooled;
+    if (pooled != null && _pooledLength >= size) return pooled;
+    if (pooled != null) calloc.free(pooled);
+    final grown = calloc<Uint8>(size);
+    _pooled = grown;
+    _pooledLength = size;
+    return grown;
+  }
+
+  /// Uploads RGBA8 to the engine through [ui.ImageDescriptor.raw]: one copy,
+  /// the engine's, and no PNG/JPEG re-decode.
+  static Future<ui.Image> _upload(
+    Uint8List pixels,
+    int width,
+    int height,
+  ) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(pixels);
+    final descriptor = ui.ImageDescriptor.raw(
+      buffer,
+      width: width,
+      height: height,
+      pixelFormat: ui.PixelFormat.rgba8888,
+    );
+    final codec = await descriptor.instantiateCodec();
+    final frame = await codec.getNextFrame();
+    descriptor.dispose();
+    return frame.image;
+  }
+
+  static PliNative _require() {
+    final native = _native;
+    if (native != null) return native;
+    if (load()) return _native!;
+    throw ImageCodecException(
+      'native library not loaded: ${_loadError ?? 'unknown error'}',
+    );
+  }
+
+  static String _error(PliNative native, int code) {
+    final pointer = native.lastError();
+    final message = pointer.address == 0
+        ? ''
+        : pointer.cast<Utf8>().toDartString();
+    return message.isEmpty ? 'decode failed ($code)' : '$message ($code)';
+  }
+
+  /// The same rounding the Rust side applies, so the buffer always fits.
+  static (int, int) _fit(int width, int height, int? maxDimension) {
+    if (maxDimension == null || maxDimension <= 0) return (width, height);
+    final longest = width > height ? width : height;
+    if (longest <= maxDimension) return (width, height);
+    final scale = maxDimension / longest;
+    final fittedWidth = (width * scale).round().clamp(1, maxDimension);
+    final fittedHeight = (height * scale).round().clamp(1, maxDimension);
+    return (fittedWidth, fittedHeight);
+  }
+
+  static (DynamicLibrary, String?) _open(String? path) {
+    if (path != null && path.isNotEmpty)
+      return (DynamicLibrary.open(path), path);
+    final fromEnvironment = Platform.environment['LIVE_IMAGE_CODEC_LIB'];
+    if (fromEnvironment != null && fromEnvironment.isNotEmpty) {
+      return (DynamicLibrary.open(fromEnvironment), fromEnvironment);
+    }
+    if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
+      for (final candidate in _developmentPaths()) {
+        if (File(candidate).existsSync())
+          return (DynamicLibrary.open(candidate), candidate);
+      }
+    }
+    if (Platform.isIOS || Platform.isMacOS)
+      return (DynamicLibrary.process(), null);
+    return (DynamicLibrary.open(_libraryName()), null);
+  }
+
+  static String _libraryName() => Platform.isWindows
+      ? 'live_image_codec.dll'
+      : Platform.isMacOS
+      ? 'liblive_image_codec.dylib'
+      : 'liblive_image_codec.so';
+
+  /// Where `tools/build_native.sh` leaves the library, walking up from the
+  /// current directory and from the test runner.
+  static Iterable<String> _developmentPaths() sync* {
+    final name = _libraryName();
+    final roots = <String>{
+      Directory.current.path,
+      File(Platform.resolvedExecutable).parent.path,
+    };
+    for (final root in roots) {
+      var directory = Directory(root);
+      for (var depth = 0; depth < 6; depth++) {
+        yield '${directory.path}/rust/target/release/$name';
+        yield '${directory.path}/packages/live_image_codec/rust/target/release/$name';
+        yield '${directory.path}/native/${_abi()}/$name';
+        final parent = directory.parent;
+        if (parent.path == directory.path) break;
+        directory = parent;
+      }
+    }
+  }
+
+  static String _abi() {
+    final version = Platform.version;
+    final arch = version.contains('arm64') || version.contains('aarch64')
+        ? 'arm64'
+        : 'x64';
+    final os = Platform.isMacOS
+        ? 'macos'
+        : Platform.isWindows
+        ? 'windows'
+        : 'linux';
+    return '$os-$arch';
+  }
+}

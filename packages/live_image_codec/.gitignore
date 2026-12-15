@@ -1,0 +1,6 @@
+# cargo output
+rust/target/
+# generated benchmark corpus (benchmark/make_corpus.py)
+benchmark/corpus/
+# copied native binaries: built per machine/CI, see tools/build_native.sh
+native/
