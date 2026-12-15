@@ -40,6 +40,7 @@ class AmbientBackdrop extends StatelessWidget {
                   key: const ValueKey('ambient-backdrop-cover'),
                   url: url,
                   memCacheWidth: ambientCoverDecodeWidth,
+                  cacheKeySuffix: coverImageCacheKeySuffix,
                   filterQuality: FilterQuality.medium,
                   placeholder: (_) => const SizedBox.shrink(),
                   error: (_) => const SizedBox.shrink(),

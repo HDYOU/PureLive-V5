@@ -30,11 +30,25 @@ Directory appImageCacheFolder(Directory temporary) => Directory(p.join(temporary
 FileService imageFileService(ProxyPolicy proxy) =>
     IsolateImageFileService(directiveFor: (url) => proxy.routeFor(imageProxySite, url).directive);
 
-/// The image cache's rules (3.x): 30 minutes before a file is asked for
-/// again, at most 320 files, downloads through [proxy]. [repo] and
-/// [fileSystem] replace the on-disk ones in tests.
+/// How long a cached picture stays fresh when it is not used again: covers
+/// go stale quickly on the platforms (3.x's 30 minutes), every other picture
+/// (avatars, emoticons, area artwork) keeps two days.
+const Duration coverImageStalePeriod = Duration(minutes: 30);
+
+/// The lifetime of every other cached picture, from its last use.
+const Duration imageStalePeriod = Duration(days: 2);
+
+/// The lifetime of the file cached under [key]: covers, which live_ui marks
+/// with [coverImageCacheKeySuffix], keep the short one.
+Duration imageCacheStalePeriod(String key) =>
+    key.endsWith(coverImageCacheKeySuffix) ? coverImageStalePeriod : imageStalePeriod;
+
+/// The image cache's rules (W05): each use of a cached file pushes its
+/// deadline out again (see [_OwnedImageCacheManager]), [imageStalePeriod] is
+/// the longest of those deadlines, at most 320 files, downloads through
+/// [proxy]. [repo] and [fileSystem] replace the on-disk ones in tests.
 Config appImageCacheConfig(ProxyPolicy proxy, {CacheInfoRepository? repo, FileSystem? fileSystem}) {
-  const stalePeriod = Duration(minutes: 30);
+  const stalePeriod = imageStalePeriod;
   const maxNrOfCacheObjects = 320;
   final fileService = imageFileService(proxy);
   if (repo == null || fileSystem == null) {
@@ -136,20 +150,51 @@ final class _OwnedImageCacheManager extends CacheManager {
     final canonical = _canonical(url, key);
     final pin = _downloads.acquire(url: url, key: canonical);
     try {
-      return await super.downloadFile(
+      final info = await super.downloadFile(
         url,
         key: canonical,
         authHeaders: {...?authHeaders, ...pin.headers},
         force: force,
       );
+      // The download service stores every file with the longest lifetime;
+      // the entry takes its own one right away (covers the short one).
+      return await _slide(canonical, info);
     } finally {
       pin.dispose();
     }
   }
 
+  /// A cache read is a use: a fresh file's deadline moves to
+  /// [imageCacheStalePeriod] from now, so a picture that keeps being shown
+  /// never has to be downloaded again. A file that already went stale is
+  /// returned as is, for the caller to download again.
   @override
-  Future<FileInfo?> getFileFromCache(String key, {bool ignoreMemCache = false}) =>
-      super.getFileFromCache(_canonical(key, key), ignoreMemCache: ignoreMemCache);
+  Future<FileInfo?> getFileFromCache(String key, {bool ignoreMemCache = false}) async {
+    final canonical = _canonical(key, key);
+    final info = await super.getFileFromCache(canonical, ignoreMemCache: ignoreMemCache);
+    if (info == null) return null;
+    return await _slide(canonical, info);
+  }
+
+  /// Rewrites the cache entry behind [info] to expire [imageCacheStalePeriod]
+  /// from now (a cover's download is shortened to its 30 minutes by the same
+  /// call). The database is only written when the deadline moves by at least
+  /// a minute, so a grid rebuilding does not turn into a write storm.
+  Future<FileInfo> _slide(String key, FileInfo info) async {
+    final now = DateTime.now();
+    if (!info.validTill.isAfter(now)) return info;
+    final until = now.add(imageCacheStalePeriod(key));
+    try {
+      final object = await store.retrieveCacheData(key);
+      if (object == null) return info;
+      if (until.difference(object.validTill).abs() < const Duration(minutes: 1)) return info;
+      await store.putFile(object.copyWith(validTill: until));
+      return FileInfo(info.file, FileSource.Cache, until, info.originalUrl);
+    } on Object {
+      // A read must not fail because the bookkeeping did.
+      return info;
+    }
+  }
 
   @override
   Future<FileInfo?> getFileFromMemory(String key) => super.getFileFromMemory(_canonical(key, key));

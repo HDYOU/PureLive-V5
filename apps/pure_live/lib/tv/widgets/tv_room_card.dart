@@ -271,6 +271,7 @@ class TvCover extends StatelessWidget {
         url: address,
         fit: fit,
         memCacheWidth: effectiveWidth,
+        cacheKeySuffix: coverImageCacheKeySuffix,
         placeholder: (_) => placeholder,
         error: (_) => placeholder,
       ),

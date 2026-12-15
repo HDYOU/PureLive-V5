@@ -6,6 +6,11 @@ import 'package:flutter/widgets.dart';
 import 'package:live_ui/src/scope.dart';
 import 'package:live_ui/src/widgets/image_request_scope.dart';
 
+/// Marks a cache key as a room cover, the one kind of picture the app keeps
+/// on the short cache lifetime (`W05`): covers go stale quickly on the
+/// platforms, avatars and emoticons do not.
+const String coverImageCacheKeySuffix = '#cover';
+
 /// A cached network image the way 3.x's cards and avatars loaded theirs:
 /// the cache manager, headers and cache epoch of [LiveUiScope], a decode
 /// width, no fade, and the old picture kept while a new address loads.
@@ -21,6 +26,7 @@ class LiveNetworkImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.filterQuality = FilterQuality.low,
     this.deferWhileFlinging = false,
+    this.cacheKeySuffix = '',
     super.key,
   });
 
@@ -54,6 +60,10 @@ class LiveNetworkImage extends StatefulWidget {
   /// ancestor [Scrollable] recommends deferred loading (fast ballistic flings),
   /// loading as soon as scrolling slows down or settles.
   final bool deferWhileFlinging;
+
+  /// Appended to [LiveUiConfig.imageCacheKey], so the app's cache policy can
+  /// tell this picture's kind apart ([coverImageCacheKeySuffix] for covers).
+  final String cacheKeySuffix;
 
   @override
   State<LiveNetworkImage> createState() => _LiveNetworkImageState();
@@ -166,7 +176,7 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
     _needsSync = false;
     final config = LiveUiScope.of(context);
     final factory = config.imageRequestFactory;
-    final diskKey = config.imageCacheKey(widget.url);
+    final diskKey = config.imageCacheKey(widget.url) + widget.cacheKeySuffix;
     final changed = factory != _factory || widget.url != _url || diskKey != _diskKey;
     final wasActive = _managedActive;
     final previous = _lease;
@@ -279,7 +289,7 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
     }
     final baseHeaders = _config.imageHeaders?.call(widget.url);
     final headers = lease == null ? baseHeaders : <String, String>{...?baseHeaders, ...lease.headers};
-    final cacheKey = lease?.cacheKey ?? _config.imageCacheKey(widget.url);
+    final cacheKey = lease?.cacheKey ?? _config.imageCacheKey(widget.url) + widget.cacheKeySuffix;
     final generation = _requestGeneration;
     final image = CachedNetworkImage(
       key: _factory == null ? null : ValueKey(_childGeneration),

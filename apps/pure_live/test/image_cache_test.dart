@@ -136,7 +136,7 @@ void main() {
     );
     expect(config.cacheKey, appImageCacheKey);
     expect(appImageCacheKey, isNot('libCachedImageData'), reason: "not flutter_cache_manager's default");
-    expect(config.stalePeriod, const Duration(minutes: 30));
+    expect(config.stalePeriod, imageStalePeriod);
     expect(config.maxNrOfCacheObjects, 320);
     expect(config.fileService, isA<IsolateImageFileService>(), reason: 'downloads off the UI isolate (R01.3)');
     // flutter_cache_manager keeps the files in <temp>/<key> (IOFileSystem).
