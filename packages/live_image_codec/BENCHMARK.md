@@ -68,9 +68,11 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 **Rust 更慢的地方（可解释、已知）**
 
-- 缩到 720 px 的 JPEG 封面 0.34×：Skia 在 JPEG 熵解码阶段用 **reduced IDCT**
-  （1/8、1/4 尺寸直接出图），我们解满尺寸再 box 降采样。要追平得绕开 `image`
-  直连 `zune-jpeg` 的缩放解码（`image` 不暴露该能力），属下一步工作。
+- 缩到 720 px 的 JPEG 封面 0.34×：Skia（libjpeg-turbo）在 IDCT 阶段就按
+  1/2、1/4、1/8 出小图（reduced IDCT），我们解满尺寸再 box 降采样。纯 Rust 这边
+  没有等价能力：`zune-jpeg` 的 `DecoderOptions::set_max_width/height` 只是尺寸上限
+  （超了报错），不缩放；`jpeg-decoder` 也没有。要单次解码追平只能接 libjpeg-turbo
+  （C，`mozjpeg` crate）或自己 fork zune-jpeg 改 IDCT。工程上更划算的是缓存缩略图。
   WebP 没有这个问题：`wpd` 的 `Options::scale` 在解码时缩放，不额外解一次。
 - BMP 0.78×：`image` 的 BMP 走通用像素管线，Skia 有专门的快路径；BMP 只在本地文件出现，优先级低。
 - `rust image` 列普遍比 `rust decode` 多 2–45 ms：`ui.ImmutableBuffer.fromUint8List`
@@ -98,7 +100,7 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 ## 已知限制
 
 - 不支持 AVIF（需要 C 的 dav1d/rav1e；`image` 的 `avif` 特性未开）。
-- JPEG 没有 reduced IDCT，大图缩略解码慢于 Skia。
+- JPEG 没有 reduced IDCT，大图缩略解码慢于 Skia（纯 Rust 无此能力，见上）。
 - 每张图的 `ui.Image` 上传有且只有一次引擎拷贝，跨 FFI 的“真正零拷贝”在当前
   Flutter 公开 API 下不可达；`decodeRgba` 会额外复制一份像素给调用方，需要零拷贝时用 `decode()`。
 - `benchmark/corpus/`、`rust/target/`、`native/` 都不入库。
