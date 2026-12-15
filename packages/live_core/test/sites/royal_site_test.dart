@@ -287,13 +287,14 @@ void main() {
       expect(Uri.parse(room.cover).queryParameters['t'], isNotNull);
       expect(room.link, 'https://cn.royalcams.com/anna-1');
       // The chat header's first interest is the room's own tag, and it is the
-      // area the room hands its catalogue navigation.
-      expect(room.area, 'dancing');
+      // area the room hands its catalogue navigation. The site names a tag in
+      // English; the app shows it in Chinese.
+      expect(room.area, '跳舞');
       expect(room.areaId, 'female/dancing');
       final area = room.areaReference!;
       expect(area.areaType, 'tag');
       expect(area.areaId, 'female/dancing');
-      expect(area.areaName, 'dancing');
+      expect(area.areaName, '跳舞');
       // The tag carries the site's icon template, and [RoyalApi.tag] fills
       // its size and extension in; a room's own area keeps no picture.
       expect(RoyalApi.tag(jsonDecode(_chatData))?.icon, 'https://i.bgicdn.com/images/tags/default/dancing/16/2x/img.webp');
@@ -449,6 +450,24 @@ void main() {
       expect(categories.first.children.map((area) => area.areaId), contains('asian'));
       expect(SiteIds.supported, contains(SiteIds.royal));
       expect(SiteIds.ignoresRoomIdCase(SiteIds.royal), isTrue);
+    });
+
+    test('every tag the app names is Chinese, and a tag it does not keeps the site text', () {
+      for (final entry in RoyalSite.tagNames.entries) {
+        expect(RegExp(r'^[\u4e00-\u9fff+\-0-9]+$').hasMatch(entry.value), isTrue, reason: entry.key);
+      }
+      expect(RoyalSite.tagName('dancing'), '跳舞');
+      expect(RoyalSite.tagName('anal-play'), '肛交');
+      // A code nobody translated: the site's own text, then the code itself.
+      expect(RoyalSite.tagName('brand-new', fallback: 'brand new'), 'brand new');
+      expect(RoyalSite.tagName('brand-new'), 'brand-new');
+      // The areas of the catalogue and of the interests are all Chinese.
+      for (final name in [
+        for (final area in RoyalSite.areas) area.name,
+        for (final code in RoyalSite.interestCodes) RoyalSite.tagName(code),
+      ]) {
+        expect(RegExp(r'[A-Za-z]').hasMatch(name), isFalse, reason: name);
+      }
     });
 
     test('the interests with a picture stand as areas of their own', () async {

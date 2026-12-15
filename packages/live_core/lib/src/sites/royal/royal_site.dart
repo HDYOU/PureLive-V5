@@ -106,6 +106,64 @@ final class RoyalSite extends LiveSite
     (id: 'couples', name: '情侣', tab: 'couples', category: null, tag: null),
   ];
 
+  /// The Chinese name of a tag, by the code the site gives it (`dancing`,
+  /// `anal-play`): the site labels a tag in English only, so its own text is
+  /// not what the app shows. A code not listed keeps the site's text.
+  static const Map<String, String> tagNames = {
+    'anal-play': '肛交',
+    'ass-fucking': '后庭',
+    'blowjob': '口交',
+    'camshow': '摄像头秀',
+    'chatting': '聊天',
+    'cock-sucking': '吮吸',
+    'cumming': '高潮',
+    'cunnilingus': '舔阴',
+    'dancing': '跳舞',
+    'deepthroat': '深喉',
+    'dildo-play': '假阳具',
+    'dildofucking': '假阳具插',
+    'dildoing': '假阳具自慰',
+    'dreaming': '睡梦',
+    'enjoying': '享受',
+    'feet-fuck': '足交',
+    'female-domination': '女支配',
+    'fingering': '指交',
+    'fisting': '拳交',
+    'flashing': '露出',
+    'foot-fetish': '足恋',
+    'fucking': '性交',
+    'fucking-hard': '猛干',
+    'girl-on-girl': '女女',
+    'group-sex': '群交',
+    'handjob': '手活',
+    'hd-plus': '高清频道',
+    'jerking': '撸动',
+    'kissing': '接吻',
+    'licking': '舔',
+    'love-making': '做爱',
+    'lovense': '玩具互动',
+    'massage': '按摩',
+    'masturbation': '自慰',
+    'mobile-live': '手机直播',
+    'new-teens': '新少女',
+    'no-fucking': '不插入',
+    'pussyrubbing': '摩擦',
+    'recordable': '可录制',
+    'rubbing': '蹭',
+    'smoking': '抽烟',
+    'squirt': '潮吹',
+    'stripping': '脱衣',
+    'striptease': '脱衣秀',
+    'sucking': '吸吮',
+    'teasing': '挑逗',
+    'toys': '玩具',
+  };
+
+  /// The name of tag [code] in Chinese: its own, or the site's text as it
+  /// came (a tag nobody translated yet still names a room).
+  static String tagName(String code, {String fallback = ''}) =>
+      tagNames[code] ?? (fallback.isEmpty ? code : fallback);
+
   /// The site's interests (its `tags`) that carry a picture of their own, and
   /// so can stand as an area with artwork: `anal-play`, `dancing`, `squirt`.
   ///
@@ -113,37 +171,38 @@ final class RoyalSite extends LiveSite
   /// and an icon sprite), while these have a 16-pixel icon at
   /// `images/tags/default/<code>/16/2x/img.webp` — every code here was checked
   /// against that CDN and answers, and its listing is not empty (the counts in
-  /// the site's own answers run from hundreds to over a thousand rooms).
-  static const List<({String id, String name, String code})> interests = [
-    (id: 'anal-play', name: '肛交', code: 'anal-play'),
-    (id: 'camshow', name: '摄像头秀', code: 'camshow'),
-    (id: 'chatting', name: '聊天', code: 'chatting'),
-    (id: 'cumming', name: '高潮', code: 'cumming'),
-    (id: 'dancing', name: '跳舞', code: 'dancing'),
-    (id: 'dildo-play', name: '假阳具', code: 'dildo-play'),
-    (id: 'dildofucking', name: '假阳具插', code: 'dildofucking'),
-    (id: 'dildoing', name: '假阳具自慰', code: 'dildoing'),
-    (id: 'dreaming', name: '睡梦', code: 'dreaming'),
-    (id: 'enjoying', name: '享受', code: 'enjoying'),
-    (id: 'feet-fuck', name: '足交', code: 'feet-fuck'),
-    (id: 'female-domination', name: '女支配', code: 'female-domination'),
-    (id: 'fingering', name: '指交', code: 'fingering'),
-    (id: 'fisting', name: '拳交', code: 'fisting'),
-    (id: 'flashing', name: '露出', code: 'flashing'),
-    (id: 'foot-fetish', name: '足恋', code: 'foot-fetish'),
-    (id: 'fucking', name: '性交', code: 'fucking'),
-    (id: 'fucking-hard', name: '猛干', code: 'fucking-hard'),
-    (id: 'handjob', name: '手活', code: 'handjob'),
-    (id: 'kissing', name: '接吻', code: 'kissing'),
-    (id: 'licking', name: '舔', code: 'licking'),
-    (id: 'lovense', name: '玩具互动', code: 'lovense'),
-    (id: 'massage', name: '按摩', code: 'massage'),
-    (id: 'masturbation', name: '自慰', code: 'masturbation'),
-    (id: 'no-fucking', name: '不插入', code: 'no-fucking'),
-    (id: 'pussyrubbing', name: '摩擦', code: 'pussyrubbing'),
-    (id: 'squirt', name: '潮吹', code: 'squirt'),
-    (id: 'stripping', name: '脱衣', code: 'stripping'),
-    (id: 'sucking', name: '吸吮', code: 'sucking'),
+  /// the site's own answers run from hundreds to over a thousand rooms). The
+  /// names come from [tagNames].
+  static const List<String> interestCodes = [
+    'anal-play',
+    'camshow',
+    'chatting',
+    'cumming',
+    'dancing',
+    'dildo-play',
+    'dildofucking',
+    'dildoing',
+    'dreaming',
+    'enjoying',
+    'feet-fuck',
+    'female-domination',
+    'fingering',
+    'fisting',
+    'flashing',
+    'foot-fetish',
+    'fucking',
+    'fucking-hard',
+    'handjob',
+    'kissing',
+    'licking',
+    'lovense',
+    'massage',
+    'masturbation',
+    'no-fucking',
+    'pussyrubbing',
+    'squirt',
+    'stripping',
+    'sucking',
   ];
 
   /// The area of a catalogue entry: its id keeps the entry, the listing is
@@ -152,7 +211,9 @@ final class RoyalSite extends LiveSite
       LiveArea(
         platform: _site,
         areaType: 'catalog',
-        typeName: '女孩',
+        // The catalogue's tab is the room's kind, and the app names both in
+        // Chinese.
+        typeName: area.tab == 'couples' ? '情侣' : '女孩',
         areaId: area.id,
         areaName: area.name,
         areaPic: picture,
@@ -188,14 +249,14 @@ final class RoyalSite extends LiveSite
         id: 'interests',
         name: '兴趣',
         children: [
-          for (final interest in interests)
+          for (final code in interestCodes)
             LiveArea(
               platform: _site,
               areaType: 'tag',
               typeName: '兴趣',
-              areaId: 'female/${interest.code}',
-              areaName: interest.name,
-              areaPic: RoyalApi.tagIconUrl(interest.code.replaceAll('-', '_')),
+              areaId: 'female/$code',
+              areaName: tagName(code),
+              areaPic: RoyalApi.tagIconUrl(code.replaceAll('-', '_')),
             ),
         ],
       ),
@@ -419,7 +480,7 @@ final class RoyalSite extends LiveSite
       restriction: room.isPrivate ? LiveRestriction.private : LiveRestriction.none,
       // The chat header's first interest names the room, and its tag lists
       // the rooms of the same interest.
-      area: tag?.name ?? '',
+      area: tag == null ? '' : tagName(tag.code, fallback: tag.name),
       areaId: tag?.areaId,
       areaReference: switch (tag) {
         final RoyalTag tag => LiveArea(
@@ -427,7 +488,7 @@ final class RoyalSite extends LiveSite
           areaType: 'tag',
           typeName: '标签',
           areaId: tag.areaId,
-          areaName: tag.name,
+          areaName: tagName(tag.code, fallback: tag.name),
           // Only some interests have a picture, and it is a 16-pixel icon of
           // the tag; a tag without one is left as the app draws it.
           areaPic: tag.icon,
