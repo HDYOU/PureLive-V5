@@ -21,7 +21,12 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: Center(child: RoomAvatarBadge(room: LiveRoom(platform: 'huya', roomId: '2'), size: 40)),
+          body: Center(
+            child: RoomAvatarBadge(
+              room: LiveRoom(platform: 'huya', roomId: '2'),
+              size: 40,
+            ),
+          ),
         ),
       ),
     );

@@ -158,12 +158,7 @@ class _RoomAutomationManagerState extends ConsumerState<RoomAutomationManager> {
         // still know each picture.
         _store.follows.watchAll().listen((rows) {
           if (mounted) {
-            setState(
-              () => _avatars = {
-                ...roomAvatarIndex(widget.sourceRooms),
-                ...roomAvatarIndex(rows),
-              },
-            );
+            setState(() => _avatars = {...roomAvatarIndex(widget.sourceRooms), ...roomAvatarIndex(rows)});
           }
         }, onError: _error),
       );
@@ -471,11 +466,7 @@ class _RoomAutomationManagerState extends ConsumerState<RoomAutomationManager> {
                     }
                     return ListTile(
                       key: ValueKey('automation-task-${task.id}'),
-                      leading: RoomAvatarBadge(
-                        room: task.room,
-                        size: 40,
-                        avatarUrl: _avatars[task.room.identityKey],
-                      ),
+                      leading: RoomAvatarBadge(room: task.room, size: 40, avatarUrl: _avatars[task.room.identityKey]),
                       title: Text(task.room.displayNick(platformName(task.room.platform))),
                       subtitle: Text(
                         '${roomAppointmentLabel(task)} · ${i18n(roomScheduleStateKey(task, DateTime.now()))}',
