@@ -10,6 +10,7 @@ import 'package:pure_live/app/services.dart';
 import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/rooms/related_rooms_controller.dart';
+import 'package:pure_live/shared/rooms/room_avatar_badge.dart';
 import 'package:pure_live/shared/rooms/room_picker.dart';
 import 'package:pure_live/shared/rooms/room_text_resolver.dart';
 import 'package:pure_live/shared/rooms/room_texts.dart';
@@ -62,6 +63,8 @@ class _RelatedRoomsDialogState extends ConsumerState<RelatedRoomsDialog> {
     tools: widget.store.roomTools,
     resolve: widget.resolve ?? _resolve,
   );
+  Map<String, String> _avatars = const {};
+  StreamSubscription<List<LiveRoom>>? _follows;
   bool _opening = false;
   Future<LiveRoom?> _resolve(String text, CancelToken cancel) => resolveRoomReferenceText(
     text,
@@ -70,8 +73,19 @@ class _RelatedRoomsDialogState extends ConsumerState<RelatedRoomsDialog> {
     follows: widget.store.follows,
     cancel: cancel,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    // Stored members keep no picture; follows still know the last one.
+    _follows = widget.store.follows.watchAll().listen((rooms) {
+      if (mounted) setState(() => _avatars = roomAvatarIndex(rooms));
+    });
+  }
+
   @override
   void dispose() {
+    unawaited(_follows?.cancel());
     _owner.dispose();
     _input.dispose();
     super.dispose();
@@ -171,7 +185,7 @@ class _RelatedRoomsDialogState extends ConsumerState<RelatedRoomsDialog> {
               ListTile(
                 key: ValueKey('related-room-${target.identityKey}'),
                 contentPadding: EdgeInsets.zero,
-                leading: _RelatedAvatar(room: target, size: 40),
+                leading: RoomAvatarBadge(room: target, size: 40, avatarUrl: _avatars[target.identityKey]),
                 title: Text(
                   target.nick.isEmpty ? target.roomId : target.nick,
                   maxLines: 1,
@@ -271,9 +285,36 @@ class RelatedRoomSummary extends StatefulWidget {
 
 class _RelatedRoomSummaryState extends State<RelatedRoomSummary> {
   late Stream<List<LiveRoom>> _rooms = widget.store.roomTools.watchRelated(widget.room);
+  Map<String, String> _avatars = const {};
+  StreamSubscription<List<LiveRoom>>? _follows;
+
+  @override
+  void initState() {
+    super.initState();
+    _watchAvatars();
+  }
+
+  /// Stored members keep no picture; follows still know the last one.
+  void _watchAvatars() {
+    unawaited(_follows?.cancel());
+    _follows = widget.store.follows.watchAll().listen((rooms) {
+      if (mounted) setState(() => _avatars = roomAvatarIndex(rooms));
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_follows?.cancel());
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(RelatedRoomSummary oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.store, widget.store)) {
+      _avatars = const {};
+      _watchAvatars();
+    }
     if (!identical(oldWidget.store, widget.store) || !widget.room.hasSameIdentity(oldWidget.room)) {
       _rooms = widget.store.roomTools.watchRelated(widget.room);
     }
@@ -322,7 +363,7 @@ class _RelatedRoomSummaryState extends State<RelatedRoomSummary> {
                   constraints: const BoxConstraints(maxWidth: 280),
                   child: ActionChip(
                     key: ValueKey('related-quick-${target.identityKey}'),
-                    avatar: _RelatedAvatar(room: target, size: 28),
+                    avatar: RoomAvatarBadge(room: target, size: 28, avatarUrl: _avatars[target.identityKey]),
                     avatarBoxConstraints: const BoxConstraints.tightFor(width: 28, height: 28),
                     label: ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 28),
@@ -352,45 +393,4 @@ class _RelatedRoomSummaryState extends State<RelatedRoomSummary> {
       );
     },
   );
-}
-
-/// The stored avatar and source identity, with the same cached image/fallback
-/// policy as ordinary room cards. This does not resolve or refresh a room.
-class _RelatedAvatar extends StatelessWidget {
-  const new({required this.room, required this.size});
-  final LiveRoom room;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final badge = size <= 28 ? 12.0 : 16.0;
-    return SizedBox.square(
-      dimension: size,
-      child: Stack(
-        children: [
-          CommonAvatar(
-            avatarUrl: room.avatar,
-            fallbackName: room.nick.isEmpty ? room.roomId : room.nick,
-            radius: size / 2,
-          ),
-          PositionedDirectional(
-            end: 0,
-            bottom: 0,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: scheme.surface,
-                shape: BoxShape.circle,
-                border: Border.all(color: scheme.surface, width: 1.5),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(1.5),
-                child: PlatformLogo(room.platform, size: badge),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

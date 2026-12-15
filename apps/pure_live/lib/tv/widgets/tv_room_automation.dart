@@ -9,6 +9,7 @@ import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/rooms/room_automation_manager.dart';
 import 'package:pure_live/shared/rooms/room_automation_targets.dart';
+import 'package:pure_live/shared/rooms/room_avatar_badge.dart';
 import 'package:pure_live/shared/rooms/room_picker.dart';
 import 'package:pure_live/shared/rooms/room_schedule_dialog.dart';
 import 'package:pure_live/shared/rooms/room_texts.dart';
@@ -141,6 +142,7 @@ class _TvRoomAutomationDialogState extends State<_TvRoomAutomationDialog> {
   List<RoomOpenSchedule> _schedules = const [];
   List<RoomLiveOpenRule> _rules = const [];
   List<StoreTag> _tags = const [];
+  Map<String, String> _avatars = const {};
   bool _loading = true;
   bool _busy = false;
 
@@ -155,11 +157,15 @@ class _TvRoomAutomationDialogState extends State<_TvRoomAutomationDialog> {
       final schedules = await widget.store.roomSchedules.all();
       final rules = await widget.store.roomLiveOpen.all();
       final tags = await widget.store.tags.all();
+      final follows = await widget.store.follows.all();
       if (!mounted) return;
       setState(() {
         _schedules = schedules;
         _rules = rules;
         _tags = tags;
+        // Presets keep identity only; follows and the caller's browse lists
+        // still know each picture.
+        _avatars = {...roomAvatarIndex(widget.sourceRooms), ...roomAvatarIndex(follows)};
         _loading = false;
       });
     } on Object {
@@ -392,9 +398,17 @@ class _TvRoomAutomationDialogState extends State<_TvRoomAutomationDialog> {
                             itemBuilder: (context, index) {
                               if (_live) {
                                 final rule = _rules[index];
+                                final room = rule.room;
                                 return TvOptionRow(
                                   key: ValueKey('tv-automation-rule-${rule.id}'),
-                                  icon: TvIcons.liveInterruption,
+                                  icon: room == null ? TvIcons.liveInterruption : null,
+                                  leading: room == null
+                                      ? null
+                                      : RoomAvatarBadge(
+                                          room: room,
+                                          size: scale.px(34),
+                                          avatarUrl: _avatars[room.identityKey],
+                                        ),
                                   label: liveOpenRuleLabel(rule, tagMap),
                                   description: i18n(
                                     rule.failed
@@ -410,6 +424,11 @@ class _TvRoomAutomationDialogState extends State<_TvRoomAutomationDialog> {
                               return TvOptionRow(
                                 key: ValueKey('tv-automation-schedule-${task.id}'),
                                 icon: TvIcons.scheduledOpen,
+                                leading: RoomAvatarBadge(
+                                  room: task.room,
+                                  size: scale.px(34),
+                                  avatarUrl: _avatars[task.room.identityKey],
+                                ),
                                 label: task.room.displayNick(platformName(task.room.platform)),
                                 description:
                                     '${roomAppointmentLabel(task)} · ${i18n(roomScheduleStateKey(task, DateTime.now()))}',

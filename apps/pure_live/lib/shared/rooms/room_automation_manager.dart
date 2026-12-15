@@ -9,6 +9,7 @@ import 'package:pure_live/app/services.dart';
 import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/rooms/room_automation_targets.dart';
+import 'package:pure_live/shared/rooms/room_avatar_badge.dart';
 import 'package:pure_live/shared/rooms/room_live_policy_dialog.dart';
 import 'package:pure_live/shared/rooms/room_picker.dart';
 import 'package:pure_live/shared/rooms/room_schedule_dialog.dart';
@@ -67,6 +68,7 @@ class _RoomAutomationManagerState extends ConsumerState<RoomAutomationManager> {
   List<RoomOpenSchedule> _schedules = const [];
   List<RoomLiveOpenRule> _rules = const [];
   List<StoreTag> _tags = const [];
+  Map<String, String> _avatars = const {};
   bool _ready = false;
   String _query = '';
   bool _busy = false;
@@ -129,6 +131,7 @@ class _RoomAutomationManagerState extends ConsumerState<RoomAutomationManager> {
   @override
   void initState() {
     super.initState();
+    _avatars = roomAvatarIndex(widget.sourceRooms);
     _subscriptions
       ..add(
         _store.roomSchedules.watch().listen((rows) {
@@ -148,6 +151,20 @@ class _RoomAutomationManagerState extends ConsumerState<RoomAutomationManager> {
       ..add(
         _store.tags.watchAll().listen((rows) {
           if (mounted) setState(() => _tags = rows);
+        }, onError: _error),
+      )
+      ..add(
+        // Presets keep identity only; follows and the caller's browse lists
+        // still know each picture.
+        _store.follows.watchAll().listen((rows) {
+          if (mounted) {
+            setState(
+              () => _avatars = {
+                ...roomAvatarIndex(widget.sourceRooms),
+                ...roomAvatarIndex(rows),
+              },
+            );
+          }
         }, onError: _error),
       );
   }
@@ -419,8 +436,12 @@ class _RoomAutomationManagerState extends ConsumerState<RoomAutomationManager> {
                           onChanged: _busy ? null : (_) => _pick(rule.id, rule),
                         );
                       }
+                      final room = rule.room;
                       return ListTile(
                         key: ValueKey('automation-rule-${rule.id}'),
+                        leading: room == null
+                            ? const Icon(AppIcons.tag)
+                            : RoomAvatarBadge(room: room, size: 40, avatarUrl: _avatars[room.identityKey]),
                         title: Text(liveOpenRuleLabel(rule, tagNames)),
                         subtitle: Text(
                           i18n(
@@ -450,6 +471,11 @@ class _RoomAutomationManagerState extends ConsumerState<RoomAutomationManager> {
                     }
                     return ListTile(
                       key: ValueKey('automation-task-${task.id}'),
+                      leading: RoomAvatarBadge(
+                        room: task.room,
+                        size: 40,
+                        avatarUrl: _avatars[task.room.identityKey],
+                      ),
                       title: Text(task.room.displayNick(platformName(task.room.platform))),
                       subtitle: Text(
                         '${roomAppointmentLabel(task)} · ${i18n(roomScheduleStateKey(task, DateTime.now()))}',
