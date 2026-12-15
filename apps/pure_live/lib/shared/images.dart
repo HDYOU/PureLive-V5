@@ -113,6 +113,11 @@ String? siteFromImageUrl(String url) {
   if (host.contains('sixroom')) return 'sixRoom';
   if (host.contains('looklive')) return 'lookLive';
   if (host.contains('seventeen')) return 'seventeenLive';
+  // ROYAL and Stripchat covers and avatars do not sit on the site's own
+  // domain: ROYAL serves them from its `bgicdn.com` image host, Stripchat
+  // from `strpst.com` and the `doppiocdn` image hosts.
+  if (host.contains('bgicdn')) return 'royal';
+  if (host.contains('strpst') || host.contains('doppiocdn')) return 'stripchat';
   return null;
 }
 
