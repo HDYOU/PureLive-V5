@@ -83,6 +83,44 @@ SVG 是唯一没有原生像素的格式，所以目标尺寸不是一次重采�
 也就是说封面/宫格那种 256 px 的位置上，一个站标 0.84 ms 就能出图，而且**不存在**
 “解满 512 再缩”的浪费——`resvg` 直接按 256 栅格化。Skia 完全不解 SVG，这一项是净增能力。
 
+### 对 flutter_svg：同尺寸出像素，谁快
+
+`flutter test benchmark/svg_benchmark.dart`，同一个 `logo_512x512.svg`，同一进程：
+
+- `rust native`：直接调 `pli_decode_into`，buffer 复用过，等于 usvg 解析 + tiny-skia 栅格化本身；
+- `rust`：`RustImageDecoder.decodeRgba`，多一次「拷进新的 `Uint8List`」；
+- `svg parse`：`vg.loadPicture`，vector_graphics 的整段编译（XML、CSS、变换烘焙），还没出像素；
+- `svg raster`：`picture.toImage(n, n)`，Skia 把 picture 画成位图；
+- `svg total`：解析 + 栅格化，即第一帧的代价。
+
+| 尺寸 | rust native | rust | rust image | svg parse | svg raster | svg total | total ÷ rust native |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 128×128 | 0.33 ms | 0.43 ms | 0.66 ms | 0.16 ms | 0.10 ms | 0.26 ms | 0.78 |
+| 256×256 | 0.83 ms | 1.13 ms | 1.35 ms | 0.15 ms | 0.69 ms | 0.84 ms | 1.00 |
+| 512×512 | 2.55 ms | 3.65 ms | 3.82 ms | 0.14 ms | 1.60 ms | 1.74 ms | 0.68 |
+
+`svg raster` 在 512 上抖动很大（另一轮 1.57、2.40 都有）；128 与 256 两档重复三轮基本稳定。
+**结论：出同样一张位图，两边同档，flutter_svg 略占优**——128 与 512 两档它的总耗时
+分别是我们的 0.78× 和 0.68×，256 打平。差距的一部分在固定成本：它的编译只要 0.14–0.16 ms，
+我们的 usvg 解析也在同一量级，但 512 的 `svg raster` 一轮 1.60、另一轮 2.40，
+所以宽尺寸上「持平」比「谁更快」更准确。画出来是同一张图：512×512 逐像素比较，平均通道差 **0.21**、
+最大 68（只出现在抗锯齿边缘）。
+
+两者的差别不在速度，在**形态**：
+
+| | `resvg`（本库） | `flutter_svg` |
+| --- | --- | --- |
+| 产物 | 位图（RGBA，可直接进 `ui.Image`/缓存/写文件） | 保留的 `ui.Picture`，绘制时由光栅线程画 |
+| 分辨率 | 一次性，按尺寸各缓存一份 | 与分辨率无关，放大不糊，且不占内存 |
+| `<text>` | 不渲染（没有字体库） | 渲染，走 `dart:ui` 的段落排版 |
+| 依赖 | 各平台 `.so`（Native Assets 编） | 纯 Dart，零原生依赖，Web 可用 |
+| 用在 | 服务端/离线：缩略图、通知图标、分享图、上传前预览、封面缓存里混着 SVG | 界面上直接摆一个矢量图 |
+
+所以这不是「换掉谁」的关系：界面上要显示 SVG，用 `flutter_svg` 更合适；只有当 SVG 必须
+变成一张和封面同一条管线里的位图（缓存、预生成、跨进程传、给非 Flutter 的地方用）时，
+本库的路径才有意义。`flutter_svg` 在本包里只是 `dev_dependencies`，专门给这个基准用，
+不参与 App 构建。
+
 ### JPEG XL 对 libjxl（C）
 
 Skia 不解 JXL，机器上也没有 `djxl`，所以拿 `pillow-jxl-plugin`（ctypes 调 libjxl 官方 C 实现）
