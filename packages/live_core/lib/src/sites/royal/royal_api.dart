@@ -32,7 +32,7 @@ final class RoyalCard {
 @immutable
 final class RoyalTag {
   /// Creates the tag.
-  const new({required this.tab, required this.code, required this.name});
+  const new({required this.tab, required this.code, required this.name, this.icon = ''});
 
   /// The tab the tag belongs to (`female`, `couples`): its listing is that
   /// tab's.
@@ -43,6 +43,12 @@ final class RoyalTag {
 
   /// The label the site shows.
   final String name;
+
+  /// The tag's own icon, in the site's template form
+  /// (`…/images/tags/default/dancing/{size}/2x/img.{ext}`), or empty for a
+  /// tag the site gives no picture: only some tags have one. Its only size
+  /// is 16 (32 at 2x), so it is an icon, not artwork.
+  final String icon;
 
   /// The room's area: a tag libels a room, and its own list keeps the tab.
   String get areaId => '$tab/$code';
@@ -301,10 +307,35 @@ abstract final class RoyalApi {
     };
     if (code.isEmpty) return null;
     final name = _clean(first.text);
-    return RoyalTag(tab: tab, code: code, name: name.isEmpty ? code : name);
+    return RoyalTag(tab: tab, code: code, name: name.isEmpty ? code : name, icon: _icon(first.icon));
   }
 
-  static List<({String url, String text})> _tagLinks(Object? body) {
+  /// The size the tag icons are served at (their only one; 2x doubles it).
+  static const String tagIconSize = '16';
+
+  /// The icon of a tag by [code] (`https://…/images/tags/default/dancing/16/
+  /// 2x/img.webp`): the site serves one size only, for the tags that have a
+  /// picture at all ([RoyalTag.icon] names the same template per room).
+  static String tagIconUrl(String code) =>
+      '$mediaBase/images/tags/default/$code/$tagIconSize/2x/img.webp';
+
+  /// A tag icon URL out of the site's template ([RoyalTag.icon]), or empty
+  /// when the template names no picture.
+  static String _icon(String template) {
+    if (template.isEmpty) return '';
+    return _absolute(
+      template.replaceAll('{size}', tagIconSize).replaceAll('{ext}', 'webp'),
+    );
+  }
+
+  /// The icon template of one tag entry (`icon.src`), or empty.
+  static String _tagIcon(Object? entry) {
+    if (entry is! Map) return '';
+    final icon = entry['icon'];
+    return icon is Map ? _text(icon['src']) : '';
+  }
+
+  static List<({String url, String text, String icon})> _tagLinks(Object? body) {
     if (body is! Map) return const [];
     final result = body['result'];
     final profile = result is Map ? result['miniProfile'] : null;
@@ -317,6 +348,7 @@ abstract final class RoyalApi {
           (
             url: _text((entry['link']! as Map<Object?, Object?>)['url']),
             text: _text((entry['link']! as Map<Object?, Object?>)['text']),
+            icon: _tagIcon(entry),
           ),
     ];
   }

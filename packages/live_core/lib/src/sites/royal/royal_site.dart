@@ -145,12 +145,16 @@ final class RoyalSite extends LiveSite
     ];
   }
 
-  /// The picture a catalogue entry shows in the app's area list: the first
-  /// room of its listing, since the site has no cover of its own (its
-  /// catalogue is words and an icon sprite, no picture). A category with no
-  /// live room, or an answer that fails, leaves the entry without one and the
-  /// app draws its own.
+  /// The picture a catalogue entry shows in the app's area list.
+  ///
+  /// Only some of the site's interests have a picture, and it is a 16-pixel
+  /// icon (`images/tags/default/<code>/16/2x/img.webp`); a catalogue category
+  /// has none of its own, so an entry without an icon borrows the first room
+  /// of its listing — a category that has no live room, or an answer that
+  /// fails, is left without a picture and the app draws its own.
   Future<String> _cover(({String id, String name, String tab, String? category, String? tag}) area) async {
+    final icon = await _tagIcon(area.tag ?? area.category ?? '');
+    if (icon.isNotEmpty) return icon;
     try {
       final response = await _get(
         RoyalApi.listingUrl(tab: area.tab, offset: 0, limit: 1, category: area.category, tag: area.tag),
@@ -162,6 +166,24 @@ final class RoyalSite extends LiveSite
     } on Object {
       return '';
     }
+  }
+
+  /// The site's own icon of the interest [code], or '' when it has none: the
+  /// answer is a picture or a 404, so the entry is asked once. The site spells
+  /// an interest's icon with underscores (`anal_play` for `anal-play`).
+  Future<String> _tagIcon(String code) async {
+    final plain = code.trim();
+    if (plain.isEmpty) return '';
+    for (final variant in {plain, plain.replaceAll('-', '_')}) {
+      final url = Uri.parse(RoyalApi.tagIconUrl(variant));
+      try {
+        final response = await _get(url, headers: {'user-agent': RoyalApi.userAgent});
+        if (response.status >= 200 && response.status < 300) return url.toString();
+      } on Object {
+        continue;
+      }
+    }
+    return '';
   }
 
   // Directory -----------------------------------------------------------------
@@ -359,6 +381,9 @@ final class RoyalSite extends LiveSite
           typeName: '标签',
           areaId: tag.areaId,
           areaName: tag.name,
+          // Only some interests have a picture, and it is a 16-pixel icon of
+          // the tag; a tag without one is left as the app draws it.
+          areaPic: tag.icon,
         ),
         _ => null,
       },
