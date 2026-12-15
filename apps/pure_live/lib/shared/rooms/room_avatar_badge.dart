@@ -21,7 +21,7 @@ Map<String, String> roomAvatarIndex(Iterable<LiveRoom> rooms) => {
 /// unknown, and the site's logo in a surface-coloured disc at the bottom end.
 class RoomAvatarBadge extends StatelessWidget {
   /// Creates the badge for [room] at [size] × [size].
-  const RoomAvatarBadge({required this.room, required this.size, this.avatarUrl, super.key});
+  const new({required this.room, required this.size, this.avatarUrl, super.key});
 
   /// The identity whose name stands in for a missing picture.
   final LiveRoom room;
