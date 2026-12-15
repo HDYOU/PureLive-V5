@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use live_image_codec::{decode_into, probe, pli_set_threads};
+use live_image_codec::{decode_into, pli_set_threads, probe};
 
 fn main() {
     let mut weights = 0u32;
@@ -23,15 +23,24 @@ fn main() {
     while index < args.len() {
         match args[index].as_str() {
             "--iters" => {
-                iters = args.get(index + 1).and_then(|v| v.parse().ok()).unwrap_or(15);
+                iters = args
+                    .get(index + 1)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(15);
                 index += 2;
             }
             "--max-dim" => {
-                max_dim = args.get(index + 1).and_then(|v| v.parse().ok()).unwrap_or(0);
+                max_dim = args
+                    .get(index + 1)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
                 index += 2;
             }
             "--threads" => {
-                weights = args.get(index + 1).and_then(|v| v.parse().ok()).unwrap_or(0);
+                weights = args
+                    .get(index + 1)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
                 index += 2;
             }
             other => {

@@ -36,6 +36,17 @@ rayon = "1.10"
 # caller's buffer and can scale while decoding (upstream `image-webp` is 3x
 # slower and has no scaled decode).
 wpd = { git = "https://github.com/halidecx/wpd", rev = "32db2ea1759d2ebf05b6c38bc0d99d84b5876c17" }
+# AVIF: `av1oxide` reimplements dav1d in stable Rust and carries its own HEIF
+# parsing, so AVIF needs no C dav1d. Decoding only: the `capi` feature (the
+# libdav1d C ABI) stays off.
+av1oxide = { version = "0.6", default-features = false, features = ["std"], optional = true }
+
+[features]
+# AVIF costs a few MB of `.so` and covers a format covers rarely use, so it is
+# switchable: `cargo build --release --no-default-features` drops it, and Dart
+# falls back to the engine decoder when a file it cannot read appears.
+default = ["avif"]
+avif = ["dep:av1oxide"]
 
 [dev-dependencies]
 png = "0.18"

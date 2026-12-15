@@ -15,7 +15,7 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 素材由 `benchmark/make_corpus.py` 合成（渐变 + 色块 + 噪点），不是任何平台的真实图片：
 封面 1280×720 / 1920×1080、手机截图 1080×2400、带 alpha 的头像 256×256、24 帧 GIF、
-无损与有损 WebP、BMP、LZW TIFF、CMYK JPEG。
+无损与有损 WebP、AVIF（`avifenc` 有才生成）、BMP、LZW TIFF、CMYK JPEG。
 
 ## Rust 单次解码（`pli_bench`，热循环，buffer 复用）
 
@@ -26,13 +26,14 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 | cmyk_1600x1067.jpg | 2.9 MiB | 3000×2000 | 68.83 ms | 67.58 ms | 87.2 |
 | cover_1280x720.jpg | 141 KiB | 1280×720 | 4.57 ms | 4.32 ms | 201.6 |
 | cover_1920x1080.jpg | 365 KiB | 1920×1080 | 11.43 ms | 10.44 ms | 181.5 |
-| photo_1600x900.webp | 108 KiB | 1600×900 | 7.41 ms | 7.28 ms | 194.3 |
-| photo_1600x900_lossless.webp | 2.0 MiB | 1600×900 | 21.92 ms | 21.75 ms | 65.7 |
-| photo_3000x2000.jpg | 1.1 MiB | 3000×2000 | 32.29 ms | 31.71 ms | 185.8 |
-| photo_800x600.bmp | 1.4 MiB | 800×600 | 1.47 ms | 1.29 ms | 326.0 |
-| photo_800x600.tif | 1.5 MiB | 800×600 | 12.32 ms | 11.96 ms | 39.0 |
-| screenshot_1080x2400.png | 4.6 MiB | 1080×2400 | 15.52 ms | 15.18 ms | 167.1 |
-| **合计** | **15.8 MiB** | **21.6 MPix** | **177.6 ms** | | **121.8** |
+| photo_1600x900.avif | 140 KiB | 1600×900 | 47.29 ms | 46.60 ms | 30.4 |
+| photo_1600x900.webp | 108 KiB | 1600×900 | 7.59 ms | 7.26 ms | 189.6 |
+| photo_1600x900_lossless.webp | 2.0 MiB | 1600×900 | 23.10 ms | 22.59 ms | 62.3 |
+| photo_3000x2000.jpg | 1.1 MiB | 3000×2000 | 31.51 ms | 30.55 ms | 190.4 |
+| photo_800x600.bmp | 1.4 MiB | 800×600 | 1.46 ms | 1.25 ms | 328.5 |
+| photo_800x600.tif | 1.5 MiB | 800×600 | 12.80 ms | 12.43 ms | 37.5 |
+| screenshot_1080x2400.png | 4.6 MiB | 1080×2400 | 16.16 ms | 15.35 ms | 160.4 |
+| **合计** | **15.9 MiB** | **23.1 MPix** | **227.3 ms** | | **101.5** |
 
 ## 同进程对比 Skia（`flutter test benchmark/decode_benchmark.dart`）
 
@@ -63,8 +64,11 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
   有损 WebP 1.6×、无损 WebP 1.1×、大 JPEG 全尺寸 1.55×（32 ms vs 50 ms）。
 - 有损 WebP 换成了 [`wpd`](https://github.com/halidecx/wpd)（纯 Rust + 可移植 SIMD）：
   36 ms → 7.4 ms，是这次对比里最大的一笔，也是 `image-webp` 与 libwebp 的真实差距。
-- TIFF / EXR / HDR / DDS / TGA / PNM / QOI：**Skia 根本不解**，Rust 解，
-  这些格式是净增能力，不是速度问题。
+- TIFF / AVIF / EXR / HDR / DDS / TGA / PNM / QOI：**Skia 根本不解**（AVIF 要
+  libavif 编译进 Skia，Flutter 没开），Rust 解，这些是净增能力，不是速度问题。
+  AVIF 走 `av1oxide`（stable Rust 重写 dav1d，自带 HEIF 解析，不链 C 的 dav1d/libavif），
+  1.44 MPix 47 ms；这张流是单 tile，AV1 的单 tile 解码无法按 tile 并行，
+  所以 1 线程和 2 线程测出来一样，能并行的只有后处理（环内滤波、色彩转换）。
 
 **Rust 更慢的地方（可解释、已知）**
 
@@ -92,6 +96,8 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 4. 并行：输出行彼此独立，`par_chunks_mut` 一行一个 rayon 任务；`wpd` 自带线程化解码；
    JPEG/PNG 的熵解码仍是单线程，这也是总加速只有 1.5× 左右的原因——瓶颈在熵解码。
 5. 降采样用整数 box filter 直接算进目标 buffer；WebP 走解码期缩放。
+   AVIF 先用 `av1oxide` 解出 RGBA（`apply_grain = false`，封面不需要胶片颗粒合成），
+   再走同一条行写入路径，不经过 `DynamicImage`。
 6. Dart 侧复用一块输出 buffer（`RustImageDecoder` 内部池），翻页时不再为每张图
    fault in 几十 MB 页；`decode()` 只做一次引擎上传。
 7. 没做什么：没有手写 AVX2 intrinsics（行拷贝是 memcpy，通道展开交给 LLVM 自动向量化），
@@ -99,8 +105,12 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 ## 已知限制
 
-- 不支持 AVIF（需要 C 的 dav1d/rav1e；`image` 的 `avif` 特性未开）。
 - JPEG 没有 reduced IDCT，大图缩略解码慢于 Skia（纯 Rust 无此能力，见上）。
 - 每张图的 `ui.Image` 上传有且只有一次引擎拷贝，跨 FFI 的“真正零拷贝”在当前
   Flutter 公开 API 下不可达；`decodeRgba` 会额外复制一份像素给调用方，需要零拷贝时用 `decode()`。
+- AVIF 占体积：`.so` 从 4.5 MiB 涨到 15 MiB（av1oxide 把 dav1d 的 SSE2/AVX2/AVX-512/NEON
+  各档都编了进来）。所以它是 cargo 特性 `avif`（默认开）：
+  `cargo build --release --no-default-features` 把 AVIF 去掉，Dart 侧探到读不了就回退引擎解码。
+- `flutter test benchmark/decode_benchmark.dart` 里 AVIF 和 TIFF 会打印 skipped：
+  Skia 不编 libavif，也不解 TIFF，这两行只有 Rust 一侧的数字。
 - `benchmark/corpus/`、`rust/target/`、`native/` 都不入库。

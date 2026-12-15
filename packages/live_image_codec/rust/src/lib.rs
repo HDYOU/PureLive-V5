@@ -3,8 +3,9 @@
 //! Design rules:
 //!
 //! * **Decoding only.** The `image` crate is compiled without its encoders;
-//!   every format its decoders cover is on (JPEG, PNG, GIF, WebP, BMP, ICO,
-//!   TIFF, TGA, DDS, HDR, EXR, PNM, QOI, farbfeld).
+//!   every format its decoders cover is on (JPEG, PNG, GIF, BMP, ICO, TIFF,
+//!   TGA, DDS, HDR, EXR, PNM, QOI, farbfeld). WebP goes through `wpd` and AVIF
+//!   through `av1oxide`, both purely to decode and both with no C dependency.
 //! * **One pass, no intermediate RGBA copy.** The decoded image is sampled
 //!   straight into the caller's RGBA8 buffer, at the requested size, so a
 //!   4000 × 3000 cover decoded at 720 px never allocates 48 MB of RGBA.
@@ -25,6 +26,8 @@ use std::slice;
 
 use image::ImageReader;
 
+#[cfg(feature = "avif")]
+mod avif;
 mod sample;
 mod webp;
 
@@ -96,13 +99,18 @@ thread_local! {
 fn set_last_error(message: &str) {
     let sanitized = message.replace('\0', " ");
     LAST_ERROR.with(|slot| {
-        *slot.borrow_mut() = CString::new(sanitized).unwrap_or_else(|_| CString::new("error").unwrap());
+        *slot.borrow_mut() =
+            CString::new(sanitized).unwrap_or_else(|_| CString::new("error").unwrap());
     });
 }
 
 /// Reads the header and returns the picture's own size, without decoding
 /// pixels (JPEG and PNG answer from the header alone).
 pub fn probe(bytes: &[u8]) -> Result<(u32, u32), Error> {
+    #[cfg(feature = "avif")]
+    if avif::is_avif(bytes) {
+        return avif::dimensions(bytes).map_err(Error::Decode);
+    }
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| Error::Decode(error.to_string()))?;
@@ -123,6 +131,27 @@ pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImag
         let (sw, sh) = probe(bytes)?;
         let (dw, dh) = fit(sw, sh, max_dim);
         webp::decode_into(bytes, dst, dw, dh, (sw, sh))?;
+        return Ok(PliImageInfo {
+            width: dw,
+            height: dh,
+            stride: dw * 4,
+            format: FORMAT_RGBA8,
+        });
+    }
+    #[cfg(feature = "avif")]
+    if avif::is_avif(bytes) {
+        // AVIF: `av1oxide` decodes, the shared row writer samples into `dst`.
+        let (sw, sh) = probe(bytes)?;
+        let (dw, dh) = fit(sw, sh, max_dim);
+        let stride = dw as usize * 4;
+        let needed = stride * dh as usize;
+        if dst.len() < needed {
+            return Err(Error::TooSmall {
+                needed,
+                got: dst.len(),
+            });
+        }
+        avif::decode_into(bytes, dst, dw, dh, (sw, sh)).map_err(Error::Decode)?;
         return Ok(PliImageInfo {
             width: dw,
             height: dh,
@@ -277,7 +306,11 @@ pub unsafe extern "C" fn pli_decode_into(
 /// # Safety
 /// `src` must point to `len` readable bytes.
 #[no_mangle]
-pub unsafe extern "C" fn pli_decode_alloc(src: *const u8, len: usize, max_dim: u32) -> *mut PliImage {
+pub unsafe extern "C" fn pli_decode_alloc(
+    src: *const u8,
+    len: usize,
+    max_dim: u32,
+) -> *mut PliImage {
     if src.is_null() || len == 0 {
         set_last_error("null pointer or empty input");
         return std::ptr::null_mut();
@@ -339,7 +372,12 @@ mod tests {
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             let mut writer = encoder.write_header().unwrap();
-            let data: Vec<u8> = color.iter().copied().cycle().take((width * height * 4) as usize).collect();
+            let data: Vec<u8> = color
+                .iter()
+                .copied()
+                .cycle()
+                .take((width * height * 4) as usize)
+                .collect();
             writer.write_image_data(&data).unwrap();
         }
         bytes
@@ -360,7 +398,11 @@ mod tests {
         let mut out = vec![0u8; 100 * 50 * 4];
         let info = decode_into(&bytes, &mut out, 100).unwrap();
         assert_eq!((info.width, info.height), (100, 50));
-        assert_eq!(&out[..4], &[200, 100, 50, 255], "a flat picture stays flat under a box filter");
+        assert_eq!(
+            &out[..4],
+            &[200, 100, 50, 255],
+            "a flat picture stays flat under a box filter"
+        );
     }
 
     #[test]
@@ -369,7 +411,10 @@ mod tests {
         let mut out = vec![0u8; 16];
         assert!(matches!(
             decode_into(&bytes, &mut out, 0),
-            Err(Error::TooSmall { needed: 256, got: 16 })
+            Err(Error::TooSmall {
+                needed: 256,
+                got: 16
+            })
         ));
     }
 
@@ -377,8 +422,8 @@ mod tests {
     fn decodes_webp_through_wpd() {
         // 4x4 lossless WebP: a 10/20/30 field with a red first row.
         const WEBP: &[u8] = &[
-            82, 73, 70, 70, 34, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 21, 0, 0, 0, 47, 3, 192, 0, 0, 15, 48, 20,
-            95, 248, 31, 143, 249, 15, 45, 204, 67, 68, 255, 195, 1, 0,
+            82, 73, 70, 70, 34, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 21, 0, 0, 0, 47, 3, 192,
+            0, 0, 15, 48, 20, 95, 248, 31, 143, 249, 15, 45, 204, 67, 68, 255, 195, 1, 0,
         ];
         assert!(webp::is_webp(WEBP));
         let mut out = vec![0u8; 4 * 4 * 4];
@@ -390,6 +435,28 @@ mod tests {
         let mut small = vec![0u8; 2 * 2 * 4];
         let info = decode_into(WEBP, &mut small, 2).unwrap();
         assert_eq!((info.width, info.height), (2, 2));
+    }
+
+    /// 8×8 AVIF, `--lossless -y 444` (see `testdata/`), red with a blue corner.
+    #[cfg(feature = "avif")]
+    const AVIF: &[u8] = include_bytes!("../testdata/tiny_8x8.avif");
+
+    #[cfg(feature = "avif")]
+    #[test]
+    fn decodes_avif() {
+        assert!(avif::is_avif(AVIF));
+        assert_eq!(probe(AVIF).unwrap(), (8, 8));
+        let mut out = vec![0u8; 8 * 8 * 4];
+        let info = decode_into(AVIF, &mut out, 0).unwrap();
+        assert_eq!((info.width, info.height, info.stride), (8, 8, 32));
+        // Lossless, so both the blue top-left pixel and the red field are exact.
+        assert_eq!(&out[..4], &[0, 0, 255, 255]);
+        assert_eq!(&out[4..8], &[255, 0, 0, 255]);
+        assert_eq!(&out[out.len() - 4..], &[255, 0, 0, 255]);
+        // Downscaled through the shared row writer.
+        let mut small = vec![0u8; 4 * 4 * 4];
+        let info = decode_into(AVIF, &mut small, 4).unwrap();
+        assert_eq!((info.width, info.height), (4, 4));
     }
 
     #[test]

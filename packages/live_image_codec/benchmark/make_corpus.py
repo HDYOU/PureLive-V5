@@ -4,15 +4,18 @@
     python3 benchmark/make_corpus.py
 
 Writes `benchmark/corpus/`: the shapes the app really decodes — 16:9 covers,
-avatars, phone screenshots, an animated GIF, lossless and lossy WebP, BMP and
-TIFF — so the numbers in BENCHMARK.md can be reproduced on any machine. The
-folder is not committed (see `.gitignore`).
+avatars, phone screenshots, an animated GIF, lossless and lossy WebP, AVIF, BMP
+and TIFF — so the numbers in BENCHMARK.md can be reproduced on any machine. The
+folder is not committed (see `.gitignore`). AVIF needs `avifenc` (Debian:
+`libavif-bin`); the file is skipped when it is not installed.
 """
 
 from __future__ import annotations
 
 import os
 import pathlib
+import shutil
+import subprocess
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -66,6 +69,20 @@ def main() -> None:
 
     picture(1600, 900, seed=13).save(OUT / "photo_1600x900_lossless.webp", lossless=True)
     picture(1600, 900, seed=13).save(OUT / "photo_1600x900.webp", quality=80)
+
+    # AVIF: encode the same 1600x900 frame with libavif's CLI, 4:4:4 so the
+    # reference decoder has no chroma upsampling to argue about.
+    source = OUT / "photo_1600x900.png"
+    picture(1600, 900, seed=13).save(source)
+    if shutil.which("avifenc"):
+        subprocess.run(
+            ["avifenc", "--min", "20", "--max", "24", "-y", "444", "--speed", "6",
+             str(source), str(OUT / "photo_1600x900.avif")],
+            check=True, capture_output=True,
+        )
+    else:
+        print("avifenc not found: skipping photo_1600x900.avif")
+    source.unlink()
 
     picture(800, 600, seed=17).save(OUT / "photo_800x600.bmp")
     picture(800, 600, seed=17).save(OUT / "photo_800x600.tif", compression="tiff_lzw")

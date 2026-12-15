@@ -68,7 +68,31 @@ pub(crate) fn write(image: &DynamicImage, dst: &mut [u8], width: u32, height: u3
             Pixels::Rgba8(promoted.as_raw())
         }
     };
-    let (sw, sh) = (image.width(), image.height());
+    write_pixels(
+        &pixels,
+        image.width(),
+        image.height(),
+        dst,
+        width,
+        height,
+        stride,
+    );
+}
+
+/// Writes already-interleaved pixels into `dst`, `stride` bytes per row.
+///
+/// Split out from [`write`] so decoders that hand back their own buffer
+/// (AVIF through `av1oxide`) share the same sampling path instead of
+/// round-tripping through a `DynamicImage`.
+pub(crate) fn write_pixels(
+    pixels: &Pixels<'_>,
+    sw: u32,
+    sh: u32,
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+) {
     dst.par_chunks_mut(stride).enumerate().for_each(|(y, row)| {
         let y = y as u32;
         if y >= height {
@@ -104,14 +128,23 @@ fn copy_row(pixels: &Pixels<'_>, y: u32, row: &mut [u8], sw: u32, width: u32) {
                 let base = index * 4;
                 for pixel in 0..4 {
                     let offset = pixel * 3;
-                    to[base + pixel * 4..base + pixel * 4 + 4]
-                        .copy_from_slice(&[bytes[offset], bytes[offset + 1], bytes[offset + 2], 255]);
+                    to[base + pixel * 4..base + pixel * 4 + 4].copy_from_slice(&[
+                        bytes[offset],
+                        bytes[offset + 1],
+                        bytes[offset + 2],
+                        255,
+                    ]);
                 }
                 index += 4;
             }
             for x in index..count {
                 let offset = x * 3;
-                to[x * 4..x * 4 + 4].copy_from_slice(&[from[offset], from[offset + 1], from[offset + 2], 255]);
+                to[x * 4..x * 4 + 4].copy_from_slice(&[
+                    from[offset],
+                    from[offset + 1],
+                    from[offset + 2],
+                    255,
+                ]);
             }
         }
         Pixels::Luma8(source) => {
@@ -132,15 +165,25 @@ fn copy_row(pixels: &Pixels<'_>, y: u32, row: &mut [u8], sw: u32, width: u32) {
 }
 
 /// One output row, box-filtered over the source rectangle of each pixel.
-fn shrink_row(pixels: &Pixels<'_>, y: u32, row: &mut [u8], sw: u32, sh: u32, width: u32, height: u32) {
+fn shrink_row(
+    pixels: &Pixels<'_>,
+    y: u32,
+    row: &mut [u8],
+    sw: u32,
+    sh: u32,
+    width: u32,
+    height: u32,
+) {
     let y0 = (y as u64 * sh as u64 / height as u64) as u32;
-    let y1 = (((y as u64 + 1) * sh as u64).div_ceil(height as u64)).clamp(y0 as u64 + 1, sh as u64) as u32;
+    let y1 = (((y as u64 + 1) * sh as u64).div_ceil(height as u64)).clamp(y0 as u64 + 1, sh as u64)
+        as u32;
     let to = &mut row[..width as usize * 4];
     if let Pixels::Rgba8(source) = pixels {
         let stride = sw as usize * 4;
         for (x, out) in to.chunks_exact_mut(4).enumerate() {
             let x0 = (x as u64 * sw as u64 / width as u64) as usize;
-            let x1 = (((x as u64 + 1) * sw as u64).div_ceil(width as u64)).clamp(x0 as u64 + 1, sw as u64) as usize;
+            let x1 = (((x as u64 + 1) * sw as u64).div_ceil(width as u64))
+                .clamp(x0 as u64 + 1, sw as u64) as usize;
             if x1 == x0 + 1 && y1 == y0 + 1 {
                 let index = y0 as usize * stride + x0 * 4;
                 out.copy_from_slice(&source[index..index + 4]);
@@ -166,7 +209,8 @@ fn shrink_row(pixels: &Pixels<'_>, y: u32, row: &mut [u8], sw: u32, sh: u32, wid
     }
     for (x, out) in to.chunks_exact_mut(4).enumerate() {
         let x0 = (x as u64 * sw as u64 / width as u64) as u32;
-        let x1 = (((x as u64 + 1) * sw as u64).div_ceil(width as u64)).clamp(x0 as u64 + 1, sw as u64) as u32;
+        let x1 = (((x as u64 + 1) * sw as u64).div_ceil(width as u64))
+            .clamp(x0 as u64 + 1, sw as u64) as u32;
         let mut sum = [0u32; 4];
         for sy in y0..y1 {
             for sx in x0..x1 {
@@ -186,7 +230,15 @@ fn shrink_row(pixels: &Pixels<'_>, y: u32, row: &mut [u8], sw: u32, sh: u32, wid
 
 /// One output row, nearest neighbour (an enlargement, which no cover decode
 /// asks for but a preview might).
-fn nearest_row(pixels: &Pixels<'_>, y: u32, row: &mut [u8], sw: u32, sh: u32, width: u32, height: u32) {
+fn nearest_row(
+    pixels: &Pixels<'_>,
+    y: u32,
+    row: &mut [u8],
+    sw: u32,
+    sh: u32,
+    width: u32,
+    height: u32,
+) {
     let sy = (y as u64 * sh as u64 / height as u64) as u32;
     for (x, out) in row[..width as usize * 4].chunks_exact_mut(4).enumerate() {
         let sx = (x as u64 * sw as u64 / width as u64) as u32;
