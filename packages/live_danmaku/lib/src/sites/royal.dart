@@ -299,11 +299,19 @@ abstract final class RoyalDanmakuProtocol {
     );
   }
 
-  /// A notice; the site also sends machine notices (`{"t":"cb:lovense"}`),
-  /// which are not lines of their own.
+  /// A notice: the site's plain text, or one of its machine notices, which
+  /// carry `{"t":…,"m":…}` in `message` exactly as the web chat receives them
+  /// — the web takes the `m` line out of them and draws it, so the app does
+  /// too (`cb:lovense` is the toy's menu and its answers to a tip, which is
+  /// the "#LN#" prefix the web strips).
+  ///
+  /// What the app leaves out is what the web leaves out of the lines: the
+  /// notices that only announce people (`cb:activity`: a follower, a friend),
+  /// machine events with no line of their own, and the newsletter's markup.
   static LiveMessage? _notice(Map<String, Object?> body, {DateTime? sentAt}) {
-    final text = _html(_text(body['message'])).trim();
-    if (text.isEmpty || text.startsWith('{')) return null;
+    final raw = _text(body['message']);
+    final text = _html(raw.startsWith('{') ? _machine(raw) : raw).trim();
+    if (text.isEmpty) return null;
     return LiveMessage(
       type: LiveMessageType.notice,
       userName: _html(_text(body['u'])),
@@ -312,6 +320,28 @@ abstract final class RoyalDanmakuProtocol {
       color: LiveMessageColor.white,
       emotes: emotes(text),
     );
+  }
+
+  /// The line a machine notice carries, or '' for one the chat does not
+  /// show.
+  static String _machine(String raw) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return '';
+    }
+    if (decoded is! Map<String, Object?>) return '';
+    final kind = _text(decoded['t']);
+    // A follower or a friend is a person's announcement, not a chat line.
+    if (kind == 'cb:activity') return '';
+    final line = _text(decoded['m']);
+    if (line.isEmpty) return '';
+    var text = line;
+    // The toy bot's markup: the prefix, the rule it draws, and its API mark.
+    if (text.startsWith('#LN#')) text = text.substring('#LN#'.length);
+    text = text.replaceAll('#P-API#', '');
+    return text.replaceFirst(RegExp('^-+'), '').trim();
   }
 
   /// The tip goals the site shows under the stream (`COUNTDOWN_GOAL_UPDATE`):

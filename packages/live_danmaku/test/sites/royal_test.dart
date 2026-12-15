@@ -304,9 +304,11 @@ void main() {
       expect(RoyalDanmakuProtocol.emotes(':big01:big01').map((emote) => emote.code), [':big01']);
       // The small set (":hi", ":wow", ":smile") is a picture on the CDN too,
       // the static one: its animated source is twice the bytes.
+      // The small set (":hi", ":wow", ":smile") is an animation, not a still:
+      // the site's chat plays it.
       expect(RoyalDanmakuProtocol.emotes(':hi :wow').map((emote) => emote.url), [
-        'https://i.bgicdn.com/images/chat/smiles/v3/hi.st.png',
-        'https://i.bgicdn.com/images/chat/smiles/v3/wow.st.png',
+        'https://i.bgicdn.com/images/chat/smiles/v3/hi.gif',
+        'https://i.bgicdn.com/images/chat/smiles/v3/wow.gif',
       ]);
     });
 
@@ -379,12 +381,20 @@ void main() {
       expect(winner.message, '本小时榜第 2 名，722 人正在看');
     });
 
-    test("a notice is a line; the site's machine notices are not", () {
+    test('a notice is a line, and a machine notice keeps the line the web shows', () {
       final notice = RoyalDanmakuProtocol.decode(_noticePush()).messages.single;
       expect(notice.type, lc.LiveMessageType.notice);
       expect(notice.message, 'Welcome to the room, be nice!');
-      final machine = RoyalDanmakuProtocol.decode(_noticePush(message: '{"t":"cb:lovense","m":"x"}'));
-      expect(machine.messages, isEmpty);
+      // The toy bot's markup is stripped the way the web strips it.
+      final toy = RoyalDanmakuProtocol.decode(
+        _noticePush(message: '{"t":"cb:lovense","m":"#LN#--------[2 to 10 tokens] LUSH = 2 SEC"}'),
+      ).messages.single;
+      expect(toy.type, lc.LiveMessageType.notice);
+      expect(toy.message, '[2 to 10 tokens] LUSH = 2 SEC');
+      // A notice that only announces a person is not a line, nor is one with
+      // no line of its own.
+      expect(RoyalDanmakuProtocol.decode(_noticePush(message: '{"t":"cb:activity","m":""}')).messages, isEmpty);
+      expect(RoyalDanmakuProtocol.decode(_noticePush(message: '{"t":"cb:lovense"}')).messages, isEmpty);
     });
 
     test('the join reply and the history, and junk frames', () {
