@@ -25,6 +25,7 @@ import 'package:pure_live/features/live_play/logic/room_orientation.dart';
 import 'package:pure_live/features/live_play/logic/room_switch.dart';
 import 'package:pure_live/features/live_play/player/player_view.dart';
 import 'package:pure_live/features/live_play/switch_room/room_switch_panel.dart';
+import 'package:pure_live/features/live_play/switch_room/room_switch_tiles.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/routes/route_args.dart';
 import 'package:pure_live/routes/route_path.dart';
@@ -32,6 +33,7 @@ import 'package:pure_live/routes/route_path.dart';
 import '../../qa_capture.dart';
 import '../../support.dart';
 import 'live_play_support.dart';
+import 'no_images.dart';
 
 LiveRoom _room(String id, {LiveStatus status = LiveStatus.live, String online = ''}) => LiveRoom(
   platform: SiteIds.bilibili,
@@ -533,6 +535,21 @@ void main() {
       expect(roomSwitchColumns(0), 1);
     });
 
+    test('c3: a cover is decoded once for the whole grid, at the card width, between 160 and 720', () {
+      // 393 - 12 padding - 5 spacing, over 2 columns: 188 a card.
+      expect(roomSwitchCoverCacheWidth(width: 393, columns: 2, devicePixelRatio: 1), 188);
+      expect(roomSwitchCoverCacheWidth(width: 393, columns: 2, devicePixelRatio: 3), 564);
+      expect(roomSwitchCoverCacheWidth(width: 360, columns: 1, devicePixelRatio: 1), 348);
+      // A narrow card does not decode under 160, a wide grid not over 720.
+      expect(roomSwitchCoverCacheWidth(width: 120, columns: 1, devicePixelRatio: 1), 160);
+      expect(roomSwitchCoverCacheWidth(width: 4000, columns: 4, devicePixelRatio: 3), 720);
+      expect(roomSwitchCoverCacheWidth(width: 0, columns: 2, devicePixelRatio: 3), 240);
+      expect(roomSwitchCoverCacheWidth(width: 393, columns: 2, devicePixelRatio: 0), 188);
+      // The list's row: a 112 wide cover.
+      expect(roomSwitchRowCoverCacheWidth(3), 336);
+      expect(roomSwitchRowCoverCacheWidth(1), 160);
+    });
+
     test('c3: on every layout the grid shows at least as many cards as 3.x (issue #37)', () {
       // The window, then the new panel's grid (the panel less 132 of
       // header, groups and "正在观看", as the design drew it; the shared
@@ -761,6 +778,46 @@ void main() {
       await _settle(tester);
       expect(_key('live-play-switch-panel'), findsOneWidget);
       await _close(tester, room);
+    });
+
+    testWidgets('c3: a cover takes the size it is given and stands aside while a fling runs', (tester) async {
+      const data = RoomSwitchTileData(
+        nick: '主播5',
+        title: '标题5',
+        platform: '哔哩哔哩',
+        area: '分区5',
+        cover: 'https://i.example/5.jpg',
+        state: RoomSwitchState.live,
+        audience: RoomAudience(kind: RoomAudienceKind.unknown, value: ''),
+      );
+      Future<List<LiveNetworkImage>> pump(Widget tile) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: const LiveTheme().light,
+            home: LiveUiScope(
+              config: LiveUiConfig(imageCacheManager: NoImages()),
+              child: Material(
+                color: const Color(0xFFFFFFFF),
+                child: Center(child: SizedBox(width: 188, height: 150, child: tile)),
+              ),
+            ),
+          ),
+        );
+        return tester.widgetList<LiveNetworkImage>(find.byType(LiveNetworkImage)).toList();
+      }
+
+      // The grid's card: the width the panel worked out, not one of its own.
+      final card = await pump(RoomSwitchCard(data: data, coverCacheWidth: 564, onTap: () {}, onLongPress: () {}));
+      expect(card.single.memCacheWidth, 564);
+      expect(card.single.deferWhileFlinging, isTrue, reason: 'a fling scrolls over placeholders, not decodes');
+
+      // The row's: the 112 wide cover's, and it stands aside too.
+      final row = await pump(RoomSwitchRow(data: data, coverCacheWidth: 336, onTap: () {}, onLongPress: () {}));
+      expect(row.single.memCacheWidth, 336);
+      expect(row.single.deferWhileFlinging, isTrue);
+      // No width given: the picture is decoded as it comes (no per-cell layout to size it).
+      final loose = await pump(RoomSwitchCard(data: data, onTap: () {}, onLongPress: () {}));
+      expect(loose.single.memCacheWidth, isNull);
     });
 
     testWidgets('c4: grid and list switch from the header and are remembered', (tester) async {

@@ -495,6 +495,10 @@ class _RoomSwitchPanelState extends ConsumerState<RoomSwitchPanel> {
     }
     final now = widget.now();
     final mixed = mixesPlatforms(rooms);
+    // The pictures' decoded width, worked out once: a cell that sized its own
+    // took a second layout pass, and a new decode width on every relayout.
+    final density = MediaQuery.devicePixelRatioOf(context);
+    final rowCover = roomSwitchRowCoverCacheWidth(density);
     RoomSwitchTileData data(LiveRoom room) =>
         RoomSwitchTileData.of(room, policy: policy, now: now, history: group == RoomSwitchGroup.history);
     void open(LiveRoom room) => _open(room, all);
@@ -504,51 +508,65 @@ class _RoomSwitchPanelState extends ConsumerState<RoomSwitchPanel> {
         builder: (context, constraints) {
           final columns = roomSwitchColumns(constraints.maxWidth);
           final footer = math.max(roomSwitchCardFooter, MediaQuery.textScalerOf(context).scale(12) * 1.34 + 10);
-          return GridView.builder(
-            key: const ValueKey('switch-grid'),
-            padding: const EdgeInsets.all(roomSwitchGridPadding),
-            physics: const PureLiveScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
-              mainAxisExtent: roomSwitchCardHeight(
-                width: constraints.maxWidth,
-                height: constraints.maxHeight,
-                columns: columns,
-                footer: footer,
+          final cover = roomSwitchCoverCacheWidth(
+            width: constraints.maxWidth,
+            columns: columns,
+            devicePixelRatio: density,
+          );
+          return RepaintBoundary(
+            child: GridView.builder(
+              key: const ValueKey('switch-grid'),
+              padding: const EdgeInsets.all(roomSwitchGridPadding),
+              physics: const PureLiveScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisExtent: roomSwitchCardHeight(
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  columns: columns,
+                  footer: footer,
+                ),
+                mainAxisSpacing: roomSwitchGridSpacing,
+                crossAxisSpacing: roomSwitchGridSpacing,
               ),
-              mainAxisSpacing: roomSwitchGridSpacing,
-              crossAxisSpacing: roomSwitchGridSpacing,
+              // The cells hold nothing that must survive being scrolled away.
+              addAutomaticKeepAlives: false,
+              itemCount: rooms.length,
+              itemBuilder: (context, index) {
+                final room = rooms[index];
+                return RoomSwitchCard(
+                  key: ValueKey('switch-room-${room.platform}-${room.roomId}'),
+                  data: data(room),
+                  footer: footer,
+                  showPlatform: mixed,
+                  coverCacheWidth: cover,
+                  onTap: () => open(room),
+                  onLongPress: () => unawaited(menu(room)),
+                );
+              },
             ),
-            itemCount: rooms.length,
-            itemBuilder: (context, index) {
-              final room = rooms[index];
-              return RoomSwitchCard(
-                key: ValueKey('switch-room-${room.platform}-${room.roomId}'),
-                data: data(room),
-                footer: footer,
-                showPlatform: mixed,
-                onTap: () => open(room),
-                onLongPress: () => unawaited(menu(room)),
-              );
-            },
           );
         },
       ),
-      RoomSwitchLayout.list => ListView.builder(
-        key: const ValueKey('switch-list'),
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        physics: const PureLiveScrollPhysics(),
-        itemExtent: roomSwitchRowHeight * MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.6),
-        itemCount: rooms.length,
-        itemBuilder: (context, index) {
-          final room = rooms[index];
-          return RoomSwitchRow(
-            key: ValueKey('switch-room-${room.platform}-${room.roomId}'),
-            data: data(room),
-            onTap: () => open(room),
-            onLongPress: () => unawaited(menu(room)),
-          );
-        },
+      RoomSwitchLayout.list => RepaintBoundary(
+        child: ListView.builder(
+          key: const ValueKey('switch-list'),
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          physics: const PureLiveScrollPhysics(),
+          itemExtent: roomSwitchRowHeight * MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.6),
+          addAutomaticKeepAlives: false,
+          itemCount: rooms.length,
+          itemBuilder: (context, index) {
+            final room = rooms[index];
+            return RoomSwitchRow(
+              key: ValueKey('switch-room-${room.platform}-${room.roomId}'),
+              data: data(room),
+              coverCacheWidth: rowCover,
+              onTap: () => open(room),
+              onLongPress: () => unawaited(menu(room)),
+            );
+          },
+        ),
       ),
     };
   }

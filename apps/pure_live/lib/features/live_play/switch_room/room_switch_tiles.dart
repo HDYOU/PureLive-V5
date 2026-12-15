@@ -192,11 +192,16 @@ class _Marks extends StatelessWidget {
 /// The cover: the picture (or a placeholder), dimmed when off air, the
 /// marks at the top left and, with [title], the title along the bottom.
 class _Cover extends StatelessWidget {
-  const new({required this.data, this.title = false, this.short = false});
+  const new({required this.data, this.title = false, this.short = false, this.cacheWidth});
 
   final RoomSwitchTileData data;
   final bool title;
   final bool short;
+
+  /// The width the picture is decoded at, in physical pixels: worked out
+  /// once for the whole grid by the panel, so a cell needs no layout pass of
+  /// its own to size it.
+  final int? cacheWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -212,13 +217,14 @@ class _Cover extends StatelessWidget {
         if (data.cover.isEmpty)
           placeholder(context)
         else
-          LayoutBuilder(
-            builder: (context, constraints) => LiveNetworkImage(
-              url: data.cover,
-              placeholder: placeholder,
-              error: placeholder,
-              memCacheWidth: (constraints.maxWidth * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 720),
-            ),
+          LiveNetworkImage(
+            url: data.cover,
+            placeholder: placeholder,
+            error: placeholder,
+            memCacheWidth: cacheWidth,
+            // A fast fling takes the placeholder for a moment instead of a
+            // decode on the frame, the way the room cards of the pages do.
+            deferWhileFlinging: true,
           ),
         if (data.state == RoomSwitchState.offline)
           const ColoredBox(key: ValueKey('switch-dim'), color: OnVideoColors.dim),
@@ -271,6 +277,7 @@ class RoomSwitchCard extends StatelessWidget {
     required this.onLongPress,
     this.footer = roomSwitchCardFooter,
     this.showPlatform = false,
+    this.coverCacheWidth,
     super.key,
   });
 
@@ -288,6 +295,10 @@ class RoomSwitchCard extends StatelessWidget {
 
   /// The platform's name after the streamer.
   final bool showPlatform;
+
+  /// The cover's decoded width in physical pixels (the grid works it out
+  /// once for every cell).
+  final int? coverCacheWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -307,7 +318,9 @@ class RoomSwitchCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: _Cover(data: data, title: true)),
+            Expanded(
+              child: _Cover(data: data, title: true, cacheWidth: coverCacheWidth),
+            ),
             SizedBox(
               height: footer,
               child: Padding(
@@ -347,7 +360,7 @@ class RoomSwitchCard extends StatelessWidget {
 /// title and "平台 · 分区" (U.2m c4).
 class RoomSwitchRow extends StatelessWidget {
   /// Creates the row.
-  const new({required this.data, required this.onTap, required this.onLongPress, super.key});
+  const new({required this.data, required this.onTap, required this.onLongPress, this.coverCacheWidth, super.key});
 
   /// What it shows.
   final RoomSwitchTileData data;
@@ -357,6 +370,9 @@ class RoomSwitchRow extends StatelessWidget {
 
   /// The room card's dialog.
   final VoidCallback onLongPress;
+
+  /// The cover's decoded width in physical pixels.
+  final int? coverCacheWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -372,11 +388,11 @@ class RoomSwitchRow extends StatelessWidget {
         child: Row(
           children: [
             SizedBox(
-              width: 112,
-              height: 63,
+              width: roomSwitchRowCoverWidth,
+              height: roomSwitchRowCoverWidth * 9 / 16,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: _Cover(data: data, short: true),
+                child: _Cover(data: data, short: true, cacheWidth: coverCacheWidth),
               ),
             ),
             const SizedBox(width: 12),
