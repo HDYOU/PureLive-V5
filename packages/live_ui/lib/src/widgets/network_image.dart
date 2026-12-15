@@ -21,7 +21,6 @@ class LiveNetworkImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.filterQuality = FilterQuality.low,
     this.deferWhileFlinging = false,
-    this.site,
     super.key,
   });
 
@@ -55,10 +54,6 @@ class LiveNetworkImage extends StatefulWidget {
   /// ancestor [Scrollable] recommends deferred loading (fast ballistic flings),
   /// loading as soon as scrolling slows down or settles.
   final bool deferWhileFlinging;
-
-  /// The platform id (a room card, the player); null lets the resolver
-  /// infer it from the URL host.
-  final String? site;
 
   @override
   State<LiveNetworkImage> createState() => _LiveNetworkImageState();
@@ -170,15 +165,8 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
   void _syncRequest() {
     _needsSync = false;
     final config = LiveUiScope.of(context);
-    // The CDN front (an active [LiveUiConfig.imageUrl]) loads through its
-    // rewritten address; the cache key stays on the original URL so proxy
-    // on/off share one entry. The active-consumer bridge is keyed on the
-    // original address, so a rewritten picture goes through the plain path
-    // instead of the lease, whose url and cacheKey would disagree. A resolver
-    // that answers the address unchanged keeps the managed path.
-    final loadUrl = config.imageUrl?.call(widget.url, widget.site) ?? widget.url;
-    final factory = loadUrl == widget.url ? config.imageRequestFactory : null;
-    final diskKey = config.imageCacheKey(widget.url, widget.site);
+    final factory = config.imageRequestFactory;
+    final diskKey = config.imageCacheKey(widget.url);
     final changed = factory != _factory || widget.url != _url || diskKey != _diskKey;
     final wasActive = _managedActive;
     final previous = _lease;
@@ -291,12 +279,11 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
     }
     final baseHeaders = _config.imageHeaders?.call(widget.url);
     final headers = lease == null ? baseHeaders : <String, String>{...?baseHeaders, ...lease.headers};
-    final cacheKey = lease?.cacheKey ?? _config.imageCacheKey(widget.url, widget.site);
-    final loadUrl = _config.imageUrl?.call(widget.url, widget.site) ?? widget.url;
+    final cacheKey = lease?.cacheKey ?? _config.imageCacheKey(widget.url);
     final generation = _requestGeneration;
     final image = CachedNetworkImage(
       key: _factory == null ? null : ValueKey(_childGeneration),
-      imageUrl: loadUrl,
+      imageUrl: widget.url,
       cacheKey: cacheKey,
       httpHeaders: headers,
       cacheManager: _config.imageCacheManager,

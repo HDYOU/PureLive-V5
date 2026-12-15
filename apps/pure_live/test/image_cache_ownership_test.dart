@@ -143,15 +143,33 @@ void main() {
     expect(lab.count(path), 2, reason: 'returning to the first epoch should reuse its original disk entry');
   });
 
-  test('the image cache key stays on the original URL even when a CDN front rewrites the load address', () {
+  test("a CDN front is fetched once, while the disk entry stays under the picture's own address", () async {
+    // The front is the same loopback server under a /cdn path: the manager
+    // must ask it, never the original address, and still keep one request
+    // (the widget's lease and the download are the same address).
+    final lab = await _OwnershipLab.start(
+      urlFor: (url) => Uri.parse(url).replace(path: '/cdn${Uri.parse(url).path}').toString(),
+    );
+    addTearDown(lab.close);
+    const path = '/pic.png';
+    final owner = lab.acquire(path, key: lab.url(path));
+    final read = lab.stream(path, key: owner.cacheKey, headers: owner.headers);
+    final result = await read.done.timeout(_wait);
+    expect(result.error, isNull);
+    expect(result.file, isNotNull);
+    expect(await result.file!.file.readAsBytes(), orderedEquals(_body(1)));
+    expect(lab.count('/cdn$path'), 1, reason: 'one picture, one download, whatever the lease pinned');
+    expect(lab.count(path), 0, reason: "the front replaces the picture's address, it does not join it");
+    final disk = await lab.manager.getFileFromCache(lab.url(path));
+    expect(disk, isNotNull, reason: 'proxy on/off share one disk entry, named by the picture');
+    expect(await disk!.file.readAsBytes(), orderedEquals(_body(1)));
+    expect(lab.service.pendingRequests, 0);
+  });
+
+  test('the cache key stays on the original URL', () {
     const original = 'https://img.example.com/pic.png';
-    const cdnFront = 'https://gimg0.baidu.com/gimg/app/pic.png';
-    final config = LiveUiConfig(imageUrl: (url, [site]) => cdnFront);
-    expect(config.imageCacheKey(original), original);
-    expect(config.imageDownloadUrl(original), cdnFront);
-    final epoched = LiveUiConfig(imageCacheEpoch: 1, imageUrl: (url, [site]) => cdnFront);
-    expect(epoched.imageCacheKey(original), '$original#1');
-    expect(epoched.imageDownloadUrl(original), cdnFront);
+    expect(const LiveUiConfig().imageCacheKey(original), original);
+    expect(const LiveUiConfig(imageCacheEpoch: 1).imageCacheKey(original), '$original#1');
   });
 
   test('disposing the installed manager settles held and queued reads with no downloader jobs left', () async {
@@ -239,7 +257,7 @@ final class _Seen {
 final class _OwnershipLab {
   new _(this.server, this.manager, this.service, this.factory, this.previousManager);
 
-  static Future<_OwnershipLab> start({int slots = 2}) async {
+  static Future<_OwnershipLab> start({int slots = 2, String Function(String url)? urlFor}) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final service = IsolateImageFileService(
       directiveFor: (_) => 'DIRECT',
@@ -258,6 +276,7 @@ final class _OwnershipLab {
           fileSystem: MemoryCacheSystem(),
           fileService: service,
         ),
+        urlFor: urlFor,
       );
       final factory = AppImageCache.imageRequestFactory;
       if (factory == null) throw StateError('Installed image manager did not expose its ownership bridge');

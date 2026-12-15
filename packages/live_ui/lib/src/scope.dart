@@ -218,14 +218,6 @@ final class LiveUiStrings {
 /// image hosts refuse requests without the platform's Referer).
 typedef ImageHeadersResolver = Map<String, String>? Function(String url);
 
-  /// The address an image loads through: the app rewrites [url] through its
-  /// image CDN front (per-site, then the global fallback), reading the settings
-  /// for each picture. [site] is the platform id when the caller knows it
-  /// (a room card, the player); null lets the resolver infer it from the host.
-  /// The cache key stays on [url], so proxy on/off share one entry.
-  /// A resolver that answers [url] unchanged keeps the managed load path.
-  typedef ImageUrlResolver = String? Function(String url, [String? site]);
-
 /// What the app tells the shared widgets (3.x read these from the settings
 /// singleton): words, the loading style, and how network images load.
 @immutable
@@ -238,7 +230,6 @@ final class LiveUiConfig {
     this.imageCacheManager,
     this.imageHeaders,
     this.imageRequestFactory,
-    this.imageUrl,
     this.imageCacheEpoch = 0,
   });
 
@@ -263,26 +254,13 @@ final class LiveUiConfig {
   /// Optional active-consumer acquisition; null preserves legacy image loading.
   final LiveImageRequestFactory? imageRequestFactory;
 
-  /// The address an image picture loads through (the app's image CDN front,
-  /// 3.x `networkImageProxy`); null keeps the picture's own address. The cache
-  /// key stays on the picture's own address, so a proxy rewrite does not split
-  /// the cache into two entries.
-  final ImageUrlResolver? imageUrl;
-
   /// Bumped when the user clears the image cache, so cached entries are
   /// fetched again under a new key (`imageCacheEpoch`).
   final int imageCacheEpoch;
 
   /// The cache key of [url]: the picture's own address, plus `#epoch` once the
-  /// cache has been cleared. The CDN front rewrites the load address, but the
-  /// key stays on the original URL so proxy on/off share the same cache entry.
-  String imageCacheKey(String url, [String? site]) =>
-      imageCacheEpoch == 0 ? url : '$url#$imageCacheEpoch';
-
-  /// The address an image picture loads `url` through: the result of
-  /// [imageUrl], or `url` without one (for the cache manager of the danmaku
-  /// layer's emoticons, which caches under the picture's own address).
-  String imageDownloadUrl(String url, [String? site]) => imageUrl?.call(url, site) ?? url;
+  /// cache has been cleared.
+  String imageCacheKey(String url) => imageCacheEpoch == 0 ? url : '$url#$imageCacheEpoch';
 
   /// A copy with the given fields replaced.
   LiveUiConfig copyWith({
@@ -292,7 +270,6 @@ final class LiveUiConfig {
     BaseCacheManager? imageCacheManager,
     ImageHeadersResolver? imageHeaders,
     LiveImageRequestFactory? imageRequestFactory,
-    ImageUrlResolver? imageUrl,
     int? imageCacheEpoch,
   }) => LiveUiConfig(
     strings: strings ?? this.strings,
@@ -301,7 +278,6 @@ final class LiveUiConfig {
     imageCacheManager: imageCacheManager ?? this.imageCacheManager,
     imageHeaders: imageHeaders ?? this.imageHeaders,
     imageRequestFactory: imageRequestFactory ?? this.imageRequestFactory,
-    imageUrl: imageUrl ?? this.imageUrl,
     imageCacheEpoch: imageCacheEpoch ?? this.imageCacheEpoch,
   );
 
@@ -314,7 +290,6 @@ final class LiveUiConfig {
       other.imageCacheManager == imageCacheManager &&
       other.imageHeaders == imageHeaders &&
       other.imageRequestFactory == imageRequestFactory &&
-      other.imageUrl == imageUrl &&
       other.imageCacheEpoch == imageCacheEpoch;
 
   @override
@@ -325,7 +300,6 @@ final class LiveUiConfig {
     imageCacheManager,
     imageHeaders,
     imageRequestFactory,
-    imageUrl,
     imageCacheEpoch,
   );
 }
