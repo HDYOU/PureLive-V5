@@ -270,6 +270,10 @@ void main() {
         final url = 'http://127.0.0.1:$port/fixture.png';
         service = IsolateImageFileService(
           directiveFor: (_) => 'DIRECT',
+          // The CDN front rewrites the picture through the loopback server's
+          // /cdn path, mirroring the app's gimg0/sogou front; the widget and
+          // the disk key only ever name the picture's own address.
+          urlFor: (picture) => 'http://127.0.0.1:$port/cdn/${Uri.encodeComponent(picture)}',
           maxConcurrentDownloads: 1,
           connectTimeout: const Duration(seconds: 2),
         );
@@ -281,10 +285,6 @@ void main() {
             fileSystem: MemoryCacheSystem(),
             fileService: service!,
           ),
-          // The CDN front rewrites the picture through the loopback server's
-          // /cdn path, mirroring the app's gimg0/sogou front; the widget
-          // only ever names the picture's own address.
-          urlFor: (picture) => 'http://127.0.0.1:$port/cdn/${Uri.encodeComponent(picture)}',
         );
         await tester.pumpWidget(
           LiveUiScope(
@@ -324,8 +324,9 @@ void main() {
               raw.image!.width == 1 &&
               object is RenderBox &&
               object.hasSize &&
-              !object.size.isEmpty)
+              !object.size.isEmpty) {
             return true;
+          }
         }
         return false;
       }

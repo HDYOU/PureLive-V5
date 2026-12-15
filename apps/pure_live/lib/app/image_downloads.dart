@@ -23,6 +23,7 @@ final class IsolateImageFileService extends FileService {
   /// Creates the shared service; existing proxy and connection options remain.
   new({
     required this.directiveFor,
+    this.urlFor,
     this.connectTimeout = const Duration(seconds: 15),
     this.maxConcurrentDownloads = 10,
     this.maxPendingRequests = 1024,
@@ -41,6 +42,11 @@ final class IsolateImageFileService extends FileService {
 
   /// Proxy directive read when the effective logical request is created.
   final String Function(Uri url) directiveFor;
+
+  /// The address a picture is fetched from (the user's image CDN front), read
+  /// for each request; null fetches the picture's own address. Only the
+  /// transport follows it: requests still coalesce and cache by the picture.
+  final String Function(String url)? urlFor;
 
   /// Connection establishment deadline.
   final Duration connectTimeout;
@@ -96,12 +102,14 @@ final class IsolateImageFileService extends FileService {
     }
     final managed = isManagedKey(hint) ? hint : null;
     final requested = int.tryParse(limit ?? '');
+    final source = urlFor?.call(url) ?? url;
     final request = ImageDownloadRequest(
       url: url,
+      source: source,
       canonicalKey: canonicalManagedKey(hint) ?? hint ?? url,
       managedKey: managed,
       headers: clean,
-      directive: directiveFor(Uri.parse(url)),
+      directive: directiveFor(Uri.parse(source)),
       maxBytes: requested == null ? 16 * 1024 * 1024 : requested.clamp(1, 16 * 1024 * 1024),
     );
     final reply = await _broker.request(request);
@@ -213,7 +221,7 @@ final class _ImageTooLarge implements Exception {
 }
 
 Future<_Reply> _download(HttpClient client, ImageDownloadRequest job, bool Function() stopped) async {
-  final request = await client.getUrl(Uri.parse(job.url));
+  final request = await client.getUrl(Uri.parse(job.source));
   if (stopped()) {
     request.abort();
     throw const _AttemptCancelled();
@@ -277,7 +285,7 @@ final class _Worker {
       final port = await (_port ??= _spawn());
       if (_disposed || pending.cancelled || !identical(_waiting[pending.id], pending)) return;
       pending.sent = true;
-      port.send(('fetch', pending.id, request.url, request.headers, request.directive, request.maxBytes));
+      port.send(('fetch', pending.id, request.source, request.headers, request.directive, request.maxBytes));
     } on Object {
       if (identical(_waiting.remove(pending.id), pending)) {
         pending.done.completeError(

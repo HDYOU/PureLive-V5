@@ -261,6 +261,7 @@ final class _OwnershipLab {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final service = IsolateImageFileService(
       directiveFor: (_) => 'DIRECT',
+      urlFor: urlFor,
       connectTimeout: const Duration(seconds: 2),
       maxConcurrentDownloads: slots,
     );
@@ -276,7 +277,6 @@ final class _OwnershipLab {
           fileSystem: MemoryCacheSystem(),
           fileService: service,
         ),
-        urlFor: urlFor,
       );
       final factory = AppImageCache.imageRequestFactory;
       if (factory == null) throw StateError('Installed image manager did not expose its ownership bridge');
