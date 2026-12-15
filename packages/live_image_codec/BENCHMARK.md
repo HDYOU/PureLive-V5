@@ -76,9 +76,9 @@ SVG、JXL 与 AVIF、TIFF 一样不在上表：Skia 四个都不解，没有可�
 缓存管理器和 cache key 取字节（滑动过期、`#cover` 后缀、代理站点都不变），解码换成
 `live_image_codec`，其余在 OctoImage 上（placeholder、错误、gapless、`imageBuilder`）。
 
-- 按后缀分流：静态格式（`jpg/png/bmp/tif/svg/avif/jxl/exr/hdr/ico/qoi/pnm/tga/dds`）走 Rust；
-  `gif` 与 `webp` 留在 Skia——它们可能是动图，而我们只返回一张图。APNG（带 `acTL` 的 png）
-  仍会被这里接走，只有第一帧。
+- 按后缀分流：`jpg/png/bmp/tif/svg/avif/jxl/exr/hdr/ico/qoi/pnm/tga/dds` 以及
+  `gif`、`webp`（两者都会有动图，见下一节）走 Rust；后缀不是唯一依据——动图与否由字节
+  在同一个后台任务里判定，所以静态 `.webp` 和动画 `.webp` 走的是同一个 provider。
 - `memCacheWidth` / `memCacheHeight` 直接传给解码器，按 Flutter `ResizeImage` 的框内语义
   （`RustImageDecoder.fitInto`）：`memCacheHeight: 48` 的 400×100 表情得到 192×48，
   而不是把最长边压到 48。1920×1080 的封面在 720 px 位置从不解出完整的 8 MB。
@@ -89,6 +89,46 @@ SVG、JXL 与 AVIF、TIFF 一样不在上表：Skia 四个都不解，没有可�
   isolate 消息，worker 永远不回话），测试因此走同 isolate 解码；要测 worker 路径得显式
   `DecodeWorkers.workers = 1`。
 
+### 动图
+
+GIF、APNG 与动画 WebP 交给 Rust 逐帧解，一帧不丢：
+
+- `pli_anim_decode(bytes, len, max_w, max_h)` 一次返回整段：`frames` 个 `u32` 延迟（毫秒）
+  紧跟 `frames` 张紧密排列的 RGBA8，一块内存、一次释放。
+- GIF/APNG 走 `image`（`GifDecoder` / `PngDecoder::apng()`）：解码器自己维护画布并按
+  disposal 合成，所以拿到的是**整帧**，不需要我们再叠。
+- 动画 WebP 走 `wpd`（和静态路径同一个解码器，不另开一份）：`Animation::Composited`
+  模式下 `next_frame_into` 直接写进那一帧的 `Vec`，blend 与 disposal 已由它处理，
+  缩放也由它的 rescaler 在解码时就做到目标尺寸，因此既没有中间帧也没有二次重采样。
+- 尺寸照静态路径的框内语义（`fit_box`），一张 480×270 的表情在 720 px 位置解成 720×405，
+  和它的封面帧落在同样的像素上。
+- 延迟来自容器并夹在 10–1000 ms，`0` 按 100 ms（浏览器也这么理解"越快越好"）。
+- 上限 `256` 帧 / `64 MiB`（按输出尺寸算）：表情是 5–40 帧，256 帧的"动图"其实是视频，
+  拒绝它比让它占满堆更合适。
+- **一次解完，不再回 FFI**：`DecodeWorkers.decodeAny` 在 worker 里判定"还是不是动图"，
+  是就把所有帧用 `TransferableTypedData` 搬回 UI isolate，之后每一帧只是本地一次
+  `ui.ImageDescriptor.raw` 上传，解码时长完全不占 UI。
+- 播放由 `live_ui` 的 `RustImageCompleter` 驱动：`Timer` 按容器延迟推进，没有监听者
+  （滚出屏幕）就停表，回来从同一帧继续。`MultiFrameImageStreamCompleter` 用不了——它
+  驱动的是 `ui.Codec`，而 `ui.Codec` 只能从编码字节或**单帧** raw buffer 造出来。
+- 单帧 GIF / 单帧 WebP 走同一条路，但只上传一次、不装表（`isAnimated` 为假就按静图发）。
+- 内存代价：整段帧驻留在 Dart 堆上（24 帧 480×270 ≈ 12 MiB，压缩文件只有 1.5 MiB）。
+  `64 MiB` 上限就是为了这个；真正按需解帧要 Rust 侧持有句柄，等有更大的动图再谈。
+- 循环次数目前不读：容器说"播一次"的也会一直循环。聊天里的表情几乎都是无限循环，
+  真需要时 `wpd` 的 `info().loop_count` 和 `image` 的 `AnimationDecoder::loop_count`
+  都已经在手边。
+
+同一进程实测（2 核，`pli_bench`）：
+
+| 文件 | 帧数 | 压缩体积 | 720 px 框内总耗时 | 每帧 |
+| --- | --- | --- | --- | --- |
+| anim_480x270.gif | 24 | 1.53 MiB | 32.6 ms | 1.36 ms |
+| anim_480x270.webp（有损 q80） | 24 | 0.47 MiB | 20.3 ms | 0.85 ms |
+
+每帧 1 ms 上下，24 帧的整段解码 ≈ 一次 1600×900 静图；差别在于它只在后台 isolate 跑
+一次，之后播放是纯本地定时器。动画 WebP 比 GIF 快约 38%，因为 `wpd` 的 rescaler 在解码
+时就缩到目标尺寸，而 GIF 必须整帧解出再 `sample::write` 一次。
+
 ### 解码在哪个 isolate
 
 `pli_decode_into` 是同步的：它返回时整张图已经在 buffer 里。所以 `decode` / `decodeRgba`
@@ -98,6 +138,7 @@ SVG、JXL 与 AVIF、TIFF 一样不在上表：Skia 四个都不解，没有可�
 
 ```dart
 final image = await RustImageDecoder.decodeAsync(bytes, maxDimension: 720);
+final picture = await RustImageDecoder.decodeAnyAsync(bytes, maxWidth: 720); // 静图或动图
 ```
 
 `flutter test benchmark/workers_benchmark.dart`，同一进程，用一个 1 ms 定时器记录主

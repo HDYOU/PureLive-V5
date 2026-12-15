@@ -49,11 +49,8 @@ export 'src/widgets/liquid_glass_bar.dart';
 export 'src/widgets/listenable_selector.dart';
 export 'src/widgets/live_room_card.dart';
 export 'src/widgets/loading_styles.dart';
-export 'package:octo_image/octo_image.dart' show OctoImage;
-
 export 'src/widgets/network_image.dart';
-export 'src/widgets/rust_image_provider.dart'
-    show RustImageProvider, rustImageExtensions;
+export 'package:octo_image/octo_image.dart' show OctoImage;
 export 'src/widgets/overflow_marquee_text.dart';
 export 'src/widgets/page_title.dart';
 export 'src/widgets/pip_danmaku_preview.dart';
@@ -63,6 +60,8 @@ export 'src/widgets/refresh_rate.dart';
 export 'src/widgets/refresh_view.dart';
 export 'src/widgets/room_card.dart';
 export 'src/widgets/room_card_appearance.dart';
+export 'src/widgets/rust_image_completer.dart' show RustImageCompleter;
+export 'src/widgets/rust_image_provider.dart' show RustImageProvider, rustImageExtensions;
 export 'src/widgets/scrollable_tab_bar.dart';
 export 'src/widgets/scrolling.dart';
 export 'src/widgets/settings_page_frame.dart';

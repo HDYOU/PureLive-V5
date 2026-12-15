@@ -27,6 +27,67 @@ final class RgbaImage {
   final int height;
 }
 
+/// One frame of an animated picture: RGBA8 pixels and how long it stays.
+final class AnimationFrame {
+  /// Creates a frame.
+  const AnimationFrame({required this.pixels, required this.delay});
+
+  /// `width * height * 4` bytes, row-major, no padding.
+  final Uint8List pixels;
+
+  /// How long this frame is shown, taken from the container.
+  final Duration delay;
+}
+
+/// An animated picture decoded in one go: every frame at one size.
+///
+/// A still picture goes through [RustImageDecoder.decode] instead; this type
+/// exists for the frames a GIF or APNG carries, which the still path throws
+/// away (`image`'s still decode keeps frame 0).
+final class RustAnimation {
+  /// Creates an animation.
+  const RustAnimation({
+    required this.width,
+    required this.height,
+    required this.frames,
+  });
+
+  /// Width of every frame in pixels.
+  final int width;
+
+  /// Height of every frame in pixels.
+  final int height;
+
+  /// Frames in playback order; a single-frame GIF arrives as one frame.
+  final List<AnimationFrame> frames;
+
+  /// Whether there is more than one frame to show.
+  bool get isAnimated => frames.length > 1;
+}
+
+/// What [RustImageDecoder.decodeAny] found in the bytes.
+sealed class DecodedImage {
+  const DecodedImage();
+}
+
+/// A still picture: exactly one frame.
+final class DecodedStill extends DecodedImage {
+  /// Wraps the decoded pixels.
+  const DecodedStill(this.image);
+
+  /// The picture.
+  final RgbaImage image;
+}
+
+/// An animated picture: two frames or more.
+final class DecodedAnimation extends DecodedImage {
+  /// Wraps the decoded frames.
+  const DecodedAnimation(this.animation);
+
+  /// The frames.
+  final RustAnimation animation;
+}
+
 /// Thrown when the Rust decoder refuses a file.
 final class ImageCodecException implements Exception {
   /// Creates the exception with the library's own message.
@@ -285,6 +346,135 @@ abstract final class RustImageDecoder {
     }
   }
 
+  /// Whether [bytes] are a GIF or APNG this build decodes frame by frame.
+  ///
+  /// Reads the header only; a PNG needs its `acTL` chunk before the first
+  /// `IDAT`, which is what makes an APNG an animation.
+  static bool isAnimation(Uint8List bytes) {
+    final native = _native;
+    if (native == null) return false;
+    final source = _source(bytes.length);
+    source.asTypedList(bytes.length).setAll(0, bytes);
+    return native.animIsAnimated(source, bytes.length) != 0;
+  }
+
+  /// Decodes every frame of a GIF/APNG, scaled into the box
+  /// `maxWidth` x `maxHeight` (never enlarged).
+  ///
+  /// Synchronous, like [decodeRgba]: on the UI isolate use
+  /// [decodeAnimationAsync].
+  static RustAnimation decodeAnimation(
+    Uint8List bytes, {
+    int? maxWidth,
+    int? maxHeight,
+  }) {
+    final native = _require();
+    final source = _source(bytes.length);
+    final out = calloc<PliAnimation>();
+    try {
+      source.asTypedList(bytes.length).setAll(0, bytes);
+      final animation = native.animDecode(
+        source,
+        bytes.length,
+        maxWidth ?? 0,
+        maxHeight ?? 0,
+      );
+      if (animation == nullptr) {
+        throw ImageCodecException(_error(native, -2));
+      }
+      try {
+        final ref = animation.ref;
+        final frames = ref.frames;
+        final width = ref.width;
+        final height = ref.height;
+        if (frames == 0 || ref.data == nullptr) {
+          throw const ImageCodecException('animation has no frames');
+        }
+        // One allocation: `frames` little-endian u32 delays, then the pixels.
+        final buffer = ref.data.asTypedList(ref.len);
+        final delays = ByteData.sublistView(buffer, 0, frames * 4);
+        final frameBytes = ref.stride * height;
+        final base = frames * 4;
+        return RustAnimation(
+          width: width,
+          height: height,
+          frames: List<AnimationFrame>.generate(frames, (index) {
+            final start = base + index * frameBytes;
+            return AnimationFrame(
+              pixels: Uint8List.fromList(
+                Uint8List.sublistView(buffer, start, start + frameBytes),
+              ),
+              delay: Duration(
+                milliseconds: delays.getUint32(index * 4, Endian.little),
+              ),
+            );
+          }, growable: false),
+        );
+      } finally {
+        native.animFree(animation);
+      }
+    } finally {
+      calloc.free(out);
+    }
+  }
+
+  /// Decodes [bytes] whichever they are: a still picture becomes
+  /// [DecodedStill], a GIF/APNG becomes [DecodedAnimation].
+  ///
+  /// The check is the container's own (a magic number, an `acTL` chunk), so a
+  /// still PNG costs one header scan and is decoded by the still path.
+  static DecodedImage decodeAny(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) {
+    if (isAnimation(bytes)) {
+      return DecodedAnimation(
+        decodeAnimation(bytes, maxWidth: maxWidth, maxHeight: maxHeight),
+      );
+    }
+    return DecodedStill(
+      decodeRgba(
+        bytes,
+        maxDimension: maxDimension,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      ),
+    );
+  }
+
+  /// [decodeAny] on a background isolate: the one call an image widget makes,
+  /// because only the bytes themselves say whether there is a second frame.
+  static Future<DecodedImage> decodeAnyAsync(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) async {
+    final decoded = await DecodeWorkers.decodeAny(
+      bytes,
+      maxDimension: maxDimension,
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+    );
+    return decoded is RustAnimation
+        ? DecodedAnimation(decoded)
+        : DecodedStill(decoded as RgbaImage);
+  }
+
+  /// [decodeAnimation] on a background isolate; nothing but the engine upload
+  /// then touches the calling isolate.
+  static Future<RustAnimation> decodeAnimationAsync(
+    Uint8List bytes, {
+    int? maxWidth,
+    int? maxHeight,
+  }) => DecodeWorkers.decodeAnimation(
+    bytes,
+    maxWidth: maxWidth,
+    maxHeight: maxHeight,
+  );
+
   /// Flutter's own decoder (Skia): the baseline the benchmark compares to.
   static Future<ui.Image> decodeWithFlutter(
     Uint8List bytes, {
@@ -369,6 +559,12 @@ abstract final class RustImageDecoder {
     _pooledLength = size;
     return grown;
   }
+
+  /// Uploads decoded pixels to the engine (`ui.ImageDescriptor.raw`): one
+  /// copy, the engine's, no re-decode. What [decodeRgba] callers want after
+  /// they are done inspecting the bytes.
+  static Future<ui.Image> image(RgbaImage pixels) =>
+      _upload(pixels.pixels, pixels.width, pixels.height);
 
   /// Uploads RGBA8 to the engine through [ui.ImageDescriptor.raw]: one copy,
   /// the engine's, and no PNG/JPEG re-decode.

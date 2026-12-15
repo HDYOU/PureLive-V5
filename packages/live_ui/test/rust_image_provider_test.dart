@@ -2,23 +2,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:live_ui/live_ui.dart';
 
 void main() {
-  test('the Rust decoder claims still pictures and leaves animation alone', () {
+  test('the Rust decoder claims pictures and animations, and nothing else', () {
     for (final name in [
       'https://cdn.test/cover.jpg',
       'https://cdn.test/avatar.png',
       'https://cdn.test/logo.svg',
       'https://cdn.test/photo.AVIF',
-      'https://cdn.test/badge.webp?x=1',
-    ]) {
-      expect(RustImageProvider.handles(name), name.endsWith('.webp?x=1') ? isFalse : isTrue, reason: name);
-    }
-    for (final name in [
+      // GIF, APNG and WebP are decoded frame by frame now, so all are claimed:
+      // whether there is a second frame is decided inside the decode job.
       'https://cdn.test/emote.gif',
       'https://cdn.test/anim.webp',
       'https://cdn.test/badge.webp?x=1',
-      'https://cdn.test/image',
-      'https://cdn.test/no-extension?id=1',
     ]) {
+      expect(RustImageProvider.handles(name), isTrue, reason: name);
+    }
+    for (final name in ['https://cdn.test/image', 'https://cdn.test/no-extension?id=1']) {
       expect(RustImageProvider.handles(name), isFalse, reason: name);
     }
   });

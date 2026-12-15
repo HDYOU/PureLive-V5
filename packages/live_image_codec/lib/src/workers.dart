@@ -21,6 +21,12 @@ import 'package:live_image_codec/src/decoder.dart';
 /// reused for a hundred covers allocates once. Rust's rayon pool is per worker
 /// and sized by [RustImageDecoder.configure].
 abstract final class DecodeWorkers {
+  /// Job kinds of the worker protocol.
+  static const int _kindStill = 0;
+  static const int _kindAnimation = 1;
+  static const int _kindAuto = 2;
+  static const int _kindConfigure = -1;
+
   /// One worker by default: a single decode already uses every core through
   /// rayon, so a second worker mostly competes for the same cores. Raise it
   /// for many small pictures (avatars, emoji), where per-image parallelism is
@@ -34,8 +40,8 @@ abstract final class DecodeWorkers {
 
   static int _threads = 0;
   static final List<_Slot> _slots = <_Slot>[];
-  static final Map<int, Completer<RgbaImage>> _pending =
-      <int, Completer<RgbaImage>>{};
+  static final Map<int, Completer<Object>> _pending =
+      <int, Completer<Object>>{};
   static int _nextId = 1;
   static Future<void>? _growing;
 
@@ -70,11 +76,93 @@ abstract final class DecodeWorkers {
       );
     }
     final id = _nextId++;
-    final completer = Completer<RgbaImage>();
+    final completer = Completer<Object>();
     _pending[id] = completer;
     slot.inFlight++;
     slot.port.send(<Object?>[
       id,
+      _kindStill,
+      TransferableTypedData.fromList(<Uint8List>[bytes]),
+      maxDimension,
+      maxWidth,
+      maxHeight,
+      slot.replyPort,
+    ]);
+    try {
+      return await completer.future as RgbaImage;
+    } finally {
+      _pending.remove(id);
+      slot.inFlight--;
+    }
+  }
+
+  /// Decodes every frame of a GIF/APNG on a worker; falls back to the calling
+  /// isolate when no worker can be started or [workers] is `0`.
+  static Future<RustAnimation> decodeAnimation(
+    Uint8List bytes, {
+    int? maxWidth,
+    int? maxHeight,
+  }) async {
+    final slot = await _pick();
+    if (slot == null) {
+      return RustImageDecoder.decodeAnimation(
+        bytes,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      );
+    }
+    final id = _nextId++;
+    final completer = Completer<Object>();
+    _pending[id] = completer;
+    slot.inFlight++;
+    slot.port.send(<Object?>[
+      id,
+      _kindAnimation,
+      TransferableTypedData.fromList(<Uint8List>[bytes]),
+      maxWidth,
+      maxHeight,
+      slot.replyPort,
+    ]);
+    try {
+      return await completer.future as RustAnimation;
+    } finally {
+      _pending.remove(id);
+      slot.inFlight--;
+    }
+  }
+
+  /// Decodes [bytes] as whatever they are — a still picture or an animation —
+  /// in one job, so the caller does not have to guess from the URL.
+  ///
+  /// Returns an [RgbaImage] or a [RustAnimation].
+  static Future<Object> decodeAny(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) async {
+    final slot = await _pick();
+    if (slot == null) {
+      return RustImageDecoder.isAnimation(bytes)
+          ? RustImageDecoder.decodeAnimation(
+              bytes,
+              maxWidth: maxWidth,
+              maxHeight: maxHeight,
+            )
+          : RustImageDecoder.decodeRgba(
+              bytes,
+              maxDimension: maxDimension,
+              maxWidth: maxWidth,
+              maxHeight: maxHeight,
+            );
+    }
+    final id = _nextId++;
+    final completer = Completer<Object>();
+    _pending[id] = completer;
+    slot.inFlight++;
+    slot.port.send(<Object?>[
+      id,
+      _kindAuto,
       TransferableTypedData.fromList(<Uint8List>[bytes]),
       maxDimension,
       maxWidth,
@@ -94,7 +182,7 @@ abstract final class DecodeWorkers {
   static void configure({int threads = 0}) {
     _threads = threads;
     for (final slot in _slots) {
-      slot.port.send(<Object?>[-1, threads]);
+      slot.port.send(<Object?>[_kindConfigure, threads]);
     }
   }
 
@@ -108,7 +196,7 @@ abstract final class DecodeWorkers {
     for (final slot in slots) {
       slot.close();
     }
-    final pending = List<Completer<RgbaImage>>.of(_pending.values);
+    final pending = List<Completer<Object>>.of(_pending.values);
     _pending.clear();
     for (final completer in pending) {
       if (!completer.isCompleted) {
@@ -172,7 +260,11 @@ abstract final class DecodeWorkers {
   }
 
   /// Entry point of a worker: load the library once, then decode whatever
-  /// arrives. A message with a negative id reconfigures instead of decoding.
+  /// arrives.
+  ///
+  /// A job is `[id, kind, ...]`; the reply is `[id, kind, ...]` too, so the
+  /// caller can tell a still from an animation without guessing at the shape
+  /// of the payload.
   static void _workerMain(List<Object?> args) {
     final ready = args[0] as SendPort;
     final threads = args[1] as int;
@@ -183,31 +275,84 @@ abstract final class DecodeWorkers {
     port.listen((Object? message) {
       final job = message as List<Object?>;
       final id = job[0] as int;
-      if (id < 0) {
-        final count = job[1] as int;
+      final kind = job[1] as int;
+      if (kind == _kindConfigure) {
+        final count = id;
         if (count > 0) RustImageDecoder.configure(threads: count);
         return;
       }
-      final reply = job[5] as SendPort;
+      if (kind == _kindAnimation || kind == _kindAuto) {
+        // An auto job carries one more field (the still size), so its reply
+        // port sits one slot further along.
+        final reply = (kind == _kindAuto ? job[6] : job[5]) as SendPort;
+        try {
+          final data = (job[2] as TransferableTypedData).materialize();
+          final bytes = data.asUint8List();
+          if (kind == _kindAuto && !RustImageDecoder.isAnimation(bytes)) {
+            // Not an animation after all: answer with the still job's shape.
+            final decoded = decodeToNative(
+              bytes,
+              maxDimension: job[3] as int?,
+              maxWidth: job[4] as int?,
+              maxHeight: job[5] as int?,
+            );
+            try {
+              reply.send(<Object?>[
+                id,
+                _kindStill,
+                decoded.width,
+                decoded.height,
+                TransferableTypedData.fromList(<Uint8List>[decoded.pixels]),
+              ]);
+            } finally {
+              decoded.dispose();
+            }
+            return;
+          }
+          final animation = RustImageDecoder.decodeAnimation(
+            bytes,
+            maxWidth: job[3] as int?,
+            maxHeight: job[4] as int?,
+          );
+          reply.send(<Object?>[
+            id,
+            _kindAnimation,
+            animation.width,
+            animation.height,
+            <TransferableTypedData>[
+              for (final frame in animation.frames)
+                TransferableTypedData.fromList(<Uint8List>[frame.pixels]),
+            ],
+            <int>[
+              for (final frame in animation.frames) frame.delay.inMilliseconds,
+            ],
+          ]);
+        } on Object catch (error) {
+          reply.send(<Object?>[id, _kindAnimation, 0, 0, '$error', <int>[]]);
+        }
+        return;
+      }
+      final reply = job[6] as SendPort;
       NativeDecode? decoded;
       try {
-        final data = (job[1] as TransferableTypedData).materialize();
+        final data = (job[2] as TransferableTypedData).materialize();
         decoded = decodeToNative(
           data.asUint8List(),
-          maxDimension: job[2] as int?,
-          maxWidth: job[3] as int?,
-          maxHeight: job[4] as int?,
+          maxDimension: job[3] as int?,
+          maxWidth: job[4] as int?,
+          maxHeight: job[5] as int?,
         );
         // One copy, straight out of the native buffer: `decodeRgba` would add
         // a second one into the Dart heap (24 MB for a 3000x2000 photo).
         reply.send(<Object?>[
           id,
+          _kindStill,
           decoded.width,
           decoded.height,
           TransferableTypedData.fromList(<Uint8List>[decoded.pixels]),
         ]);
       } on Object catch (error) {
-        reply.send(<Object?>[id, 0, 0, '$error']);
+        reply.send(<Object?>[id, _kindStill, 0, 0, '$error']);
       } finally {
         decoded?.dispose();
       }
@@ -217,7 +362,31 @@ abstract final class DecodeWorkers {
   static void _onReply(List<Object?> reply) {
     final completer = _pending[reply[0] as int];
     if (completer == null || completer.isCompleted) return;
-    final payload = reply[3];
+    if (reply[1] as int == _kindAnimation) {
+      final payload = reply[4];
+      if (payload is! List<Object?>) {
+        completer.completeError(ImageCodecException('$payload'));
+        return;
+      }
+      final encoded = payload.cast<TransferableTypedData>();
+      final delays = (reply[5] as List<Object?>).cast<int>();
+      completer.complete(
+        RustAnimation(
+          width: reply[2] as int,
+          height: reply[3] as int,
+          frames: List<AnimationFrame>.generate(
+            encoded.length,
+            (index) => AnimationFrame(
+              pixels: encoded[index].materialize().asUint8List(),
+              delay: Duration(milliseconds: delays[index]),
+            ),
+            growable: false,
+          ),
+        ),
+      );
+      return;
+    }
+    final payload = reply[4];
     if (payload is! TransferableTypedData) {
       completer.completeError(ImageCodecException('$payload'));
       return;
@@ -225,8 +394,8 @@ abstract final class DecodeWorkers {
     completer.complete(
       RgbaImage(
         pixels: payload.materialize().asUint8List(),
-        width: reply[1] as int,
-        height: reply[2] as int,
+        width: reply[2] as int,
+        height: reply[3] as int,
       ),
     );
   }

@@ -28,6 +28,7 @@ use std::slice;
 
 use image::ImageReader;
 
+pub mod anim;
 #[cfg(feature = "avif")]
 mod avif;
 mod bmp;
@@ -372,6 +373,24 @@ fn fit(sw: u32, sh: u32, max_dim: u32) -> (u32, u32) {
     (dw, dh)
 }
 
+/// Whether `bytes` are an animation this build decodes (GIF or APNG).
+#[inline]
+pub fn is_animation(bytes: &[u8]) -> bool {
+    anim::is_animated(bytes)
+}
+
+/// Decodes every frame of a GIF/APNG into the `max_width` × `max_height` box.
+///
+/// Frames come back canvas-sized and already composited, each with the delay
+/// that follows it, which is what a multi-frame `ImageStreamCompleter` needs.
+pub fn decode_animation(
+    bytes: &[u8],
+    max_width: u32,
+    max_height: u32,
+) -> Result<anim::Animation, Error> {
+    anim::decode(bytes, max_width, max_height).map_err(Error::Decode)
+}
+
 /// Sets the rayon worker count (`0` keeps the machine's own).
 #[no_mangle]
 pub extern "C" fn pli_set_threads(threads: u32) -> i32 {
@@ -493,6 +512,112 @@ pub unsafe extern "C" fn pli_decode_alloc(
             set_last_error(&error.to_string());
             std::ptr::null_mut()
         }
+    }
+}
+
+/// An animation: every frame of a GIF or APNG at one target size.
+///
+/// `data` is one allocation holding `frames` little-endian `u32` delays (in
+/// milliseconds) followed by `frames * frame_bytes` of tightly packed RGBA8,
+/// where `frame_bytes = stride * height`. One buffer, one free.
+#[repr(C)]
+pub struct PliAnimation {
+    /// Delays, then pixels; freed by [`pli_anim_free`].
+    pub data: *mut u8,
+    /// Length of `data` in bytes.
+    pub len: usize,
+    /// Number of frames in `data`.
+    pub frames: u32,
+    /// Width of one frame in pixels.
+    pub width: u32,
+    /// Height of one frame in pixels.
+    pub height: u32,
+    /// Bytes per row of one frame (`width * 4`).
+    pub stride: u32,
+}
+
+/// Whether these bytes are an animation this build can decode (GIF or APNG).
+///
+/// # Safety
+/// `src` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pli_anim_is_animated(src: *const u8, len: usize) -> i32 {
+    if src.is_null() || len == 0 {
+        return 0;
+    }
+    i32::from(anim::is_animated(slice::from_raw_parts(src, len)))
+}
+
+/// Decodes every frame of a GIF/APNG into the `max_width` × `max_height` box.
+///
+/// Returns null (with [`pli_last_error`] set) when the bytes are not an
+/// animation, when a frame fails, or when the sequence is larger than the
+/// library's limits (`anim::MAX_FRAMES`, `anim::MAX_BYTES`).
+///
+/// # Safety
+/// `src` must point to `len` readable bytes; the result must be freed with
+/// [`pli_anim_free`].
+#[no_mangle]
+pub unsafe extern "C" fn pli_anim_decode(
+    src: *const u8,
+    len: usize,
+    max_width: u32,
+    max_height: u32,
+) -> *mut PliAnimation {
+    if src.is_null() || len == 0 {
+        set_last_error("null pointer or empty input");
+        return std::ptr::null_mut();
+    }
+    let bytes = slice::from_raw_parts(src, len);
+    if !anim::is_animated(bytes) {
+        set_last_error("not an animated GIF or APNG");
+        return std::ptr::null_mut();
+    }
+    match anim::decode(bytes, max_width, max_height) {
+        Ok(animation) => {
+            let frames = animation.frames.len();
+            let frame_bytes = animation.width as usize * 4 * animation.height as usize;
+            let mut buffer = Vec::with_capacity(frames * 4 + frames * frame_bytes);
+            for (_, delay) in &animation.frames {
+                buffer.extend_from_slice(&delay.to_le_bytes());
+            }
+            for (pixels, _) in &animation.frames {
+                buffer.extend_from_slice(pixels);
+            }
+            let anim = Box::new(PliAnimation {
+                data: buffer.as_mut_ptr(),
+                len: buffer.len(),
+                frames: frames as u32,
+                width: animation.width,
+                height: animation.height,
+                stride: animation.width * 4,
+            });
+            std::mem::forget(buffer);
+            Box::into_raw(anim)
+        }
+        Err(error) => {
+            set_last_error(&format!("animation decode failed: {error}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Frees a [`PliAnimation`] from [`pli_anim_decode`].
+///
+/// # Safety
+/// `animation` must come from [`pli_anim_decode`] and be freed once.
+#[no_mangle]
+pub unsafe extern "C" fn pli_anim_free(animation: *mut PliAnimation) {
+    if animation.is_null() {
+        return;
+    }
+    let animation = Box::from_raw(animation);
+    if !animation.data.is_null() {
+        drop(Vec::from_raw_parts(
+            animation.data,
+            animation.len,
+            animation.len,
+        ));
     }
 }
 
@@ -764,6 +889,61 @@ mod tests {
         let mut out = vec![0u8; 40 * 30 * 4];
         let info = decode_into(&bytes, &mut out, 40).unwrap();
         assert_eq!((info.width, info.height), (40, 30));
+    }
+
+    #[test]
+    fn decodes_every_gif_frame_at_the_target_size() {
+        // testdata/anim_4x4.gif: 4x4, red for 40 ms then blue for 90 ms.
+        let bytes = include_bytes!("../testdata/anim_4x4.gif");
+        assert!(anim::is_animated(bytes));
+        let animation = anim::decode(bytes, 2, 2).unwrap();
+        assert_eq!((animation.width, animation.height), (2, 2));
+        assert_eq!(animation.frames.len(), 2);
+        let (first, first_delay) = &animation.frames[0];
+        assert_eq!(&first[..4], &[255, 0, 0, 255], "frame 0 is the red one");
+        assert_eq!(*first_delay, 40);
+        let (second, second_delay) = &animation.frames[1];
+        assert_eq!(&second[..4], &[0, 0, 255, 255], "frame 1 is the blue one");
+        assert_eq!(*second_delay, 90);
+        assert_eq!(first.len(), 2 * 2 * 4);
+    }
+
+    #[test]
+    fn decodes_every_apng_frame_at_the_target_size() {
+        // testdata/anim_4x4.png: 4x4 APNG, green for 50 ms then white.
+        let bytes = include_bytes!("../testdata/anim_4x4.png");
+        assert!(anim::is_animated(bytes));
+        let animation = anim::decode(bytes, 0, 0).unwrap();
+        assert_eq!(animation.frames.len(), 2);
+        assert_eq!(&animation.frames[0].0[..4], &[0, 255, 0, 255]);
+        assert_eq!(animation.frames[0].1, 50);
+        assert_eq!(&animation.frames[1].0[..4], &[255, 255, 255, 255]);
+        assert_eq!(animation.frames[1].1, 120);
+    }
+
+    #[test]
+    fn decodes_every_animated_webp_frame() {
+        // testdata/anim_4x4.webp: 4x4 lossless, red for 40 ms then half-blue for 90 ms;
+        let bytes = include_bytes!("../testdata/anim_4x4.webp");
+        assert!(anim::is_animated(bytes));
+        let animation = anim::decode(bytes, 0, 0).unwrap();
+        assert_eq!((animation.width, animation.height), (4, 4));
+        assert_eq!(animation.frames.len(), 2);
+        assert_eq!(&animation.frames[0].0[..4], &[255, 0, 0, 255]);
+        assert_eq!(animation.frames[0].1, 40);
+        assert_eq!(&animation.frames[1].0[..4], &[0, 0, 255, 128]);
+        assert_eq!(animation.frames[1].1, 90);
+        // Same box rule as the still path: 4x4 into 2x2 is a halving.
+        let scaled = anim::decode(bytes, 2, 2).unwrap();
+        assert_eq!((scaled.width, scaled.height), (2, 2));
+        assert_eq!(scaled.frames[0].0.len(), 2 * 2 * 4);
+    }
+
+    #[test]
+    fn a_still_webp_is_not_an_animation() {
+        let bytes = png(4, 4, [0, 0, 0, 255]);
+        assert!(!anim::is_animated(&bytes));
+        assert!(anim::decode(&bytes, 0, 0).is_err());
     }
 
     #[test]

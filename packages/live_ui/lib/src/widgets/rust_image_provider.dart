@@ -4,15 +4,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:live_image_codec/live_image_codec.dart';
+import 'package:live_ui/src/widgets/rust_image_completer.dart';
 
 /// The formats the Rust decoder takes over from Skia.
 ///
-/// Everything here is a single picture: the ones both decoders read (JPEG,
-/// PNG, BMP, TIFF, ICO, …) and the ones Skia does not read at all (SVG, AVIF,
-/// JPEG XL, EXR, HDR, PNM, TGA, DDS, QOI). Animated containers are absent on
-/// purpose — a still first frame would be a regression, and the Rust decoder
-/// returns one image — so GIF and WebP stay with the engine. APNG (a `.png`
-/// with an `acTL` chunk) is the one animated thing this list still claims.
+/// Everything here is decoded by `live_image_codec`: the formats both decoders
+/// read (JPEG, PNG, BMP, TIFF, ICO, GIF, WebP, …) and the ones Skia does not
+/// read at all (SVG, AVIF, JPEG XL, EXR, HDR, PNM, TGA, DDS, QOI).
+///
+/// Three of these can animate — GIF, APNG (a `.png` with an `acTL` chunk) and
+/// WebP — and they are not special-cased here: the bytes decide inside one
+/// background job, so a still `.webp` costs the still path and an animated one
+/// becomes frames (see [RustImageCompleter]).
 const Set<String> rustImageExtensions = <String>{
   '.jpg',
   '.jpeg',
@@ -30,6 +33,8 @@ const Set<String> rustImageExtensions = <String>{
   '.pnm',
   '.tga',
   '.dds',
+  '.gif',
+  '.webp',
 };
 
 /// An [ImageProvider] that decodes with `live_image_codec` instead of Skia.
@@ -88,15 +93,25 @@ final class RustImageProvider extends ImageProvider<RustImageProvider> {
   Future<RustImageProvider> obtainKey(ImageConfiguration configuration) => SynchronousFuture<RustImageProvider>(this);
 
   @override
-  ImageStreamCompleter loadImage(RustImageProvider key, ImageDecoderCallback decode) => OneFrameImageStreamCompleter(
+  ImageStreamCompleter loadImage(RustImageProvider key, ImageDecoderCallback decode) => RustImageCompleter(
     _decode(key),
+    scale: key.scale,
     informationCollector: () => <DiagnosticsNode>[DiagnosticsProperty<RustImageProvider>('Image provider', this)],
   );
 
-  Future<ImageInfo> _decode(RustImageProvider key) async {
+  /// The picture, still or animated — the bytes decide, in one background job
+  /// (`RustImageDecoder.decodeAnyAsync`), so a `.gif` that turns out to be a
+  /// still costs no more than a `.png` that turns out to be one.
+  Future<Object> _decode(RustImageProvider key) async {
     final bytes = await _read(key);
-    final image = await RustImageDecoder.decodeAsync(bytes, maxWidth: key.maxWidth, maxHeight: key.maxHeight);
-    return ImageInfo(image: image, scale: key.scale);
+    try {
+      final decoded = await RustImageDecoder.decodeAnyAsync(bytes, maxWidth: key.maxWidth, maxHeight: key.maxHeight);
+      if (decoded is DecodedAnimation) return decoded;
+      return await RustImageDecoder.image((decoded as DecodedStill).image);
+    } on ImageCodecException {
+      // A format this build does not read: let the engine try, as before.
+      return await RustImageDecoder.decodeWithFlutter(bytes, targetWidth: key.maxWidth, targetHeight: key.maxHeight);
+    }
   }
 
   /// The encoded bytes from the cache, downloading once when missing.

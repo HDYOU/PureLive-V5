@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use live_image_codec::{decode_into, pli_set_threads, probe};
+use live_image_codec::{decode_animation, decode_into, is_animation, pli_set_threads, probe};
 
 fn main() {
     let mut weights = 0u32;
@@ -125,6 +125,7 @@ fn main() {
             bytes.len() as f64 / median.as_secs_f64() / (1024.0 * 1024.0),
         );
     }
+    bench_animations(&files, iters, max_dim);
     if total_time > Duration::ZERO {
         println!(
             "\ntotal: {} files, {:.1} MiB, {:.2} MPix, {:.1} ms, {:.1} MPix/s, {:.1} MiB/s",
@@ -134,6 +135,58 @@ fn main() {
             total_time.as_secs_f64() * 1e3,
             total_pixels as f64 / total_time.as_secs_f64() / 1e6,
             total_bytes as f64 / total_time.as_secs_f64() / (1024.0 * 1024.0),
+        );
+    }
+}
+
+/// Second table: whole-sequence decode of every GIF/APNG in the corpus.
+///
+/// The still table above measures one picture; an animation is `frames`
+/// decodes plus the composition the container does for us, so it gets its own
+/// numbers instead of being averaged into the still ones.
+fn bench_animations(files: &[PathBuf], iters: usize, max_dim: u32) {
+    let animated: Vec<&PathBuf> = files
+        .iter()
+        .filter(|path| {
+            std::fs::read(path)
+                .map(|b| is_animation(&b))
+                .unwrap_or(false)
+        })
+        .collect();
+    if animated.is_empty() {
+        return;
+    }
+    println!(
+        "\n{:<26} {:>10} {:>7} {:>11} {:>11} {:>9}",
+        "animated file", "bytes", "frames", "total", "per frame", "MPix/s"
+    );
+    for path in animated {
+        let bytes = std::fs::read(path).unwrap();
+        let animation = match decode_animation(&bytes, max_dim, max_dim) {
+            Ok(animation) => animation,
+            Err(error) => {
+                eprintln!("{}: {error}", path.display());
+                continue;
+            }
+        };
+        let frames = animation.frames.len();
+        let mut samples = Vec::with_capacity(iters);
+        for _ in 0..iters {
+            let started = Instant::now();
+            let _ = decode_animation(&bytes, max_dim, max_dim);
+            samples.push(started.elapsed());
+        }
+        samples.sort();
+        let median = samples[samples.len() / 2];
+        let pixels = (animation.width as f64 * animation.height as f64) * frames as f64;
+        println!(
+            "{:<26} {:>10} {:>7} {:>11} {:>11} {:>9.1}",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+            bytes.len(),
+            frames,
+            format!("{:.2}ms", median.as_secs_f64() * 1e3),
+            format!("{:.2}ms", median.as_secs_f64() * 1e3 / frames as f64),
+            pixels / median.as_secs_f64() / 1e6,
         );
     }
 }

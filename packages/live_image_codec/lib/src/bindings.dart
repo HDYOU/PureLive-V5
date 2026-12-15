@@ -22,6 +22,35 @@ final class PliImageInfo extends Struct {
   external int format;
 }
 
+/// One decoded animation, mirroring the Rust `PliAnimation`.
+final class PliAnimation extends Struct {
+  /// Creates the struct (FFI allocates it).
+  external factory PliAnimation();
+
+  /// Delays (`frames` × `u32`, little-endian) followed by the frame pixels.
+  external Pointer<Uint8> data;
+
+  /// Length of [data] in bytes.
+  @IntPtr()
+  external int len;
+
+  /// Number of frames in [data].
+  @Uint32()
+  external int frames;
+
+  /// Width of one frame in pixels.
+  @Uint32()
+  external int width;
+
+  /// Height of one frame in pixels.
+  @Uint32()
+  external int height;
+
+  /// Bytes per row of one frame.
+  @Uint32()
+  external int stride;
+}
+
 /// `int pli_probe(const uint8_t*, size_t, PliImageInfo*)`.
 typedef ProbeNative = Int32 Function(
   Pointer<Uint8>,
@@ -100,6 +129,29 @@ external int _decodeInto(
   Pointer<PliImageInfo> out,
 );
 
+@Native<Int32 Function(Pointer<Uint8>, IntPtr)>(
+  symbol: 'pli_anim_is_animated',
+  assetId: _assetId,
+)
+external int _animIsAnimated(Pointer<Uint8> data, int length);
+
+@Native<Pointer<PliAnimation> Function(Pointer<Uint8>, IntPtr, Uint32, Uint32)>(
+  symbol: 'pli_anim_decode',
+  assetId: _assetId,
+)
+external Pointer<PliAnimation> _animDecode(
+  Pointer<Uint8> data,
+  int length,
+  int maxWidth,
+  int maxHeight,
+);
+
+@Native<Void Function(Pointer<PliAnimation>)>(
+  symbol: 'pli_anim_free',
+  assetId: _assetId,
+)
+external void _animFree(Pointer<PliAnimation> animation);
+
 @Native<Pointer<Char> Function()>(symbol: 'pli_last_error', assetId: _assetId)
 external Pointer<Char> _lastError();
 
@@ -111,6 +163,34 @@ external int _threads();
 
 @Native<Int32 Function(Uint32)>(symbol: 'pli_set_threads', assetId: _assetId)
 external int _setThreads(int threads);
+
+/// `int pli_anim_is_animated(const uint8_t*, size_t)`.
+typedef AnimIsAnimatedNative = Int32 Function(Pointer<Uint8>, IntPtr);
+
+/// The Dart view of [AnimIsAnimatedNative].
+typedef AnimIsAnimatedDart = int Function(Pointer<Uint8>, int);
+
+/// `PliAnimation* pli_anim_decode(const uint8_t*, size_t, uint32_t, uint32_t)`.
+typedef AnimDecodeNative = Pointer<PliAnimation> Function(
+  Pointer<Uint8>,
+  IntPtr,
+  Uint32,
+  Uint32,
+);
+
+/// The Dart view of [AnimDecodeNative].
+typedef AnimDecodeDart = Pointer<PliAnimation> Function(
+  Pointer<Uint8>,
+  int,
+  int,
+  int,
+);
+
+/// `void pli_anim_free(PliAnimation*)`.
+typedef AnimFreeNative = Void Function(Pointer<PliAnimation>);
+
+/// The Dart view of [AnimFreeNative].
+typedef AnimFreeDart = void Function(Pointer<PliAnimation>);
 
 /// Binds the symbols of an opened library.
 PliNative _bind(DynamicLibrary library) => PliNative._(
@@ -128,6 +208,16 @@ PliNative _bind(DynamicLibrary library) => PliNative._(
   threads: library.lookupFunction<ThreadsNative, ThreadsDart>('pli_threads'),
   setThreads: library.lookupFunction<SetThreadsNative, SetThreadsDart>(
     'pli_set_threads',
+  ),
+  animIsAnimated: library
+      .lookupFunction<AnimIsAnimatedNative, AnimIsAnimatedDart>(
+        'pli_anim_is_animated',
+      ),
+  animDecode: library.lookupFunction<AnimDecodeNative, AnimDecodeDart>(
+    'pli_anim_decode',
+  ),
+  animFree: library.lookupFunction<AnimFreeNative, AnimFreeDart>(
+    'pli_anim_free',
   ),
 );
 
@@ -149,7 +239,10 @@ final class PliNative {
       lastError = _lastError,
       version = _version,
       threads = _threads,
-      setThreads = _setThreads;
+      setThreads = _setThreads,
+      animIsAnimated = _animIsAnimated,
+      animDecode = _animDecode,
+      animFree = _animFree;
 
   /// Binds an explicitly opened library.
   factory PliNative.open(DynamicLibrary opened) => _bind(opened);
@@ -162,6 +255,9 @@ final class PliNative {
     required this.version,
     required this.threads,
     required this.setThreads,
+    required this.animIsAnimated,
+    required this.animDecode,
+    required this.animFree,
   });
 
   /// The opened library, or `null` when bound through Native Assets.
@@ -184,4 +280,13 @@ final class PliNative {
 
   /// Sets the worker count (`0` keeps the machine's own).
   final SetThreadsDart setThreads;
+
+  /// Whether the bytes are a GIF/APNG this build decodes.
+  final AnimIsAnimatedDart animIsAnimated;
+
+  /// Decodes every frame of a GIF/APNG.
+  final AnimDecodeDart animDecode;
+
+  /// Frees a [PliAnimation].
+  final AnimFreeDart animFree;
 }
