@@ -231,6 +231,7 @@ final class LiveUiConfig {
     this.imageHeaders,
     this.imageRequestFactory,
     this.imageCacheEpoch = 0,
+    this.rustImageDecoding = true,
   });
 
   /// The words.
@@ -257,6 +258,13 @@ final class LiveUiConfig {
   /// Bumped when the user clears the image cache, so cached entries are
   /// fetched again under a new key (`imageCacheEpoch`).
   final int imageCacheEpoch;
+
+  /// Decode still pictures with `live_image_codec` (`RustImageProvider`) on a
+  /// background isolate instead of Flutter's own codec. Animated GIF/WebP and
+  /// any address the Rust decoder does not claim stay with the engine, and so
+  /// does everything when the native library is missing (tests, a platform the
+  /// hook does not build for), so this is safe to leave on.
+  final bool rustImageDecoding;
 
   /// The cache key of [url]: the address itself, plus `#epoch` once the
   /// cache has been cleared.

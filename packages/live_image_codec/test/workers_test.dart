@@ -22,6 +22,9 @@ void main() {
 
   setUpAll(() {
     expect(RustImageDecoder.load(), isTrue, reason: '$RustImageDecoder');
+    // `flutter test` sets FLUTTER_TEST, which makes DecodeWorkers decode
+    // inline; this file is about the workers.
+    DecodeWorkers.workers = 1;
   });
 
   tearDownAll(DecodeWorkers.shutdown);

@@ -49,7 +49,11 @@ export 'src/widgets/liquid_glass_bar.dart';
 export 'src/widgets/listenable_selector.dart';
 export 'src/widgets/live_room_card.dart';
 export 'src/widgets/loading_styles.dart';
+export 'package:octo_image/octo_image.dart' show OctoImage;
+
 export 'src/widgets/network_image.dart';
+export 'src/widgets/rust_image_provider.dart'
+    show RustImageProvider, rustImageExtensions;
 export 'src/widgets/overflow_marquee_text.dart';
 export 'src/widgets/page_title.dart';
 export 'src/widgets/pip_danmaku_preview.dart';

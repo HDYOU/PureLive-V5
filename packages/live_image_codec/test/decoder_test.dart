@@ -27,6 +27,26 @@ Future<Uint8List> samplePng(int width, int height) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  group('fitInto', () {
+    test('a single side is a box, not a longest-side limit', () {
+      // What Flutter's ResizeImage does with `memCacheHeight: 48`: an emoticon
+      // 400x100 becomes 192x48, not 48x12.
+      expect(RustImageDecoder.fitInto(400, 100, maxHeight: 48), (192, 48));
+      expect(RustImageDecoder.fitInto(100, 400, maxWidth: 50), (50, 200));
+    });
+
+    test('both sides never upscale and keep the aspect ratio', () {
+      expect(RustImageDecoder.fitInto(1920, 1080, maxWidth: 720), (720, 405));
+      expect(
+        RustImageDecoder.fitInto(1920, 1080, maxWidth: 720, maxHeight: 200),
+        (356, 200),
+      );
+      expect(RustImageDecoder.fitInto(64, 64, maxWidth: 512), (64, 64));
+      expect(RustImageDecoder.fitInto(64, 64), (64, 64));
+      expect(RustImageDecoder.fitInto(64, 64, maxDimension: 32), (32, 32));
+    });
+  });
+
   setUpAll(() {
     if (!RustImageDecoder.load()) {
       // ignore: avoid_print

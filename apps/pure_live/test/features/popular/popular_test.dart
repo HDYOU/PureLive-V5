@@ -207,6 +207,32 @@ Future<void> _waitForRealImage(WidgetTester tester, bool Function() condition, S
   expect(condition(), isTrue, reason: reason);
 }
 
+String? _imageUrl(ImageProvider<Object> provider) {
+  if (provider is RustImageProvider) return provider.url;
+  if (provider is ResizeImage) return _imageUrl(provider.imageProvider);
+  if (provider is CachedNetworkImageProvider) return provider.url;
+  return null;
+}
+
+String? _imageCacheKey(ImageProvider<Object> provider) {
+  if (provider is RustImageProvider) return provider.cacheKey;
+  if (provider is ResizeImage) return _imageCacheKey(provider.imageProvider);
+  if (provider is CachedNetworkImageProvider) return provider.cacheKey;
+  return null;
+}
+
+int? _imageMaxWidth(ImageProvider<Object> provider) {
+  if (provider is RustImageProvider) return provider.maxWidth;
+  if (provider is ResizeImage) return provider.width;
+  return null;
+}
+
+int? _imageMaxHeight(ImageProvider<Object> provider) {
+  if (provider is RustImageProvider) return provider.maxHeight;
+  if (provider is ResizeImage) return provider.height;
+  return null;
+}
+
 void main() {
   testWidgets('issue321: popular batch preview snapshots only the active platform without following', (tester) async {
     final services = await _pump(tester, {
@@ -567,18 +593,18 @@ void main() {
                 },
             ],
             'cachedImages': [
-              for (final image in tester.widgetList<CachedNetworkImage>(
+              for (final image in tester.widgetList<OctoImage>(
                 find.descendant(
                   of: cardFinder,
-                  matching: find.byType(CachedNetworkImage, skipOffstage: false),
+                  matching: find.byType(OctoImage, skipOffstage: false),
                   skipOffstage: false,
                 ),
               ))
                 {
-                  'url': localUrl(image.imageUrl),
-                  'cacheKey': image.cacheKey,
-                  'memWidth': image.memCacheWidth,
-                  'memHeight': image.memCacheHeight,
+                  'url': localUrl(_imageUrl(image.image)),
+                  'cacheKey': _imageCacheKey(image.image),
+                  'memWidth': _imageMaxWidth(image.image),
+                  'memHeight': _imageMaxHeight(image.image),
                 },
             ],
             'rawImages': [

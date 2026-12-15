@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -24,7 +25,12 @@ abstract final class DecodeWorkers {
   /// rayon, so a second worker mostly competes for the same cores. Raise it
   /// for many small pictures (avatars, emoji), where per-image parallelism is
   /// too coarse to fill the machine.
-  static int _desired = 1;
+  ///
+  /// None under `flutter test`: the widget tester runs on a fake clock, and a
+  /// spawned isolate's messages are only delivered on the real event loop, so
+  /// a worker started there never answers. Tests decode inline unless they ask
+  /// for a worker with [workers].
+  static int _desired = Platform.environment['FLUTTER_TEST'] == 'true' ? 0 : 1;
 
   static int _threads = 0;
   static final List<_Slot> _slots = <_Slot>[];
@@ -48,10 +54,20 @@ abstract final class DecodeWorkers {
 
   /// Decodes [bytes] on a worker; falls back to the calling isolate when no
   /// worker can be started or [workers] is `0`.
-  static Future<RgbaImage> decode(Uint8List bytes, {int? maxDimension}) async {
+  static Future<RgbaImage> decode(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) async {
     final slot = await _pick();
     if (slot == null) {
-      return RustImageDecoder.decodeRgba(bytes, maxDimension: maxDimension);
+      return RustImageDecoder.decodeRgba(
+        bytes,
+        maxDimension: maxDimension,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      );
     }
     final id = _nextId++;
     final completer = Completer<RgbaImage>();
@@ -61,6 +77,8 @@ abstract final class DecodeWorkers {
       id,
       TransferableTypedData.fromList(<Uint8List>[bytes]),
       maxDimension,
+      maxWidth,
+      maxHeight,
       slot.replyPort,
     ]);
     try {
@@ -170,11 +188,16 @@ abstract final class DecodeWorkers {
         if (count > 0) RustImageDecoder.configure(threads: count);
         return;
       }
-      final reply = job[3] as SendPort;
+      final reply = job[5] as SendPort;
       NativeDecode? decoded;
       try {
         final data = (job[1] as TransferableTypedData).materialize();
-        decoded = decodeToNative(data.asUint8List(), job[2] as int?);
+        decoded = decodeToNative(
+          data.asUint8List(),
+          maxDimension: job[2] as int?,
+          maxWidth: job[3] as int?,
+          maxHeight: job[4] as int?,
+        );
         // One copy, straight out of the native buffer: `decodeRgba` would add
         // a second one into the Dart heap (24 MB for a 3000x2000 photo).
         reply.send(<Object?>[

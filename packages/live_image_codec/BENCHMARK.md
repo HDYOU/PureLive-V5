@@ -70,6 +70,25 @@ SVG、JXL 与 AVIF、TIFF 一样不在上表：Skia 四个都不解，没有可�
 即 2.67× 收缩约 1.3 ms；这个差值和这台 2 核机的抖动同量级，收益测不出来，
 换掉的是手写内层循环和它的维护成本。
 
+### App 里的链路
+
+`packages/live_ui` 的 `LiveNetworkImage` 现在默认走这里：`RustImageProvider` 用**同一个**
+缓存管理器和 cache key 取字节（滑动过期、`#cover` 后缀、代理站点都不变），解码换成
+`live_image_codec`，其余在 OctoImage 上（placeholder、错误、gapless、`imageBuilder`）。
+
+- 按后缀分流：静态格式（`jpg/png/bmp/tif/svg/avif/jxl/exr/hdr/ico/qoi/pnm/tga/dds`）走 Rust；
+  `gif` 与 `webp` 留在 Skia——它们可能是动图，而我们只返回一张图。APNG（带 `acTL` 的 png）
+  仍会被这里接走，只有第一帧。
+- `memCacheWidth` / `memCacheHeight` 直接传给解码器，按 Flutter `ResizeImage` 的框内语义
+  （`RustImageDecoder.fitInto`）：`memCacheHeight: 48` 的 400×100 表情得到 192×48，
+  而不是把最长边压到 48。1920×1080 的封面在 720 px 位置从不解出完整的 8 MB。
+- 解析不了的（这个构建没编该格式）自动落回引擎：`decodeAsync` 内部捕获
+  `ImageCodecException` 后交给 `ui.instantiateImageCodec`。
+- `LiveUiConfig.rustImageDecoding = false` 可以整条退回 Skia。
+- `flutter test` 里 `DecodeWorkers` 默认 0 个 worker（widget tester 的假时钟不会派发
+  isolate 消息，worker 永远不回话），测试因此走同 isolate 解码；要测 worker 路径得显式
+  `DecodeWorkers.workers = 1`。
+
 ### 解码在哪个 isolate
 
 `pli_decode_into` 是同步的：它返回时整张图已经在 buffer 里。所以 `decode` / `decodeRgba`

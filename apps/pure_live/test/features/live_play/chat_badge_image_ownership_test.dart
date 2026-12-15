@@ -129,6 +129,34 @@ Future<void> _withImages(WidgetTester tester, Future<void> Function(_ControlledH
   }, http);
 }
 
+/// The provider behind an [OctoImage]: the Rust one for the still formats it
+/// takes, cached_network_image's (through [ResizeImage]) for the rest.
+ImageProvider<Object> _imageProvider(WidgetTester tester, {bool first = true}) {
+  final images = find.byType(OctoImage, skipOffstage: false);
+  final image = tester.widget<OctoImage>(first ? images.first : images.last);
+  return image.image;
+}
+
+String? _cacheKey(ImageProvider<Object> provider) {
+  if (provider is RustImageProvider) return provider.cacheKey;
+  if (provider is ResizeImage) return _cacheKey(provider.imageProvider);
+  if (provider is CachedNetworkImageProvider) return provider.cacheKey;
+  return null;
+}
+
+int? _cacheHeight(ImageProvider<Object> provider) {
+  if (provider is RustImageProvider) return provider.maxHeight;
+  if (provider is ResizeImage) return provider.height;
+  return null;
+}
+
+BaseCacheManager? _cacheManager(ImageProvider<Object> provider) {
+  if (provider is RustImageProvider) return provider.cacheManager;
+  if (provider is ResizeImage) return _cacheManager(provider.imageProvider);
+  if (provider is CachedNetworkImageProvider) return provider.cacheManager;
+  return null;
+}
+
 void main() {
   testWidgets('304: removing ten real ChatBadge widgets frees current managed image admission', (tester) async {
     await _withImages(tester, (http) async {
@@ -144,10 +172,10 @@ void main() {
       );
       await _pumpUntil(tester, () => http.requests.length == 10);
       final badges = http.requests.toList();
-      final image = tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage).first);
-      expect(image.memCacheHeight, 32, reason: 'height-only decode limit follows logical size and DPR');
-      expect(image.cacheManager, same(AppImageCache.manager), reason: 'standalone badge uses the app manager');
-      expect(image.cacheKey, startsWith('purelive-image-managed-v1:'));
+      final provider = _imageProvider(tester);
+      expect(_cacheHeight(provider), 32, reason: 'height-only decode limit follows logical size and DPR');
+      expect(_cacheManager(provider), same(AppImageCache.manager), reason: 'standalone badge uses the app manager');
+      expect(_cacheKey(provider), startsWith('purelive-image-managed-v1:'));
       await tester.pumpWidget(
         _host(
           LiveUiScope(
@@ -183,11 +211,11 @@ void main() {
       await tester.pump();
       expect(request.aborted, isFalse);
       expect(http.requests, hasLength(1));
-      final oldKey = tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage)).cacheKey;
+      final oldKey = _cacheKey(_imageProvider(tester));
       imageCacheEpoch.value++;
       await _pumpUntil(tester, () => http.requests.length == 2);
       expect(request.aborted, isTrue);
-      expect(tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage)).cacheKey, isNot(oldKey));
+      expect(_cacheKey(_imageProvider(tester)), isNot(oldKey));
       expect(tester.takeException(), isNull);
     });
   });

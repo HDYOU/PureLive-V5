@@ -5,10 +5,16 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:live_ui/src/scope.dart';
 import 'package:live_ui/src/widgets/image_request_scope.dart';
+import 'package:live_ui/src/widgets/rust_image_provider.dart';
+import 'package:octo_image/octo_image.dart';
 
 /// A cached network image the way 3.x's cards and avatars loaded theirs:
 /// the cache manager, headers and cache epoch of [LiveUiScope], a decode
 /// width, no fade, and the old picture kept while a new address loads.
+///
+/// Static formats are decoded by `live_image_codec` on a background isolate
+/// ([RustImageProvider]); animated ones (GIF, WebP) stay with Flutter's codec,
+/// which is also the fallback when [LiveUiConfig.rustImageDecoding] is off.
 class LiveNetworkImage extends StatefulWidget {
   /// Loads [url] (non-empty).
   const new({
@@ -63,7 +69,7 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
   LiveUiConfig _config = const LiveUiConfig();
   LiveImageRequestFactory? _factory;
   LiveImageRequestHandle? _lease;
-  CachedNetworkImage? _lastManagedImage;
+  OctoImage? _lastManagedImage;
   String _url = '';
   String _diskKey = '';
   bool _elementActive = true;
@@ -232,29 +238,19 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
   ) {
     if (!_current(lease, generation) || _retryUsed || !lease.canRetry(error)) return;
     _retryUsed = true;
-    final provider = CachedNetworkImageProvider(
-      widget.url,
-      cacheKey: cacheKey,
-      cacheManager: _config.imageCacheManager,
-      headers: headers,
-    );
-    final resized = ResizeImage.resizeIfNeeded(widget.memCacheWidth, widget.memCacheHeight, provider);
+    final provider = _provider(cacheKey, headers);
     _retryTimer = Timer(const Duration(seconds: 1), () {
       _retryTimer = null;
-      if (_current(lease, generation)) unawaited(_retry(lease, generation, provider, resized));
+      if (_current(lease, generation)) unawaited(_retry(lease, generation, provider));
     });
   }
 
-  Future<void> _retry(
-    LiveImageRequestHandle lease,
-    int generation,
-    CachedNetworkImageProvider provider,
-    ImageProvider<Object> resized,
-  ) async {
+  Future<void> _retry(LiveImageRequestHandle lease, int generation, ImageProvider<Object> provider) async {
     // ImageProvider.evict touches decoded/pending memory only. In particular,
     // do not use CachedNetworkImage.evictFromCache: that also deletes disk data.
-    await resized.evict();
-    if (!identical(provider, resized)) await provider.evict();
+    await provider.evict();
+    final inner = provider is ResizeImage ? provider.imageProvider : null;
+    if (inner != null) await inner.evict();
     if (!_current(lease, generation)) return;
     final next = _factory!(url: widget.url, cacheKey: _diskKey);
     setState(() {
@@ -265,6 +261,29 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
     // Keep the one-retry budget for this activation; a second retired error
     // must not become a loop, and real transport failures never enter here.
     lease.dispose();
+  }
+
+  /// The provider this widget resolves: the Rust one for the still formats
+  /// it reads, cached_network_image's (through [ResizeImage]) otherwise.
+  ImageProvider<Object> _provider(String cacheKey, Map<String, String>? headers) {
+    final manager = _config.imageCacheManager;
+    if (_config.rustImageDecoding && RustImageProvider.handles(widget.url)) {
+      return RustImageProvider(
+        widget.url,
+        cacheKey: cacheKey,
+        cacheManager: manager,
+        headers: headers,
+        maxWidth: widget.memCacheWidth,
+        maxHeight: widget.memCacheHeight,
+      );
+    }
+    final provider = CachedNetworkImageProvider(
+      widget.url,
+      cacheKey: cacheKey,
+      cacheManager: manager,
+      headers: headers,
+    );
+    return ResizeImage.resizeIfNeeded(widget.memCacheWidth, widget.memCacheHeight, provider);
   }
 
   @override
@@ -281,23 +300,23 @@ class _LiveNetworkImageState extends State<LiveNetworkImage> {
     final headers = lease == null ? baseHeaders : <String, String>{...?baseHeaders, ...lease.headers};
     final cacheKey = lease?.cacheKey ?? _config.imageCacheKey(widget.url);
     final generation = _requestGeneration;
-    final image = CachedNetworkImage(
+    final provider = _provider(cacheKey, headers);
+    final image = OctoImage(
       key: _factory == null ? null : ValueKey(_childGeneration),
-      imageUrl: widget.url,
-      cacheKey: cacheKey,
-      httpHeaders: headers,
-      cacheManager: _config.imageCacheManager,
+      image: provider,
+      // The decode size lives in the provider for the Rust path, so the
+      // resize must not be applied twice.
+      imageBuilder: widget.imageBuilder == null ? null : (context, _) => widget.imageBuilder!(context, provider),
       fit: widget.fit,
-      memCacheWidth: widget.memCacheWidth,
-      memCacheHeight: widget.memCacheHeight,
-      imageBuilder: widget.imageBuilder,
       filterQuality: widget.filterQuality,
+      gaplessPlayback: true,
       fadeInDuration: Duration.zero,
       fadeOutDuration: Duration.zero,
-      useOldImageOnUrlChange: true,
-      placeholder: (context, _) => widget.placeholder(context),
-      errorWidget: (context, _, error) {
-        if (lease != null) _scheduleRetry(lease, generation, error, cacheKey, headers);
+      placeholderBuilder: (context) => widget.placeholder(context),
+      errorBuilder: (context, error, _) {
+        if (lease != null) {
+          _scheduleRetry(lease, generation, error, cacheKey, headers);
+        }
         return widget.error(context);
       },
     );

@@ -70,8 +70,17 @@ final class NativeDecode {
 ///
 /// Internal to the package, for [DecodeWorkers]: the pixels stay where Rust
 /// wrote them until the caller copies or uploads them.
-NativeDecode decodeToNative(Uint8List bytes, int? maxDimension) =>
-    RustImageDecoder._allocate(bytes, maxDimension);
+NativeDecode decodeToNative(
+  Uint8List bytes, {
+  int? maxDimension,
+  int? maxWidth,
+  int? maxHeight,
+}) => RustImageDecoder._allocate(
+  bytes,
+  maxDimension: maxDimension,
+  maxWidth: maxWidth,
+  maxHeight: maxHeight,
+);
 
 /// Decodes pictures with the Rust `live_image_codec` library
 /// (`rust/`, `BENCHMARK.md`): every format `image` reads, sampled straight
@@ -179,12 +188,23 @@ abstract final class RustImageDecoder {
     }
   }
 
-  /// Decodes [bytes] to a copy of the RGBA8 pixels, scaled down so the
-  /// longest side is at most [maxDimension] (`null` keeps the size).
+  /// Decodes [bytes] to a copy of the RGBA8 pixels, scaled down to fit the box
+  /// `maxWidth` x `maxHeight` ([maxDimension] is that box on both sides, and
+  /// `null` everywhere keeps the size).
   ///
   /// The copy is for callers that keep the pixels; [decode] avoids it.
-  static RgbaImage decodeRgba(Uint8List bytes, {int? maxDimension}) {
-    final decoded = _allocate(bytes, maxDimension);
+  static RgbaImage decodeRgba(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) {
+    final decoded = _allocate(
+      bytes,
+      maxDimension: maxDimension,
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+    );
     try {
       // Measured against `Uint8List(length)..setRange(...)`: no difference, so
       // the cost is the 1 MB allocation itself, not the copy.
@@ -206,20 +226,38 @@ abstract final class RustImageDecoder {
   static Future<RgbaImage> decodeRgbaAsync(
     Uint8List bytes, {
     int? maxDimension,
-  }) => DecodeWorkers.decode(bytes, maxDimension: maxDimension);
+    int? maxWidth,
+    int? maxHeight,
+  }) => DecodeWorkers.decode(
+    bytes,
+    maxDimension: maxDimension,
+    maxWidth: maxWidth,
+    maxHeight: maxHeight,
+  );
 
   /// [decode] with the decode on a background isolate; only the engine upload
   /// runs on the calling isolate, and it is asynchronous anyway.
   static Future<ui.Image> decodeAsync(
     Uint8List bytes, {
     int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
   }) async {
     RgbaImage image;
     try {
-      image = await DecodeWorkers.decode(bytes, maxDimension: maxDimension);
+      image = await DecodeWorkers.decode(
+        bytes,
+        maxDimension: maxDimension,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      );
     } on ImageCodecException {
       // Unsupported by this build, or no library at all: let the engine try.
-      return decodeWithFlutter(bytes, targetWidth: maxDimension);
+      return decodeWithFlutter(
+        bytes,
+        targetWidth: maxWidth ?? maxDimension,
+        targetHeight: maxHeight,
+      );
     }
     return _upload(image.pixels, image.width, image.height);
   }
@@ -235,7 +273,7 @@ abstract final class RustImageDecoder {
     try {
       if (!load())
         return await decodeWithFlutter(bytes, targetWidth: maxDimension);
-      decoded = _allocate(bytes, maxDimension);
+      decoded = _allocate(bytes, maxDimension: maxDimension);
     } on ImageCodecException {
       // Unsupported by this build: let the engine try.
       return decodeWithFlutter(bytes, targetWidth: maxDimension);
@@ -251,17 +289,24 @@ abstract final class RustImageDecoder {
   static Future<ui.Image> decodeWithFlutter(
     Uint8List bytes, {
     int? targetWidth,
+    int? targetHeight,
   }) async {
     final codec = await ui.instantiateImageCodec(
       bytes,
       targetWidth: targetWidth,
+      targetHeight: targetHeight,
     );
     final frame = await codec.getNextFrame();
     return frame.image;
   }
 
   /// Decodes into native memory, released by [NativeDecode.dispose].
-  static NativeDecode _allocate(Uint8List bytes, int? maxDimension) {
+  static NativeDecode _allocate(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) {
     final native = _require();
     final source = _source(bytes.length);
     final info = calloc<PliImageInfo>();
@@ -272,7 +317,9 @@ abstract final class RustImageDecoder {
       final (width, height) = _fit(
         info.ref.width,
         info.ref.height,
-        maxDimension,
+        maxDimension: maxDimension,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
       );
       final target = _buffer(width * height * 4);
       final result = native.decodeInto(
@@ -280,7 +327,7 @@ abstract final class RustImageDecoder {
         bytes.length,
         target,
         width * height * 4,
-        maxDimension ?? 0,
+        width > height ? width : height,
         info,
       );
       if (result != 0) throw ImageCodecException(_error(native, result));
@@ -360,16 +407,49 @@ abstract final class RustImageDecoder {
     return message.isEmpty ? 'decode failed ($code)' : '$message ($code)';
   }
 
-  /// The same rounding the Rust side applies, so the buffer always fits.
-  static (int, int) _fit(int width, int height, int? maxDimension) {
-    if (maxDimension == null || maxDimension <= 0) return (width, height);
-    final longest = width > height ? width : height;
-    if (longest <= maxDimension) return (width, height);
-    final scale = maxDimension / longest;
-    final fittedWidth = (width * scale).round().clamp(1, maxDimension);
-    final fittedHeight = (height * scale).round().clamp(1, maxDimension);
-    return (fittedWidth, fittedHeight);
+  /// The size [decode] produces for a [width] x [height] picture inside the
+  /// box `maxWidth` x `maxHeight` (`maxDimension` is the same box on both
+  /// sides). Never upscales.
+  ///
+  /// This is Flutter's [ResizeImage] semantics, which the app's image widgets
+  /// pass down; a `memCacheHeight` alone must not shrink the width.
+  static (int, int) fitInto(
+    int width,
+    int height, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) {
+    final boxWidth = maxWidth ?? maxDimension;
+    final boxHeight = maxHeight ?? maxDimension;
+    var scale = 1.0;
+    if (boxWidth != null && boxWidth > 0 && width > boxWidth) {
+      scale = boxWidth / width;
+    }
+    if (boxHeight != null && boxHeight > 0 && height * scale > boxHeight) {
+      scale = boxHeight / height;
+    }
+    if (scale >= 1.0) return (width, height);
+    return (
+      (width * scale).round().clamp(1, width),
+      (height * scale).round().clamp(1, height),
+    );
   }
+
+  /// The same rounding the Rust side applies, so the buffer always fits.
+  static (int, int) _fit(
+    int width,
+    int height, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) => fitInto(
+    width,
+    height,
+    maxDimension: maxDimension,
+    maxWidth: maxWidth,
+    maxHeight: maxHeight,
+  );
 
   /// Binds the code asset `hook/build.dart` registered, or a library file.
   ///

@@ -56,6 +56,8 @@ void main() {
 
   test('benchmark: decode off the calling isolate', () async {
     expect(RustImageDecoder.load(), isTrue, reason: '$RustImageDecoder');
+    // This file measures the worker path; `flutter test` defaults to inline.
+    DecodeWorkers.workers = 1;
     // A first decode faults in the library's pages and starts rayon; get that
     // out of the way so `inline` is not flattered by a cold worker.
     await _watch(() async {});

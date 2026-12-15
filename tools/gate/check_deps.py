@@ -25,7 +25,8 @@ ALLOWED = {
     'packages/live_record': {'live_media', 'live_core', 'live_net'},
     'packages/live_store': {'live_core'},
     'packages/live_cast': set(),
-    'packages/live_ui': set(),
+    # Image widgets decode through live_image_codec (FFI, no live_* deps).
+    'packages/live_ui': {'live_image_codec'},
     # Image decoding only (no live_* dependencies); depends on Flutter for ui.Image.
     'packages/live_image_codec': set(),
     'packages/live_vod': {'live_core', 'live_net'},

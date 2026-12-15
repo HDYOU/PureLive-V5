@@ -5,7 +5,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live_ui/live_ui.dart';
+import 'package:live_ui/src/widgets/rust_image_provider.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:octo_image/octo_image.dart';
 
 class _Retired implements Exception;
 
@@ -85,12 +87,17 @@ Future<_Images> _images(WidgetTester tester, String name) async {
   return manager;
 }
 
+/// The widget that carries the image, and the provider it resolves.
+OctoImage _image(WidgetTester tester) => tester.widget<OctoImage>(find.byType(OctoImage).first);
+
+RustImageProvider _provider(WidgetTester tester) => _image(tester).image as RustImageProvider;
+
 Widget _picture(String id) => SizedBox(
   width: 80,
   height: 60,
   child: LiveNetworkImage(
     key: ValueKey(id),
-    url: 'http://images.test/shared',
+    url: 'http://images.test/shared.png',
     memCacheWidth: 40,
     placeholder: (_) => const Text('waiting'),
     error: (_) => const Text('failed'),
@@ -137,17 +144,18 @@ void main() {
     expect(images.calls, 1);
     final raw = tester.widget<RawImage>(find.byType(RawImage));
     expect(raw.image, isNotNull);
-    final image = tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage));
-    expect(image.cacheKey, startsWith('retained-frame:'));
-    expect(image.memCacheWidth, 40);
+    final image = _image(tester);
+    final provider = _provider(tester);
+    expect(provider.cacheKey, startsWith('retained-frame:'));
+    expect(provider.maxWidth, 40);
     expect(image.fadeInDuration, Duration.zero);
-    expect(image.useOldImageOnUrlChange, isTrue);
-    expect(image.httpHeaders, containsPair('referer', 'https://unchanged.test/'));
-    final key = image.cacheKey;
+    expect(image.gaplessPlayback, isTrue);
+    expect(provider.headers, containsPair('referer', 'https://unchanged.test/'));
+    final key = provider.cacheKey;
     await tester.pumpWidget(page(false));
     expect(owners.active, 0);
     expect(tester.widget<RawImage>(find.byType(RawImage)).image, raw.image);
-    expect(tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage)).cacheKey, key);
+    expect(_provider(tester).cacheKey, key);
     expect(images.calls, 1, reason: 'inactive must not create an unowned replacement');
     await tester.pumpWidget(page(true));
     await _decode(tester);
@@ -244,7 +252,7 @@ void main() {
     await _decode(tester);
     expect(owners.leases, isEmpty);
     expect(images.calls, 1);
-    expect(tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage)).cacheKey, 'http://images.test/shared');
+    expect(_provider(tester).cacheKey, 'http://images.test/shared.png');
     expect(tester.takeException(), isNull);
   });
 }
