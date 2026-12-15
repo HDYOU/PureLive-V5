@@ -27,6 +27,7 @@ import 'package:pure_live/platform/directory_picker_path.dart';
 import 'package:pure_live/platform/overlay_window.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/background/custom_background.dart';
+import 'package:pure_live/shared/images.dart';
 import 'package:pure_live/shared/in_app_web.dart';
 import 'package:pure_live/shared/qr_scan.dart';
 import 'package:pure_live/shared/rooms/follow_batch.dart';
@@ -52,7 +53,12 @@ import 'package:share_plus/share_plus.dart' hide XFile;
 ///   Windows needs the WebView2 runtime).
 void installPluginHooks(AppServices services) {
   SystemShare.sheet = shareText;
-  final images = AppImageCache.install(() => appImageCacheConfig(services.proxy, services.store.settings));
+  final images = AppImageCache.install(
+    () => appImageCacheConfig(services.proxy, services.store.settings),
+    // The picture CDN front is read for each image, so a changed setting
+    // applies to the next one; the disk key stays the picture's own address.
+    urlFor: (url) => imageProxyUrl(services.store.settings, url),
+  );
   ImageCacheTools.clearDisk = images.emptyCache;
   unawaited(AppImageCache.clearLegacyOnce(services.store.meta, () => DefaultCacheManager().emptyCache()));
   AppNavigator.openFile = openLocalFile;

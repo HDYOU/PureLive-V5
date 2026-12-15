@@ -24,14 +24,13 @@ Directory appImageCacheFolder(Directory temporary) => Directory(p.join(temporary
 /// flutter_cache_manager's download service (3.x
 /// `CustomImageCacheManager._createManager`): on an isolate of its own
 /// (R01.3), through the app proxy of [proxy]; idle connections close after
-/// 30 s. The image CDN front is applied at the widget layer via
-/// `LiveUiConfig.imageUrl` so the disk key and the loaded address agree.
-/// The directive is [ProxyRoute.directive] as is: Android resolves anything
-/// else in it as a host name.
+/// 30 s. The image CDN front is applied by the cache manager itself
+/// ([AppImageCache.install]'s `urlFor`), below the widgets and above the
+/// download service, so the disk key stays the picture's own address while
+/// the bytes come from the front. The directive is [ProxyRoute.directive] as
+/// is: Android resolves anything else in it as a host name.
 FileService imageFileService(ProxyPolicy proxy, SettingsStore settings) =>
-    IsolateImageFileService(
-      directiveFor: (url) => proxy.routeFor(imageProxySite, url).directive,
-    );
+    IsolateImageFileService(directiveFor: (url) => proxy.routeFor(imageProxySite, url).directive);
 
 /// The image cache's rules (3.x): 30 minutes before a file is asked for
 /// again, at most 320 files, downloads through [proxy] and the image CDN
@@ -76,12 +75,19 @@ abstract final class AppImageCache {
   /// earlier versions filled, was emptied.
   static const String legacyClearedKey = 'images.legacyCacheCleared';
 
-  /// The manager, created from [config] the first time.
-  static BaseCacheManager install(Config Function() config) => manager ??= _create(config());
+  /// The manager, created from [config] the first time. [urlFor] is the
+  /// address a picture is downloaded from (the user's image CDN front, read
+  /// per request so a changed setting applies to the next picture): the disk
+  /// key stays the picture's own address, so the front can be switched on and
+  /// off without a second copy of every file.
+  static BaseCacheManager install(Config Function() config, {String Function(String url)? urlFor}) =>
+      manager ??= _create(config(), urlFor);
 
-  static BaseCacheManager _create(Config config) {
+  static BaseCacheManager _create(Config config, String Function(String url)? urlFor) {
     final service = config.fileService;
-    return service is IsolateImageFileService ? _OwnedImageCacheManager(config, service) : CacheManager(config);
+    return service is IsolateImageFileService
+        ? _OwnedImageCacheManager(config, service, urlFor)
+        : (urlFor == null ? CacheManager(config) : _RewritingCacheManager(config, urlFor));
   }
 
   /// The optional UI ownership bridge belongs to the currently installed
@@ -109,14 +115,21 @@ abstract final class AppImageCache {
 /// explicitly pins that same key until its stream or download finishes, so
 /// leaving a page cannot pause an independently visible shared image.
 final class _OwnedImageCacheManager extends CacheManager {
-  new(super.config, this._downloads);
+  new(super.config, this._downloads, this._urlFor);
 
   final IsolateImageFileService _downloads;
 
+  /// The address each picture is downloaded from; null loads its own.
+  final String Function(String url)? _urlFor;
+
+  String _source(String url) => _urlFor?.call(url) ?? url;
+
   String _canonical(String url, String? key) => IsolateImageFileService.canonicalManagedKey(key) ?? key ?? url;
 
+  /// The widget's lease names the address that is actually fetched, so it and
+  /// the pinned download of [getFileStream] meet in one broker request.
   LiveImageRequestHandle acquireImage({required String url, required String cacheKey}) =>
-      _ImageRequestHandle(_downloads.acquire(url: url, key: cacheKey));
+      _ImageRequestHandle(_downloads.acquire(url: _source(url), key: cacheKey));
 
   @override
   Stream<FileResponse> getFileStream(
@@ -127,10 +140,13 @@ final class _OwnedImageCacheManager extends CacheManager {
   }) async* {
     final canonical = _canonical(url, key);
     final managed = IsolateImageFileService.isManagedKey(key);
-    final pin = managed ? null : _downloads.acquire(url: url, key: canonical);
+    // The pinned lease and the download must name the same address, or the
+    // broker opens two requests for one picture and neither ever answers.
+    final source = _source(url);
+    final pin = managed ? null : _downloads.acquire(url: source, key: canonical);
     try {
       yield* super.getFileStream(
-        url,
+        source,
         key: canonical,
         headers: pin == null ? headers : {...?headers, ...pin.headers},
         withProgress: withProgress,
@@ -143,10 +159,11 @@ final class _OwnedImageCacheManager extends CacheManager {
   @override
   Future<FileInfo> downloadFile(String url, {String? key, Map<String, String>? authHeaders, bool force = false}) async {
     final canonical = _canonical(url, key);
-    final pin = _downloads.acquire(url: url, key: canonical);
+    final source = _source(url);
+    final pin = _downloads.acquire(url: source, key: canonical);
     try {
       return await super.downloadFile(
-        url,
+        source,
         key: canonical,
         authHeaders: {...?authHeaders, ...pin.headers},
         force: force,
@@ -189,4 +206,25 @@ final class _ImageRequestHandle implements LiveImageRequestHandle {
 
   @override
   void dispose() => _lease.dispose();
+}
+
+/// The manager of a cache whose download service is not the app's own
+/// ([_OwnedImageCacheManager]'s plain counterpart, for tests and replacement
+/// managers): the CDN front still rewrites what is fetched, the key stays.
+final class _RewritingCacheManager extends CacheManager {
+  new(super.config, this._urlFor);
+
+  final String Function(String url) _urlFor;
+
+  @override
+  Stream<FileResponse> getFileStream(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+    bool withProgress = false,
+  }) => super.getFileStream(_urlFor(url), key: key, headers: headers, withProgress: withProgress);
+
+  @override
+  Future<FileInfo> downloadFile(String url, {String? key, Map<String, String>? authHeaders, bool force = false}) =>
+      super.downloadFile(_urlFor(url), key: key, authHeaders: authHeaders, force: force);
 }
