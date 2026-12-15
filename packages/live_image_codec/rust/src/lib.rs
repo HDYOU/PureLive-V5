@@ -6,8 +6,8 @@
 //!   every format its decoders cover is on (JPEG, PNG, GIF, BMP, ICO, TIFF,
 //!   TGA, DDS, HDR, EXR, PNM, QOI, farbfeld). JPEG goes through
 //!   `libjpeg-turbo-rs`, WebP through `wpd`, AVIF through `av1oxide`, BMP
-//!   through `oxideav-bmp`, JPEG XL through `zenjxl-decoder` — all purely to
-//!   decode, all without a C dependency.
+//!   through `oxideav-bmp`, JPEG XL through `zenjxl-decoder`, SVG through
+//!   `resvg` — all purely to decode, all without a C dependency.
 //! * **One pass, no intermediate RGBA copy.** The decoded image is sampled
 //!   straight into the caller's RGBA8 buffer, at the requested size, so a
 //!   4000 × 3000 cover decoded at 720 px never allocates 48 MB of RGBA.
@@ -36,6 +36,8 @@ mod jpeg;
 mod jxl;
 mod orient;
 mod sample;
+#[cfg(feature = "svg")]
+mod svg;
 mod webp;
 
 /// Pixel layouts this codec can hand back. Only [`FORMAT_RGBA8`] is produced
@@ -135,6 +137,10 @@ fn native_dims(bytes: &[u8]) -> Result<(u32, u32), Error> {
     #[cfg(feature = "jxl")]
     if jxl::is_jxl(bytes) {
         return jxl::dimensions(bytes).map_err(Error::Decode);
+    }
+    #[cfg(feature = "svg")]
+    if svg::is_svg(bytes) {
+        return svg::dimensions(bytes).map_err(Error::Decode);
     }
     #[cfg(feature = "avif")]
     if avif::is_avif(bytes) {
@@ -255,6 +261,25 @@ fn decode_to(
             });
         }
         jxl::decode_into(bytes, dst, dw, dh, native).map_err(Error::Decode)?;
+        return Ok(PliImageInfo {
+            width: dw,
+            height: dh,
+            stride: dw * 4,
+            format: FORMAT_RGBA8,
+        });
+    }
+    #[cfg(feature = "svg")]
+    if svg::is_svg(bytes) {
+        // SVG is rasterised at the target size, so there is no resample step
+        // and no intermediate pixmap: the caller's buffer is the canvas.
+        let needed = dw as usize * 4 * dh as usize;
+        if dst.len() < needed {
+            return Err(Error::TooSmall {
+                needed,
+                got: dst.len(),
+            });
+        }
+        svg::render_into(bytes, dst, dw, dh).map_err(Error::Decode)?;
         return Ok(PliImageInfo {
             width: dw,
             height: dh,
@@ -603,6 +628,32 @@ mod tests {
         let mut small = vec![0u8; 2 * 2 * 4];
         let info = decode_into(WEBP, &mut small, 2).unwrap();
         assert_eq!((info.width, info.height), (2, 2));
+    }
+
+    /// 8×4 SVG (196 bytes): left half red, right half blue, no text.
+    #[cfg(feature = "svg")]
+    const SVG: &[u8] = include_bytes!("../testdata/tiny_8x4.svg");
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn renders_svg_through_resvg() {
+        assert!(svg::is_svg(SVG));
+        assert_eq!(probe(SVG).unwrap(), (8, 4));
+        let mut out = vec![0u8; 8 * 4 * 4];
+        let info = decode_into(SVG, &mut out, 0).unwrap();
+        assert_eq!((info.width, info.height, info.stride), (8, 4, 32));
+        assert_eq!(&out[..4], &[255, 0, 0, 255]);
+        assert_eq!(&out[7 * 4..7 * 4 + 4], &[0, 0, 255, 255]);
+        // A vector resize is a re-render at the target size, not a resample:
+        // halving is still exact, and nothing outside the shapes is opaque.
+        let mut small = vec![0u8; 4 * 2 * 4];
+        let info = decode_into(SVG, &mut small, 4).unwrap();
+        assert_eq!((info.width, info.height), (4, 2));
+        assert_eq!(&small[..4], &[255, 0, 0, 255]);
+        // The caller's buffer arrives dirty; the untouched area must be cleared.
+        let mut dirty = vec![0xABu8; 8 * 4 * 4];
+        decode_into(SVG, &mut dirty, 0).unwrap();
+        assert_eq!(&dirty[..4], &[255, 0, 0, 255]);
     }
 
     /// 8×4 lossless JPEG XL (bare codestream, `pillow-jxl`): left half red,

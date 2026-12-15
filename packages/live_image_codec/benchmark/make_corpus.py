@@ -51,6 +51,29 @@ def picture(width: int, height: int, seed: int = 7) -> Image.Image:
     return image
 
 
+# A station-logo-shaped SVG: gradient disc, ring, two paths. Vector art, so its
+# cost depends on the rendered size, not on the file.
+LOGO = """<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e88e5"/>
+      <stop offset="1" stop-color="#8e24aa"/>
+    </linearGradient>
+    <radialGradient id="r" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="#101418"/>
+  <circle cx="256" cy="256" r="200" fill="url(#g)"/>
+  <circle cx="256" cy="256" r="200" fill="url(#r)"/>
+  <circle cx="256" cy="256" r="150" fill="none" stroke="#ffffff" stroke-width="12" stroke-opacity="0.85"/>
+  <path d="M180 320 L256 160 L332 320 Z" fill="#ffffff" fill-opacity="0.92"/>
+  <path d="M210 300 L256 208 L302 300 Z" fill="#101418"/>
+</svg>
+"""
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     cover = picture(1280, 720)
@@ -93,6 +116,8 @@ def main() -> None:
     else:
         print("avifenc not found: skipping photo_1600x900.avif")
     source.unlink()
+
+    (OUT / "logo_512x512.svg").write_text(LOGO, encoding="utf-8")
 
     picture(800, 600, seed=17).save(OUT / "photo_800x600.bmp")
     picture(800, 600, seed=17).save(OUT / "photo_800x600.tif", compression="tiff_lzw")

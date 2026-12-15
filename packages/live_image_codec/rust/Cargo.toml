@@ -44,6 +44,16 @@ libjpeg-turbo-rs = { version = "0.10", default-features = false, features = ["st
 # parsing, so AVIF needs no C dav1d. Decoding only: the `capi` feature (the
 # libdav1d C ABI) stays off.
 av1oxide = { version = "0.6", default-features = false, features = ["std"], optional = true }
+# SVG: `resvg` rasterises through `tiny-skia` (pure Rust, SIMD via AVX2/SSE4.1/
+# NEON) and, through `PixmapMut::from_bytes`, straight into the caller's
+# buffer. No font database and no text shaping: `<text>` is dropped, which is
+# cheaper than a system font scan on every cold decode.
+resvg = { version = "0.51", default-features = false, features = [
+    "svgz",
+    "raster-images",
+], optional = true }
+usvg = { version = "0.51", default-features = false, features = ["svgz"], optional = true }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"], optional = true }
 fast_image_resize = { version = "6", default-features = false, features = ["std", "rayon", "only_u8x4"] }
 oxideav-bmp = { version = "0.1.8", default-features = false }
 # JPEG XL: a pure-Rust port of libjxl with runtime-dispatched SSE4.2/AVX2/AVX-512/
@@ -60,9 +70,10 @@ zenjxl-decoder = { version = "0.4", default-features = false, features = [
 # AVIF costs a few MB of `.so` and covers a format covers rarely use, so it is
 # switchable: `cargo build --release --no-default-features` drops it, and Dart
 # falls back to the engine decoder when a file it cannot read appears.
-default = ["avif", "jxl"]
+default = ["avif", "jxl", "svg"]
 avif = ["dep:av1oxide"]
 jxl = ["dep:zenjxl-decoder"]
+svg = ["dep:resvg", "dep:usvg", "dep:tiny-skia"]
 
 [dev-dependencies]
 png = "0.18"
