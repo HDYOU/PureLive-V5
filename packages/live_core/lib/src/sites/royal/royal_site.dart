@@ -106,6 +106,46 @@ final class RoyalSite extends LiveSite
     (id: 'couples', name: '情侣', tab: 'couples', category: null, tag: null),
   ];
 
+  /// The site's interests (its `tags`) that carry a picture of their own, and
+  /// so can stand as an area with artwork: `anal-play`, `dancing`, `squirt`.
+  ///
+  /// The catalogue's categories have no picture at all (their list is words
+  /// and an icon sprite), while these have a 16-pixel icon at
+  /// `images/tags/default/<code>/16/2x/img.webp` — every code here was checked
+  /// against that CDN and answers, and its listing is not empty (the counts in
+  /// the site's own answers run from hundreds to over a thousand rooms).
+  static const List<({String id, String name, String code})> interests = [
+    (id: 'anal-play', name: '肛交', code: 'anal-play'),
+    (id: 'camshow', name: '摄像头秀', code: 'camshow'),
+    (id: 'chatting', name: '聊天', code: 'chatting'),
+    (id: 'cumming', name: '高潮', code: 'cumming'),
+    (id: 'dancing', name: '跳舞', code: 'dancing'),
+    (id: 'dildo-play', name: '假阳具', code: 'dildo-play'),
+    (id: 'dildofucking', name: '假阳具插', code: 'dildofucking'),
+    (id: 'dildoing', name: '假阳具自慰', code: 'dildoing'),
+    (id: 'dreaming', name: '睡梦', code: 'dreaming'),
+    (id: 'enjoying', name: '享受', code: 'enjoying'),
+    (id: 'feet-fuck', name: '足交', code: 'feet-fuck'),
+    (id: 'female-domination', name: '女支配', code: 'female-domination'),
+    (id: 'fingering', name: '指交', code: 'fingering'),
+    (id: 'fisting', name: '拳交', code: 'fisting'),
+    (id: 'flashing', name: '露出', code: 'flashing'),
+    (id: 'foot-fetish', name: '足恋', code: 'foot-fetish'),
+    (id: 'fucking', name: '性交', code: 'fucking'),
+    (id: 'fucking-hard', name: '猛干', code: 'fucking-hard'),
+    (id: 'handjob', name: '手活', code: 'handjob'),
+    (id: 'kissing', name: '接吻', code: 'kissing'),
+    (id: 'licking', name: '舔', code: 'licking'),
+    (id: 'lovense', name: '玩具互动', code: 'lovense'),
+    (id: 'massage', name: '按摩', code: 'massage'),
+    (id: 'masturbation', name: '自慰', code: 'masturbation'),
+    (id: 'no-fucking', name: '不插入', code: 'no-fucking'),
+    (id: 'pussyrubbing', name: '摩擦', code: 'pussyrubbing'),
+    (id: 'squirt', name: '潮吹', code: 'squirt'),
+    (id: 'stripping', name: '脱衣', code: 'stripping'),
+    (id: 'sucking', name: '吸吮', code: 'sucking'),
+  ];
+
   /// The area of a catalogue entry: its id keeps the entry, the listing is
   /// built from it.
   LiveArea _area(({String id, String name, String tab, String? category, String? tag}) area, {String picture = ''}) =>
@@ -140,6 +180,23 @@ final class RoyalSite extends LiveSite
         children: [
           for (final entry in areas)
             if (entry.tab == 'couples') area(entry),
+        ],
+      ),
+      // The interests that have a picture: the catalogue's own areas have
+      // none, so these are the ones that show artwork in the area list.
+      LiveCategory(
+        id: 'interests',
+        name: '兴趣',
+        children: [
+          for (final interest in interests)
+            LiveArea(
+              platform: _site,
+              areaType: 'tag',
+              typeName: '兴趣',
+              areaId: 'female/${interest.code}',
+              areaName: interest.name,
+              areaPic: RoyalApi.tagIconUrl(interest.code.replaceAll('-', '_')),
+            ),
         ],
       ),
     ];
