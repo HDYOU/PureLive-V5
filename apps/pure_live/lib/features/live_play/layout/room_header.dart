@@ -219,8 +219,11 @@ class RoomTitle extends StatelessWidget {
           final scheme = theme.colorScheme;
           final platformLabel = platformName(platform);
           final primary = showLiveTitle && title.isNotEmpty ? title : (nick.isEmpty ? platformLabel : nick);
+          // A site that puts the name inside the title (its flag and the
+          // performer's age around it) does not have it repeated beside.
+          final nickInTitle = nick.isEmpty || title.contains(nick);
           final secondary = [
-            if (showLiveTitle && title.isNotEmpty && nick.isNotEmpty && nick != title) nick,
+            if (showLiveTitle && title.isNotEmpty && nick.isNotEmpty && !nickInTitle) nick,
             platformLabel,
             if (area.isNotEmpty) platformAreaName(platform, area),
           ].join(' · ');

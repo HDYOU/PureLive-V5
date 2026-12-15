@@ -73,6 +73,11 @@ final String _offlineRoomData = _liveRoomData.replaceFirst('"isOnline":true', '"
 /// shows, which the room data does not carry.
 const _chatData = r'''
 {"status":"success","result":{"miniProfile":{"header":{"text":"anna-1","gender":"female"},
+ "profileDetails":{"name":{"label":"Name:","value":{"text":"Anna"}},
+  "age":{"label":"Age:","value":{"text":"24 years"}},
+  "languages":{"label":"Languages:","items":[
+   {"title":"English","countryFlag":{"code":"gb","image":{"src":"https://i.bgicdn.com/images/sprite/bc/single_flag/countries_atlas.svg#svg_gb"}}},
+   {"title":"Chinese","countryFlag":{"code":"cn"}}]}},
  "tags":{"isAvailable":true,"header":"Interests:","tags":[
   {"link":{"url":"/female/tags/dancing","text":"dancing"},
    "icon":{"componentType":"image","src":"https://i.bgicdn.com/images/tags/default/dancing/{size}/2x/img.{ext}"}},
@@ -130,6 +135,19 @@ void main() {
       expect(RoyalApi.tag(jsonDecode(_chatData))?.areaId, 'female/dancing');
       expect(RoyalApi.tag(jsonDecode(_chatData))?.name, 'dancing');
       expect(RoyalApi.tag(jsonDecode('{"status":"success","result":{}}')), isNull);
+    });
+
+    test('the profile gives the age and the flag the site shows beside the name', () {
+      final profile = RoyalApi.profile(jsonDecode(_chatData))!;
+      expect(profile.age, 24);
+      expect(profile.country, 'gb');
+      expect(profile.flag, '🇬🇧');
+      // The site states neither for some rooms: both are left out.
+      expect(RoyalApi.profile(jsonDecode('{"status":"success","result":{}}')), isNull);
+      expect(RoyalApi.profile(jsonDecode('{"status":"success","result":{"miniProfile":'
+          '{"profileDetails":{"age":{"value":{"text":""}},"languages":{"items":[]}}}}}')), isNull);
+      expect(RoyalApi.flagEmoji('cn'), '🇨🇳');
+      expect(RoyalApi.flagEmoji(''), isEmpty);
     });
 
     test('a tag listing gives its cards, its viewers and its total', () {
@@ -359,12 +377,18 @@ void main() {
       expect(room.area, '');
     });
 
-    test('a refresh and a status poll do not ask for the tags again', () async {
+    test('a refresh asks for the chat data too, so the title keeps its flag and age', () async {
       final http = _FakeHttp({'/tools/amf.php': _liveRoomData, '/get-member-chat-data': _chatData});
       final site = RoyalSite(http);
-      await site.getRoomDetailForRefresh(roomId: 'anna-1');
-      await site.getLiveStatus(roomId: 'anna-1');
-      expect([for (final url in http.requests) url.path], ['/tools/amf.php', '/tools/amf.php']);
+      final room = await site.getRoomDetailForRefresh(roomId: 'anna-1');
+      expect(room.title, '🇬🇧 Anna 24岁');
+      expect([for (final url in http.requests) url.path], ['/tools/amf.php', '/get-member-chat-data']);
+    });
+
+    test('a room with no profile keeps the bare name as its title', () async {
+      final http = _FakeHttp({'/tools/amf.php': _liveRoomData});
+      final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
+      expect(room.title, 'Anna');
     });
 
     test('a private room reads as offline and restricted', () async {
