@@ -379,7 +379,7 @@ final class RoyalSite extends LiveSite
   // Room ----------------------------------------------------------------------
 
   @override
-  Future<LiveRoom> getRoomDetail({required String roomId}) => _detail(roomId, withTags: true);
+  Future<LiveRoom> getRoomDetail({required String roomId}) => _detail(roomId);
 
   @override
   Future<LiveRoom> getRoomDetailForRefresh({required String roomId}) => _detail(roomId);
@@ -387,7 +387,7 @@ final class RoyalSite extends LiveSite
   @override
   Future<bool> getLiveStatus({required String roomId}) async => (await _detail(roomId)).isLiveNow;
 
-  Future<LiveRoom> _detail(String roomId, {bool withTags = false}) async {
+  Future<LiveRoom> _detail(String roomId) async {
     final slug = roomId.trim();
     if (!RoyalApi.isSlug(slug)) throw NotFound(_site, 'room id "$roomId" is not a valid slug');
     // The room data answer is the whole room: online state, status, picture,
@@ -398,13 +398,16 @@ final class RoyalSite extends LiveSite
     // A private or group show is live but has no public stream to hand out.
     final watchable = room.isLive && !room.isPrivate;
     final playable = watchable && master != null;
-    // The tags come from the chat data, which `getRoomData` does not carry;
-    // they are decoration, so a room detail is still given without them.
-    final tag = withTags ? await _tag(room.slug) : null;
+    // The tags and the performer's flag and age come from the chat data,
+    // which `getRoomData` does not carry; they are decoration, so a room
+    // detail is still given without them. A refresh asks for them too: the
+    // title it rebuilds would otherwise lose the flag and the age.
+    final chat = await _chat(room.slug);
+    final tag = chat.tag;
     return LiveRoom(
       roomId: room.slug,
       platform: _site,
-      title: room.name,
+      title: _title(room.name, chat.profile),
       nick: room.name,
       avatar: room.avatar,
       // A live room's card is the stream itself, taken from its own edge.
@@ -467,9 +470,10 @@ final class RoyalSite extends LiveSite
     }
   }
 
-  /// The room's own tag from its chat data, or null: the request is
-  /// decoration and never fails the room.
-  Future<RoyalTag?> _tag(String slug) async {
+  /// The room's own tag and its performer's profile from its chat data, both
+  /// empty when the answer is missing: the request is decoration and never
+  /// fails the room.
+  Future<({RoyalTag? tag, RoyalProfile? profile})> _chat(String slug) async {
     try {
       final response = await http.send(
         LiveRequest(
@@ -479,11 +483,24 @@ final class RoyalSite extends LiveSite
           timeout: const Duration(seconds: 8),
         ),
       );
-      if (response.status < 200 || response.status >= 300) return null;
-      return RoyalApi.tag(response.json);
+      if (response.status < 200 || response.status >= 300) return (tag: null, profile: null);
+      return (tag: RoyalApi.tag(response.json), profile: RoyalApi.profile(response.json));
     } on Object {
-      return null;
+      return (tag: null, profile: null);
     }
+  }
+
+  /// The title the room shows: the site's flag and the performer's age around
+  /// the name (`🇬🇧 MaddieBryggs 24岁`), each left out when the profile has it
+  /// not.
+  static String _title(String name, RoyalProfile? profile) {
+    final flag = profile?.flag ?? '';
+    final age = profile?.age;
+    return [
+      if (flag.isNotEmpty) flag,
+      name,
+      if (age != null) '$age岁',
+    ].join(' ');
   }
 
   // Streams -------------------------------------------------------------------

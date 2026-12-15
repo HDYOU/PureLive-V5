@@ -27,6 +27,22 @@ final class RoyalCard {
   final int? viewers;
 }
 
+/// The performer's age and country, as the site's profile states them.
+@immutable
+final class RoyalProfile {
+  /// Creates the profile.
+  const new({this.age, this.country = ''});
+
+  /// The age in years, null when the profile states none.
+  final int? age;
+
+  /// The two-letter code of the flag the site shows, empty when it shows none.
+  final String country;
+
+  /// The flag as an emoji, empty when the profile has none.
+  String get flag => RoyalApi.flagEmoji(country);
+}
+
 /// A tag of the site's chat header: the code its listing takes and the label
 /// it shows.
 @immutable
@@ -292,6 +308,52 @@ abstract final class RoyalApi {
     final flags = _intOrNull(model['f']);
     if (viewers == null && flags == null) return true;
     return (viewers ?? 0) > 0 || ((flags ?? 0) & 1) == 1;
+  }
+
+  /// The performer's profile out of the same chat data answer
+  /// (`result.miniProfile.profileDetails`): the country flag the site shows
+  /// beside the room and the age it puts after the name. `getRoomData` carries
+  /// neither, so this is the only place they come from.
+  static RoyalProfile? profile(Object? body) {
+    if (body is! Map) return null;
+    final result = body['result'];
+    final mini = result is Map ? result['miniProfile'] : null;
+    final details = mini is Map ? mini['profileDetails'] : null;
+    if (details is! Map) return null;
+    final age = _age(details['age']);
+    final country = _country(details['languages']);
+    if (age == null && country.isEmpty) return null;
+    return RoyalProfile(age: age, country: country);
+  }
+
+  /// The age out of the site's `{"value": {"text": "24 years"}}` (the label is
+  /// translated, the number is not).
+  static int? _age(Object? field) {
+    final value = field is Map ? field['value'] : null;
+    final text = value is Map ? _text(value['text']) : '';
+    return int.tryParse(RegExp(r'\d{1,3}').firstMatch(text)?.group(0) ?? '');
+  }
+
+  /// The flag's code out of the profile's languages (`countryFlag.code`), the
+  /// first one that has a flag: the site shows one flag, its first language's.
+  static String _country(Object? languages) {
+    final items = languages is Map ? languages['items'] : null;
+    if (items is! List) return '';
+    for (final item in items) {
+      if (item is! Map) continue;
+      final flag = item['countryFlag'];
+      final code = flag is Map ? _text(flag['code']).trim().toLowerCase() : '';
+      if (RegExp(r'^[a-z]{2}$').hasMatch(code)) return code;
+    }
+    return '';
+  }
+
+  /// The flag of [country] as an emoji (`gb` → 🇬🇧): a two-letter code turned
+  /// into its two regional indicators, empty for anything else.
+  static String flagEmoji(String country) {
+    if (!RegExp(r'^[a-z]{2}$').hasMatch(country)) return '';
+    const base = 0x1F1E6 - 0x61;
+    return String.fromCharCodes([for (final unit in country.codeUnits) base + unit]);
   }
 
   /// The room's own tag: the site shows a row of interests above its chat,
