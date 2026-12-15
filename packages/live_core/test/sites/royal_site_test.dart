@@ -421,10 +421,28 @@ void main() {
     test('the catalogue groups the site paths, and the id is supported', () async {
       final site = RoyalSite(_FakeHttp(const {}));
       final categories = await site.getCategories(1, 30);
-      expect(categories.map((category) => category.id), ['girls', 'couples']);
+      expect(categories.map((category) => category.id), ['girls', 'couples', 'interests']);
       expect(categories.first.children.map((area) => area.areaId), contains('asian'));
       expect(SiteIds.supported, contains(SiteIds.royal));
       expect(SiteIds.ignoresRoomIdCase(SiteIds.royal), isTrue);
+    });
+
+    test('the interests with a picture stand as areas of their own', () async {
+      final site = RoyalSite(_FakeHttp(const {}));
+      final categories = await site.getCategories(1, 30);
+      final interests = categories.last.children;
+      expect(categories.last.name, '兴趣');
+      expect(interests, hasLength(29));
+      // Each hands its own listing its tag, and its picture is the icon the
+      // site keeps for it (its code spelled with underscores).
+      final anal = interests.firstWhere((area) => area.areaId == 'female/anal-play');
+      expect(anal.areaType, 'tag');
+      expect(anal.areaName, '肛交');
+      expect(anal.areaPic, 'https://i.bgicdn.com/images/tags/default/anal_play/16/2x/img.webp');
+
+      final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
+      await RoyalSite(http).getDirectoryPage(category: anal);
+      expect(http.requests.single.queryParameters, {'livetab': 'female', 'tag': 'anal-play', 'offset': '0', 'limit': '72'});
     });
 
     test('a catalogue entry shows the icon the site gives its interest', () async {
