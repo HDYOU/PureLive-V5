@@ -56,6 +56,27 @@ const double roomSwitchMinCover = 60;
 /// The list style's row: a 112 × 63 cover and 6 above and below.
 const double roomSwitchRowHeight = 75;
 
+/// The row's cover: 112 wide, 16:9.
+const double roomSwitchRowCoverWidth = 112;
+
+/// The width a grid cover is decoded at, in physical pixels: the card's
+/// width less the grid's padding and spacing, and the smallest the pictures
+/// are worth (a 720 cap keeps a tablet's grid out of memory).
+int roomSwitchCoverCacheWidth({required double width, required int columns, required double devicePixelRatio}) {
+  final count = math.max(1, columns);
+  final usable = math.max(0, width - roomSwitchGridPadding * 2 - roomSwitchGridSpacing * (count - 1));
+  return _decodeWidth(usable / count, devicePixelRatio);
+}
+
+/// The width a row's cover is decoded at, in physical pixels.
+int roomSwitchRowCoverCacheWidth(double devicePixelRatio) => _decodeWidth(roomSwitchRowCoverWidth, devicePixelRatio);
+
+int _decodeWidth(double points, double devicePixelRatio) {
+  if (!points.isFinite || points <= 0) return 240;
+  final ratio = devicePixelRatio.isFinite && devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+  return (points * ratio).round().clamp(160, 720);
+}
+
 /// The columns of a grid [width] wide: as many 168 cards as fit (3.x's
 /// rule, which stopped at two: the same columns up to a 525 wide grid, so on
 /// every phone; wider grids get more, so a tablet held upright shows more
