@@ -44,6 +44,7 @@ libjpeg-turbo-rs = { version = "0.10", default-features = false, features = ["st
 # parsing, so AVIF needs no C dav1d. Decoding only: the `capi` feature (the
 # libdav1d C ABI) stays off.
 av1oxide = { version = "0.6", default-features = false, features = ["std"], optional = true }
+fast_image_resize = { version = "6", default-features = false, features = ["std", "rayon", "only_u8x4"] }
 
 [features]
 # AVIF costs a few MB of `.so` and covers a format covers rarely use, so it is

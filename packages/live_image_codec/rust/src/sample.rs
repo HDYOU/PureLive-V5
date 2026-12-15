@@ -8,6 +8,13 @@
 //! * RGB→RGBA expands four pixels at a time through `u32` stores, which LLVM
 //!   keeps in vector registers;
 //! * rows are independent, so rayon hands one row per worker.
+//!
+//! Scaling is `fast_image_resize` (AVX2/SSE4.1/NEON convolution kernels), not a
+//! hand-written loop: the decode path almost always ends in a 2.7x shrink, and
+//! the library's box filter is both faster and free of the per-pixel division
+//! this file used to do. The old row sampler survives as the fallback for
+//! inputs `fast_image_resize` refuses (zero-sized target, odd stride).
+use fast_image_resize as fir;
 use image::DynamicImage;
 use rayon::prelude::*;
 
@@ -93,19 +100,119 @@ pub(crate) fn write_pixels(
     height: u32,
     stride: usize,
 ) {
-    dst.par_chunks_mut(stride).enumerate().for_each(|(y, row)| {
-        let y = y as u32;
-        if y >= height {
+    if width != sw || height != sh {
+        if width <= sw && height <= sh && resize(pixels, sw, sh, dst, width, height, stride) {
             return;
         }
-        if width == sw && height == sh {
-            copy_row(&pixels, y, row, sw, width);
-        } else if width <= sw && height <= sh {
-            shrink_row(&pixels, y, row, sw, sh, width, height);
-        } else {
-            nearest_row(&pixels, y, row, sw, sh, width, height);
+        dst.par_chunks_mut(stride)
+            .take(height as usize)
+            .enumerate()
+            .for_each(|(y, row)| {
+                let y = y as u32;
+                if width <= sw && height <= sh {
+                    shrink_row(pixels, y, row, sw, sh, width, height);
+                } else {
+                    nearest_row(pixels, y, row, sw, sh, width, height);
+                }
+            });
+        return;
+    }
+    dst.par_chunks_mut(stride)
+        .take(height as usize)
+        .enumerate()
+        .for_each(|(y, row)| copy_row(pixels, y as u32, row, sw, width));
+}
+
+/// Shrinks the whole picture with `fast_image_resize`, in place into `dst`.
+///
+/// Returns `false` when the library cannot take the input, so the caller falls
+/// back to [`shrink_row`].
+fn resize(
+    pixels: &Pixels<'_>,
+    sw: u32,
+    sh: u32,
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+) -> bool {
+    if width == 0 || height == 0 || sw == 0 || sh == 0 {
+        return false;
+    }
+    let row_bytes = width as usize * 4;
+    let needed = row_bytes * height as usize;
+    if dst.len() < needed {
+        return false;
+    }
+    // Non-RGBA layouts are expanded once into a contiguous buffer; RGBA8 is
+    // read where it already is.
+    let promoted = match pixels {
+        Pixels::Rgba8(_) => None,
+        other => {
+            let mut buffer = vec![0u8; sw as usize * sh as usize * 4];
+            buffer
+                .par_chunks_mut(sw as usize * 4)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    copy_row(other, y as u32, row, sw, sw);
+                });
+            Some(buffer)
         }
-    });
+    };
+    let source: &[u8] = match &promoted {
+        Some(buffer) => buffer,
+        None => match pixels {
+            Pixels::Rgba8(raw) => raw,
+            _ => return false,
+        },
+    };
+    if source.len() < sw as usize * sh as usize * 4 {
+        return false;
+    }
+    let Some(src_image) = fir::images::Image::from_slice_u8(
+        sw,
+        sh,
+        // `Resizer` only reads the source; the signature asks for `&mut` to
+        // keep one `Image` type for both sides.
+        unsafe { std::slice::from_raw_parts_mut(source.as_ptr() as *mut u8, source.len()) },
+        fir::PixelType::U8x4,
+    )
+    .ok() else {
+        return false;
+    };
+    let options =
+        fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Box));
+    let mut resizer = fir::Resizer::new();
+    if stride == row_bytes {
+        let Some(mut dst_image) = fir::images::Image::from_slice_u8(
+            width,
+            height,
+            &mut dst[..needed],
+            fir::PixelType::U8x4,
+        )
+        .ok() else {
+            return false;
+        };
+        return resizer.resize(&src_image, &mut dst_image, &options).is_ok();
+    }
+    // A padded stride: resize into a tight buffer, then hand each row over.
+    let mut tight = vec![0u8; needed];
+    let Some(mut dst_image) =
+        fir::images::Image::from_slice_u8(width, height, &mut tight, fir::PixelType::U8x4).ok()
+    else {
+        return false;
+    };
+    if resizer
+        .resize(&src_image, &mut dst_image, &options)
+        .is_err()
+    {
+        return false;
+    }
+    dst.par_chunks_mut(stride)
+        .take(height as usize)
+        .zip(tight.par_chunks(row_bytes))
+        .for_each(|(row, from)| row[..row_bytes].copy_from_slice(from));
+    true
 }
 
 /// One row at the source's own width.
@@ -220,7 +327,7 @@ fn shrink_row(
                 }
             }
         }
-        let count = ((x1 - x0) * (y1 - y0)) as u32;
+        let count = (x1 - x0) * (y1 - y0);
         let half = count / 2;
         for channel in 0..4 {
             out[channel] = ((sum[channel] + half) / count) as u8;

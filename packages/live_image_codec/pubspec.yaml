@@ -12,6 +12,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Native Assets: `hook/build.dart` compiles `rust/` and registers the library
+  # as a code asset, so nothing runs `tools/build_native.sh` by hand any more.
+  code_assets: ^2.2.0
+  hooks: ^2.2.0
   ffi: ^2.1.4
 
 dev_dependencies:

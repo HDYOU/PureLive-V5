@@ -11,10 +11,13 @@ Skia 是 6.85 与 6.54 ms）。看趋势，不要抠单个小数点。
 ```bash
 cd packages/live_image_codec
 python3 benchmark/make_corpus.py       # 生成确定性的合成素材（不入库）
-bash tools/build_native.sh             # cargo build --release + 复制到 native/<os>-<arch>
+(cd rust && cargo build --release)     # 只需要装 Rust；hook/build.dart 平时会自动编
 (cd rust && ./target/release/pli_bench ../benchmark/corpus --iters 11)   # Rust 侧
 flutter test benchmark/decode_benchmark.dart                            # 同进程对比 Skia
 ```
+
+`tools/build_native.sh` 现在只用来做交叉编译或手工放置 `native/<os>-<arch>/` 产物；
+正常开发、测试、打包都由 Native Assets 钩子编译，Dart 侧不再需要先跑一遍脚本。
 
 素材由 `benchmark/make_corpus.py` 合成（渐变 + 色块 + 噪点），不是任何平台的真实图片：
 封面 1280×720 / 1920×1080、手机截图 1080×2400、带 alpha 的头像 256×256、24 帧 GIF、
@@ -57,7 +60,10 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 | screenshot_1080x2400.png | 13.11 ms | 14.53 ms | 27.83 ms | 2.12 | 1.92 |
 | **合计** | **117.88 ms** | **201.54 ms** | **224.61 ms** | **1.91** | **1.11** |
 
-封面路径（1920×1080 → 720 px）：Rust 5.88 ms，Skia 6.54 ms（1.11×；另一次跑是 7.42 对 6.85）。
+封面路径（1920×1080 → 720 px）：Rust 5.88 ms，Skia 6.54 ms（1.11×；另一轮是 7.42 对 6.85）。
+换成 `fast_image_resize` 之后单文件 41 轮：全尺寸 5.76 ms、缩到 720 px 7.06 ms，
+即 2.67× 收缩约 1.3 ms；这个差值和这台 2 核机的抖动同量级，收益测不出来，
+换掉的是手写内层循环和它的维护成本。
 
 ## 结论，以及为什么
 
@@ -105,10 +111,16 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 5. 并行：输出行彼此独立，`par_chunks_mut` 一行一个 rayon 任务；`wpd` 自带线程化解码，
    `av1oxide` 按 tile 并行（单 tile 流无效）。JPEG/PNG 的熵解码仍是单线程，
    能换的只有解码器本身——这次换 JPEG 就是这样把 2.45× 拿到的。
-6. 降采样用整数 box filter 直接算进目标 buffer；WebP 与 JPEG 走解码期缩放。
+6. 降采样交给 `fast_image_resize`（`Box` 卷积核，AVX2/SSE4.1/NEON 运行时选档），
+   直接 resize 进调用方 buffer：RGBA8 源零拷贝借用，其它布局先并行展开一次；
+   stride 比 `width * 4` 宽时先缩进紧凑 buffer 再逐行交回。WebP 与 JPEG 仍优先
+   在解码期缩放，能用 reduced IDCT / 解码器自己的缩放就不用再缩一遍。
 7. Dart 侧复用一块输出 buffer（`RustImageDecoder` 内部池），翻页时不再为每张图
    fault in 几十 MB 页；`decode()` 只做一次引擎上传。
-8. 没做什么：没有手写 AVX2 intrinsics（行拷贝是 memcpy，通道展开交给 LLVM 自动向量化）。
+8. EXIF 方向：JPEG 的 `Orientation`（2-8）在解码后转正，`pli_probe` 报的是**转正后**的
+   尺寸，所以调用方按 `probe` 分配 buffer 就是最终看到的画面；旋转编排按行并行，
+   转正只在需要时占一块线程本地中转 buffer。
+9. 没做什么：没有手写 AVX2 intrinsics（行拷贝是 memcpy，通道展开交给 LLVM 自动向量化）。
 
 ## 换解码器后的像素一致性
 
@@ -128,6 +140,24 @@ cd rust && cargo run --release --bin jpeg_diff -- ../benchmark/corpus
 
 差 4–5 是两种 IDCT 的舍入，肉眼不可见；CMYK 完全一致，因为 4 分量流还是走 `image`。
 
+## Native Assets：不再手工编译
+
+`hook/build.dart` 在构建时编 `rust/`，并把动态库注册成 code asset（`package:live_image_codec/live_image_codec`），
+Dart 侧 `@Native(assetId: ...)` 直接解析符号：
+
+1. 有 `cargo`（`PATH` 或 `~/.cargo/bin`）就 `cargo build --release`，产物是
+   `rust/target/<triple>/release/liblive_image_codec.so`（宿主平台省略 `--target`）；
+2. 没有 `cargo` 或交叉工具链缺失，退到 `native/<os>-<arch>/`；两者都没有就**不注册**，
+   打一行警告让 Dart 侧回落到引擎解码，而不是让整个 App 构建失败；
+3. `Cargo.toml` / `Cargo.lock` / `src/**` 都是钩子的 dependency，改了源码会自动重编。
+
+`RustImageDecoder.load()` 的绑定顺序：显式 `path` → `LIVE_IMAGE_CODEC_LIB` → code asset →
+`rust/target/release`、`packages/live_image_codec/rust/target/release`、`native/<os>-<arch>` 逐级查找 →
+进程自身。`libraryPath` 为 `null` 就说明走的是 code asset。
+
+`packages/live_image_codec` 因此多了 `hooks` 与 `code_assets` 依赖（workspace 里 `code_assets`
+由根 `pubspec.yaml` 锁在 2.2.0，和 media_kit 的钩子共用一份）。
+
 ## 已知限制
 
 - 4 分量 JPEG（CMYK/YCCK）仍走 `image`：libjpeg-turbo 的 CMYK→RGB 要过一遍内部
@@ -139,4 +169,8 @@ cd rust && cargo run --release --bin jpeg_diff -- ../benchmark/corpus
   `cargo build --release --no-default-features` 把 AVIF 去掉，Dart 侧探到读不了就回退引擎解码。
 - `flutter test benchmark/decode_benchmark.dart` 里 AVIF 和 TIFF 会打印 skipped：
   Skia 不编 libavif，也不解 TIFF，这两行只有 Rust 一侧的数字。
+- EXIF 方向目前只处理 JPEG（手机照片都是 JPEG；`wpd`/`av1oxide`/`image` 三条路径都不读 EXIF）。
+  有方向的图会多占一块 `width × height × 4` 的线程本地中转 buffer，因为旋转不能原地做。
+- `@Native` 的 `assetId` 必须等于 `CodeAsset` 的 id（`package:<包名>/<name>`），
+  写成 Dart 库路径会静默落到文件查找分支上去。
 - `benchmark/corpus/`、`rust/target/`、`native/` 都不入库。

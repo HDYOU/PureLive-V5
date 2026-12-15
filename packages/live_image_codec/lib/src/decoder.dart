@@ -100,8 +100,8 @@ abstract final class RustImageDecoder {
   static bool load({String? path}) {
     if (_native != null) return true;
     try {
-      final (library, libraryPath) = _open(path);
-      _native = PliNative(library);
+      final (native, libraryPath) = _open(path);
+      _native = native;
       _libraryPath = libraryPath;
       _loadError = null;
       return true;
@@ -126,6 +126,27 @@ abstract final class RustImageDecoder {
     final native = _native;
     if (native == null || threads < 0) return;
     native.setThreads(threads);
+  }
+
+  /// The size [bytes] is displayed at, from the header alone.
+  ///
+  /// Honours EXIF orientation: a portrait phone photo stored as 4032 x 3024
+  /// with orientation 6 reports 3024 x 4032, which is also the size [decode]
+  /// produces.
+  static (int, int) probe(Uint8List bytes) {
+    final native = _require();
+    final source = calloc<Uint8>(bytes.length);
+    final info = calloc<PliImageInfo>();
+    try {
+      source.asTypedList(bytes.length).setAll(0, bytes);
+      final code = native.probe(source, bytes.length, info);
+      if (code != 0) throw ImageCodecException(_error(native, code));
+      return (info.ref.width, info.ref.height);
+    } finally {
+      calloc
+        ..free(source)
+        ..free(info);
+    }
   }
 
   /// Decodes [bytes] to a copy of the RGBA8 pixels, scaled down so the
@@ -285,22 +306,40 @@ abstract final class RustImageDecoder {
     return (fittedWidth, fittedHeight);
   }
 
-  static (DynamicLibrary, String?) _open(String? path) {
-    if (path != null && path.isNotEmpty)
-      return (DynamicLibrary.open(path), path);
+  /// Binds the code asset `hook/build.dart` registered, or a library file.
+  ///
+  /// Order: explicit [path], `LIVE_IMAGE_CODEC_LIB`, the Native Assets code
+  /// asset, then the file `tools/build_native.sh` leaves behind (and the
+  /// process itself, where the library is linked in).
+  static (PliNative, String?) _open(String? path) {
+    if (path != null && path.isNotEmpty) {
+      return (PliNative.open(DynamicLibrary.open(path)), path);
+    }
     final fromEnvironment = Platform.environment['LIVE_IMAGE_CODEC_LIB'];
     if (fromEnvironment != null && fromEnvironment.isNotEmpty) {
-      return (DynamicLibrary.open(fromEnvironment), fromEnvironment);
+      final opened = DynamicLibrary.open(fromEnvironment);
+      return (PliNative.open(opened), fromEnvironment);
+    }
+    // Native Assets: the hook compiled `rust/` and the symbols are resolvable
+    // without a path. A missing asset throws on first use, so probe it once.
+    try {
+      final native = PliNative();
+      native.version();
+      return (native, null);
+    } on Object {
+      // No hook ran (plain `dart test`, an unsupported host): fall through.
     }
     if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
       for (final candidate in _developmentPaths()) {
-        if (File(candidate).existsSync())
-          return (DynamicLibrary.open(candidate), candidate);
+        if (File(candidate).existsSync()) {
+          return (PliNative.open(DynamicLibrary.open(candidate)), candidate);
+        }
       }
     }
-    if (Platform.isIOS || Platform.isMacOS)
-      return (DynamicLibrary.process(), null);
-    return (DynamicLibrary.open(_libraryName()), null);
+    if (Platform.isIOS || Platform.isMacOS) {
+      return (PliNative.open(DynamicLibrary.process()), null);
+    }
+    return (PliNative.open(DynamicLibrary.open(_libraryName())), null);
   }
 
   static String _libraryName() => Platform.isWindows

@@ -30,6 +30,7 @@ use image::ImageReader;
 #[cfg(feature = "avif")]
 mod avif;
 mod jpeg;
+mod orient;
 mod sample;
 mod webp;
 
@@ -96,6 +97,8 @@ impl std::error::Error for Error {}
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::new("").unwrap());
+    /// Staging buffer for an EXIF-rotated decode (grows, never shrinks).
+    static ORIENTED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 fn set_last_error(message: &str) {
@@ -106,9 +109,19 @@ fn set_last_error(message: &str) {
     });
 }
 
-/// Reads the header and returns the picture's own size, without decoding
-/// pixels (JPEG and PNG answer from the header alone).
+/// Reads the header and returns the size the picture is **displayed** at,
+/// without decoding pixels (JPEG, PNG and AVIF answer from the header alone).
+///
+/// For an EXIF orientation of 5-8 that is the stored size with width and
+/// height swapped, so a caller sizing a buffer with this gets the picture it
+/// will actually see.
 pub fn probe(bytes: &[u8]) -> Result<(u32, u32), Error> {
+    let (width, height) = native_dims(bytes)?;
+    Ok(orient::swap(orient::of(bytes), width, height))
+}
+
+/// The size as stored in the file, before EXIF orientation.
+fn native_dims(bytes: &[u8]) -> Result<(u32, u32), Error> {
     if jpeg::is_jpeg(bytes) {
         return jpeg::dimensions(bytes).map_err(Error::Decode);
     }
@@ -131,10 +144,67 @@ pub fn probe(bytes: &[u8]) -> Result<(u32, u32), Error> {
 /// `width * height * 4` bytes, tightly packed, ready for
 /// `ui.decodeImageFromPixels`/`ui.ImageDescriptor.raw`.
 pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImageInfo, Error> {
+    let orientation = orient::of(bytes);
+    let (width, height) = probe(bytes)?;
+    let (dw, dh) = fit(width, height, max_dim);
+    if orientation == 1 {
+        return decode_to(bytes, dst, dw, dh, (width, height));
+    }
+    // A turned picture: decode at the stored proportions into a scratch
+    // buffer, then rotate it into `dst` at the displayed size.
+    let (sw, sh) = native_dims(bytes)?;
+    let (iw, ih) = fit(sw, sh, max_dim);
+    let stride = dw as usize * 4;
+    let needed = stride * dh as usize;
+    if dst.len() < needed {
+        return Err(Error::TooSmall {
+            needed,
+            got: dst.len(),
+        });
+    }
+    let staged = iw as usize * 4 * ih as usize;
+    ORIENTED.with(|cell| {
+        let mut buffer = cell.borrow_mut();
+        if buffer.len() < staged {
+            buffer.resize(staged, 0);
+        }
+        let info = decode_to(bytes, &mut buffer[..staged], iw, ih, (sw, sh))?;
+        if (info.width, info.height) != (iw, ih) || (dw, dh) != (ih, iw) {
+            return Err(Error::Decode(format!(
+                "orientation {orientation}: staged {}x{} for {}x{} target",
+                info.width, info.height, dw, dh
+            )));
+        }
+        orient::apply(
+            &buffer[..staged],
+            info.width,
+            info.height,
+            dst,
+            dw,
+            dh,
+            stride,
+            orientation,
+        );
+        Ok(PliImageInfo {
+            width: dw,
+            height: dh,
+            stride: dw * 4,
+            format: FORMAT_RGBA8,
+        })
+    })
+}
+
+/// Decodes at exactly `dw × dh`, the size the caller already fitted.
+fn decode_to(
+    bytes: &[u8],
+    dst: &mut [u8],
+    dw: u32,
+    dh: u32,
+    native: (u32, u32),
+) -> Result<PliImageInfo, Error> {
+    let (sw, sh) = native;
     if webp::is_webp(bytes) {
         // WebP is decoded by wpd straight into `dst`, at the target size.
-        let (sw, sh) = probe(bytes)?;
-        let (dw, dh) = fit(sw, sh, max_dim);
         webp::decode_into(bytes, dst, dw, dh, (sw, sh))?;
         return Ok(PliImageInfo {
             width: dw,
@@ -146,8 +216,6 @@ pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImag
     #[cfg(feature = "avif")]
     if avif::is_avif(bytes) {
         // AVIF: `av1oxide` decodes, the shared row writer samples into `dst`.
-        let (sw, sh) = probe(bytes)?;
-        let (dw, dh) = fit(sw, sh, max_dim);
         let stride = dw as usize * 4;
         let needed = stride * dh as usize;
         if dst.len() < needed {
@@ -168,8 +236,6 @@ pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImag
         // 4-component streams (CMYK/YCCK) stay on `image`: libjpeg-turbo stages
         // them through an internal buffer and its colour conversion is slower
         // than zune-jpeg's here, and covers are never CMYK.
-        let (sw, sh) = probe(bytes)?;
-        let (dw, dh) = fit(sw, sh, max_dim);
         let needed = dw as usize * 4 * dh as usize;
         if dst.len() < needed {
             return Err(Error::TooSmall {
@@ -186,25 +252,30 @@ pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImag
             }),
             // A stream libjpeg-turbo refuses (12-bit, lossless, corrupt) still
             // has a chance in `image`, so only this branch falls through.
-            Err(_) => decode_with_image(bytes, dst, max_dim),
+            Err(_) => decode_with_image(bytes, dst, dw, dh, native),
         };
     }
-    decode_with_image(bytes, dst, max_dim)
+    decode_with_image(bytes, dst, dw, dh, native)
 }
 
 /// The `image` crate path: every format except WebP, AVIF and JPEG.
-fn decode_with_image(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImageInfo, Error> {
+fn decode_with_image(
+    bytes: &[u8],
+    dst: &mut [u8],
+    dw: u32,
+    dh: u32,
+    native: (u32, u32),
+) -> Result<PliImageInfo, Error> {
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| Error::Decode(error.to_string()))?;
     let image = reader
         .decode()
         .map_err(|error| Error::Decode(error.to_string()))?;
-    let (sw, sh) = (image.width(), image.height());
-    if sw == 0 || sh == 0 {
+    let (sw, sh) = native;
+    if sw == 0 || sh == 0 || image.width() == 0 || image.height() == 0 {
         return Err(Error::Decode("empty picture".to_owned()));
     }
-    let (dw, dh) = fit(sw, sh, max_dim);
     let stride = dw as usize * 4;
     let needed = stride * dh as usize;
     if dst.len() < needed {

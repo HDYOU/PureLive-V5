@@ -103,14 +103,11 @@ void main() {
       print('corpus missing: run python3 benchmark/make_corpus.py');
       return;
     }
-    expect(
-      RustImageDecoder.load(),
-      isTrue,
-      reason: 'run tools/build_native.sh first',
-    );
+    expect(RustImageDecoder.load(), isTrue);
     final path = RustImageDecoder.libraryPath;
-    expect(path, isNotNull);
-    final native = PliNative(DynamicLibrary.open(path!));
+    final native = path == null
+        ? PliNative() // a code asset: the hook built `rust/`
+        : PliNative.open(DynamicLibrary.open(path));
     print(
       'rust workers: ${RustImageDecoder.threads}, cpus: ${Platform.numberOfProcessors}',
     );
