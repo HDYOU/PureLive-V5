@@ -427,29 +427,20 @@ void main() {
       expect(SiteIds.ignoresRoomIdCase(SiteIds.royal), isTrue);
     });
 
-    test("a catalogue entry shows its category's first room as its picture", () async {
+    test('a catalogue entry shows the icon the site gives its interest', () async {
       final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
-      final site = RoyalSite(http);
-      final categories = await site.getCategories(1, 30);
+      final categories = await RoyalSite(http).getCategories(1, 30);
+      // The site gives nearly every category no picture, and no room's cover
+      // is borrowed as one: the entry stays blank and the app draws its own
+      // artwork. Nothing is listed for them either.
       final asian = categories.first.children.firstWhere((area) => area.areaId == 'asian');
-      // The site has no cover of its own, so the first room of the listing is
-      // the picture; the extension the listing leaves open is filled in.
-      expect(asian.areaPic, 'https://i.bgicdn.com/live/0de/anna_profile.jpg');
-      expect(http.requests.where((url) => url.path == '/tools/listing_v3.php'), hasLength(15));
-      // A category whose listing has no room, or an answer that fails, keeps
-      // none: the app draws its own artwork for that entry.
-      final bare = await RoyalSite(
-        _FakeHttp({'/tools/listing_v3.php': '{"status":"success","models":[],"total_count":0}'}),
-      ).getCategories(1, 30);
-      expect(bare.first.children.firstWhere((area) => area.areaId == 'asian').areaPic, isEmpty);
+      expect(asian.areaPic, isEmpty);
+      expect(http.requests.where((url) => url.path == '/tools/listing_v3.php'), isEmpty);
 
-      // An interest the site gives an icon gets that icon instead, its size
-      // and extension filled in (the site spells it with underscores).
+      // An interest the site does give an icon gets it, its size and
+      // extension filled in (the site spells the code with underscores).
       final icons = await RoyalSite(
-        _FakeHttp({
-          'https://i.bgicdn.com/images/tags/default/big_tits/16/2x/img.webp': '',
-          '/tools/listing_v3.php': _tagListing,
-        }),
+        _FakeHttp({'https://i.bgicdn.com/images/tags/default/big_tits/16/2x/img.webp': ''}),
       ).getCategories(1, 30);
       expect(
         icons.first.children.firstWhere((area) => area.areaId == 'big-tits').areaPic,

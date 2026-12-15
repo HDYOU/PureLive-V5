@@ -145,28 +145,15 @@ final class RoyalSite extends LiveSite
     ];
   }
 
-  /// The picture a catalogue entry shows in the app's area list.
+  /// The picture a catalogue entry shows in the app's area list: the site's
+  /// own icon of the interest, and nothing else.
   ///
-  /// Only some of the site's interests have a picture, and it is a 16-pixel
-  /// icon (`images/tags/default/<code>/16/2x/img.webp`); a catalogue category
-  /// has none of its own, so an entry without an icon borrows the first room
-  /// of its listing — a category that has no live room, or an answer that
-  /// fails, is left without a picture and the app draws its own.
-  Future<String> _cover(({String id, String name, String tab, String? category, String? tag}) area) async {
-    final icon = await _tagIcon(area.tag ?? area.category ?? '');
-    if (icon.isNotEmpty) return icon;
-    try {
-      final response = await _get(
-        RoyalApi.listingUrl(tab: area.tab, offset: 0, limit: 1, category: area.category, tag: area.tag),
-        headers: RoyalApi.listingHeaders(tab: area.tab, tag: area.tag),
-      );
-      if (response.status < 200 || response.status >= 300) return '';
-      final listing = RoyalApi.listing(jsonDecode(response.text));
-      return listing?.cards.firstOrNull?.avatar ?? '';
-    } on Object {
-      return '';
-    }
-  }
+  /// Only some interests have one (a 16-pixel icon), and a catalogue category
+  /// has no picture of its own; an entry without an icon is left blank and the
+  /// app draws its own artwork. Nothing is borrowed from a room: a room's
+  /// cover changes as rooms come and go, which is not a category's picture.
+  Future<String> _cover(({String id, String name, String tab, String? category, String? tag}) area) =>
+      _tagIcon(area.tag ?? area.category ?? '');
 
   /// The site's own icon of the interest [code], or '' when it has none: the
   /// answer is a picture or a 404, so the entry is asked once. The site spells
