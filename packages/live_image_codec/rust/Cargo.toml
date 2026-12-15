@@ -36,6 +36,10 @@ rayon = "1.10"
 # caller's buffer and can scale while decoding (upstream `image-webp` is 3x
 # slower and has no scaled decode).
 wpd = { git = "https://github.com/halidecx/wpd", rev = "32db2ea1759d2ebf05b6c38bc0d99d84b5876c17" }
+# JPEG: a pure-Rust port of libjpeg-turbo. It can run the IDCT at 1/2 … 1/8
+# size and decode into a caller buffer, which is what the cover path needs;
+# `zune-jpeg` (what `image` uses) only decodes full size.
+libjpeg-turbo-rs = { version = "0.10", default-features = false, features = ["std", "simd"] }
 # AVIF: `av1oxide` reimplements dav1d in stable Rust and carries its own HEIF
 # parsing, so AVIF needs no C dav1d. Decoding only: the `capi` feature (the
 # libdav1d C ABI) stays off.

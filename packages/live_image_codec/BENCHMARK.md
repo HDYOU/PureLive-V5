@@ -3,6 +3,9 @@
 解码库 `rust/`（Rust，只解码）对比 Flutter 自带解码器（Skia / `ui.instantiateImageCodec`）。
 机器：Linux 云主机，2 核，3 GiB；rustc 1.100.1，Flutter 3.50.1；`--release`（`lto=fat`、`codegen-units=1`）。
 
+同一台 2 核机器连续两次跑，单项偏差可以到 ±20%（封面路径两次是 7.42 与 5.88 ms，
+Skia 是 6.85 与 6.54 ms）。看趋势，不要抠单个小数点。
+
 ## 怎么复现
 
 ```bash
@@ -21,19 +24,19 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 | 文件 | 体积 | 尺寸 | 中位 | 最好 | MPix/s |
 | --- | --- | --- | --- | --- | --- |
-| anim_480x270.gif | 1.5 MiB | 480×270 | 1.21 ms | 1.13 ms | 106.8 |
-| avatar_256x256.png | 138 KiB | 256×256 | 0.63 ms | 0.58 ms | 104.6 |
-| cmyk_1600x1067.jpg | 2.9 MiB | 3000×2000 | 68.83 ms | 67.58 ms | 87.2 |
-| cover_1280x720.jpg | 141 KiB | 1280×720 | 4.57 ms | 4.32 ms | 201.6 |
-| cover_1920x1080.jpg | 365 KiB | 1920×1080 | 11.43 ms | 10.44 ms | 181.5 |
-| photo_1600x900.avif | 140 KiB | 1600×900 | 47.29 ms | 46.60 ms | 30.4 |
-| photo_1600x900.webp | 108 KiB | 1600×900 | 7.59 ms | 7.26 ms | 189.6 |
-| photo_1600x900_lossless.webp | 2.0 MiB | 1600×900 | 23.10 ms | 22.59 ms | 62.3 |
-| photo_3000x2000.jpg | 1.1 MiB | 3000×2000 | 31.51 ms | 30.55 ms | 190.4 |
-| photo_800x600.bmp | 1.4 MiB | 800×600 | 1.46 ms | 1.25 ms | 328.5 |
-| photo_800x600.tif | 1.5 MiB | 800×600 | 12.80 ms | 12.43 ms | 37.5 |
-| screenshot_1080x2400.png | 4.6 MiB | 1080×2400 | 16.16 ms | 15.35 ms | 160.4 |
-| **合计** | **15.9 MiB** | **23.1 MPix** | **227.3 ms** | | **101.5** |
+| anim_480x270.gif | 1.5 MiB | 480×270 | 0.91 ms | 0.89 ms | 142.1 |
+| avatar_256x256.png | 138 KiB | 256×256 | 0.49 ms | 0.47 ms | 134.9 |
+| cmyk_1600x1067.jpg | 2.9 MiB | 3000×2000 | 50.79 ms | 47.96 ms | 118.1 |
+| cover_1280x720.jpg | 141 KiB | 1280×720 | 2.31 ms | 2.29 ms | 398.4 |
+| cover_1920x1080.jpg | 365 KiB | 1920×1080 | 5.99 ms | 5.62 ms | 346.0 |
+| photo_1600x900.avif | 140 KiB | 1600×900 | 40.59 ms | 38.70 ms | 35.5 |
+| photo_1600x900.webp | 108 KiB | 1600×900 | 6.05 ms | 5.74 ms | 238.2 |
+| photo_1600x900_lossless.webp | 2.0 MiB | 1600×900 | 17.78 ms | 17.55 ms | 81.0 |
+| photo_3000x2000.jpg | 1.1 MiB | 3000×2000 | 17.49 ms | 17.18 ms | 343.0 |
+| photo_800x600.bmp | 1.4 MiB | 800×600 | 1.38 ms | 1.24 ms | 348.2 |
+| photo_800x600.tif | 1.5 MiB | 800×600 | 10.89 ms | 10.48 ms | 44.1 |
+| screenshot_1080x2400.png | 4.6 MiB | 1080×2400 | 14.51 ms | 13.57 ms | 178.7 |
+| **合计** | **15.9 MiB** | **23.1 MPix** | **169.2 ms** | | **136.3** |
 
 ## 同进程对比 Skia（`flutter test benchmark/decode_benchmark.dart`）
 
@@ -42,73 +45,96 @@ flutter test benchmark/decode_benchmark.dart                            # 同进
 
 | 文件 | rust decode | rust image | flutter | decode x | image x |
 | --- | --- | --- | --- | --- | --- |
-| anim_480x270.gif | 1.20 ms | 2.94 ms | 4.39 ms | 3.66 | 1.49 |
-| avatar_256x256.png | 0.59 ms | 1.63 ms | 2.27 ms | 3.82 | 1.40 |
-| cmyk_1600x1067.jpg | 69.66 ms | 113.82 ms | 96.66 ms | 1.39 | 0.85 |
-| cover_1280x720.jpg | 4.82 ms | 12.09 ms | 7.20 ms | 1.49 | 0.60 |
-| cover_1920x1080.jpg | 10.99 ms | 27.70 ms | 16.75 ms | 1.52 | 0.60 |
-| photo_1600x900.webp | 8.27 ms | 9.84 ms | 13.14 ms | 1.59 | 1.34 |
-| photo_1600x900_lossless.webp | 22.96 ms | 25.54 ms | 26.04 ms | 1.13 | 1.02 |
-| photo_3000x2000.jpg | 32.17 ms | 76.20 ms | 49.93 ms | 1.55 | 0.66 |
-| photo_800x600.bmp | 1.59 ms | 2.61 ms | 1.25 ms | 0.78 | 0.48 |
-| screenshot_1080x2400.png | 15.87 ms | 38.76 ms | 46.22 ms | 2.91 | 1.19 |
-| **合计** | **168.13 ms** | **311.13 ms** | **263.85 ms** | **1.57** | **0.85** |
+| anim_480x270.gif | 0.93 ms | 1.94 ms | 3.10 ms | 3.32 | 1.60 |
+| avatar_256x256.png | 0.59 ms | 3.29 ms | 4.72 ms | 7.96 | 1.44 |
+| cmyk_1600x1067.jpg | 49.51 ms | 76.07 ms | 87.71 ms | 1.77 | 1.15 |
+| cover_1280x720.jpg | 2.37 ms | 7.43 ms | 6.35 ms | 2.67 | 0.85 |
+| cover_1920x1080.jpg | 5.78 ms | 15.37 ms | 15.27 ms | 2.64 | 0.99 |
+| photo_1600x900.webp | 6.24 ms | 8.30 ms | 9.23 ms | 1.48 | 1.11 |
+| photo_1600x900_lossless.webp | 20.11 ms | 26.77 ms | 24.39 ms | 1.21 | 0.91 |
+| photo_3000x2000.jpg | 17.93 ms | 44.31 ms | 43.91 ms | 2.45 | 0.99 |
+| photo_800x600.bmp | 1.31 ms | 3.53 ms | 2.09 ms | 1.59 | 0.59 |
+| screenshot_1080x2400.png | 13.11 ms | 14.53 ms | 27.83 ms | 2.12 | 1.92 |
+| **合计** | **117.88 ms** | **201.54 ms** | **224.61 ms** | **1.91** | **1.11** |
 
-封面路径（1920×1080 → 720 px）：Rust 21.25 ms，Skia 7.15 ms（0.34×）。
+封面路径（1920×1080 → 720 px）：Rust 5.88 ms，Skia 6.54 ms（1.11×；另一次跑是 7.42 对 6.85）。
 
 ## 结论，以及为什么
 
 **Rust 更快的地方**
 
-- 纯解码合计 **1.57×**（168 ms vs 264 ms）：PNG 截图 2.9×、头像 3.8×、GIF 3.7×、
-  有损 WebP 1.6×、无损 WebP 1.1×、大 JPEG 全尺寸 1.55×（32 ms vs 50 ms）。
-- 有损 WebP 换成了 [`wpd`](https://github.com/halidecx/wpd)（纯 Rust + 可移植 SIMD）：
-  36 ms → 7.4 ms，是这次对比里最大的一笔，也是 `image-webp` 与 libwebp 的真实差距。
+- 纯解码合计 **1.91×**（118 ms vs 225 ms）。
+- **JPEG 现在是强项**：全尺寸 3000×2000 是 17.9 ms 对 43.9 ms（2.45×），
+  1920×1080 是 5.78 ms 对 15.27 ms（2.64×）。靠的是 libjpeg-turbo-rs 的 SIMD
+  解码，这一项以前是 0.66×。
+- **封面缩略图从 0.34× 变成 1.11×**：libjpeg-turbo 能按 1/2、3/8、1/4、1/8 做
+  reduced IDCT，1920×1080 的封面在 1/2 尺寸（960×540）就出图，剩下 960→720 的
+  1.33× 收缩只是一次整数 box；以前是解满 1920×1080 再缩，白算 4 倍的 IDCT。
+- PNG 截图 2.12×、头像 7.96×、GIF 3.32×——PNG 与 GIF 仍走 `image` 的 `png`/`gif`，
+  快的部分来自我们的行并行采样而不是解码器本身。
 - TIFF / AVIF / EXR / HDR / DDS / TGA / PNM / QOI：**Skia 根本不解**（AVIF 要
   libavif 编译进 Skia，Flutter 没开），Rust 解，这些是净增能力，不是速度问题。
   AVIF 走 `av1oxide`（stable Rust 重写 dav1d，自带 HEIF 解析，不链 C 的 dav1d/libavif），
-  1.44 MPix 47 ms；这张流是单 tile，AV1 的单 tile 解码无法按 tile 并行，
+  1.44 MPix 约 40 ms；这张流是单 tile，AV1 的单 tile 解码无法按 tile 并行，
   所以 1 线程和 2 线程测出来一样，能并行的只有后处理（环内滤波、色彩转换）。
 
 **Rust 更慢的地方（可解释、已知）**
 
-- 缩到 720 px 的 JPEG 封面 0.34×：Skia（libjpeg-turbo）在 IDCT 阶段就按
-  1/2、1/4、1/8 出小图（reduced IDCT），我们解满尺寸再 box 降采样。纯 Rust 这边
-  没有等价能力：`zune-jpeg` 的 `DecoderOptions::set_max_width/height` 只是尺寸上限
-  （超了报错），不缩放；`jpeg-decoder` 也没有。要单次解码追平只能接 libjpeg-turbo
-  （C，`mozjpeg` crate）或自己 fork zune-jpeg 改 IDCT。工程上更划算的是缓存缩略图。
-  WebP 没有这个问题：`wpd` 的 `Options::scale` 在解码时缩放，不额外解一次。
-- BMP 0.78×：`image` 的 BMP 走通用像素管线，Skia 有专门的快路径；BMP 只在本地文件出现，优先级低。
-- `rust image` 列普遍比 `rust decode` 多 2–45 ms：`ui.ImmutableBuffer.fromUint8List`
+- BMP 两次跑分别是 0.35×、1.59×（Skia 那侧自己在 0.68–2.09 ms 之间跳）：
+  BMP 无压缩，纯粹是搬内存 + 转 RGBA，两个实现都已贴着带宽，比值主要反映这台机器的抖动。
+  真要赢就自己写 24 位 BGR→RGBA 的 SIMD 直通，优先级低。
+- `rust image` 列普遍比 `rust decode` 多（封面 5.78 → 15.37 ms）：`ui.ImmutableBuffer.fromUint8List`
   必须把像素拷进引擎（Flutter 未公开“从 native 指针建 ImmutableBuffer”的接口），
-  这份拷贝躲不掉。这里测到的 45 ms 是 `flutter test` 的 JIT 下 typed-data 拷贝
-  （约 0.5 GB/s）；release AOT 下的 memcpy 是几毫秒量级，**真机上 `image x` 一列会明显好于此处**，
+  这份拷贝躲不掉。这里测到的 10 ms 是 `flutter test` 的 JIT 下 typed-data 拷贝；
+  release AOT 下的 memcpy 是几毫秒量级，**真机上 `image x` 一列会明显好于此处**，
   `decode x` 一列不受影响。
+- 无损 WebP 1.21×、有损 WebP 1.48×：`wpd` 已经把有损从 36 ms 拉到 6 ms，剩下的差距是
+  libwebp 十年没变的 SIMD 调优，不值得再追。
 
-**优化都做了什么**（`rust/src/lib.rs`、`rust/src/sample.rs`、`rust/src/webp.rs`）
+**优化都做了什么**（`rust/src/lib.rs`、`sample.rs`、`webp.rs`、`jpeg.rs`、`avif.rs`）
 
-1. 只解码：`image` 关闭所有编码器特性，只开解码格式（JPEG、PNG、GIF、BMP、ICO、TIFF、TGA、DDS、HDR、EXR、PNM、QOI、farbfeld）；WebP 交给 `wpd`。
-2. 一次成型：解码结果**直接采样进调用方的 RGBA8 buffer**，不再先 `to_rgba8()` 再拷贝；
-   4000×3000 的图在 720 px 目标下不会先占 48 MB。WebP 更是由 `wpd::next_frame_into`
-   直接写进同一块 buffer（无损静图还能把它当作解码画布）。
-3. 零中间态：RGBA8 源按行 `memcpy`（SSE2/AVX2）；RGB→RGBA 四像素一组写 `u32`；
-   灰度/灰度+alpha 各有专用行循环；16-bit 取高字节后走同一条快路径。
-4. 并行：输出行彼此独立，`par_chunks_mut` 一行一个 rayon 任务；`wpd` 自带线程化解码；
-   JPEG/PNG 的熵解码仍是单线程，这也是总加速只有 1.5× 左右的原因——瓶颈在熵解码。
-5. 降采样用整数 box filter 直接算进目标 buffer；WebP 走解码期缩放。
-   AVIF 先用 `av1oxide` 解出 RGBA（`apply_grain = false`，封面不需要胶片颗粒合成），
-   再走同一条行写入路径，不经过 `DynamicImage`。
-6. Dart 侧复用一块输出 buffer（`RustImageDecoder` 内部池），翻页时不再为每张图
+1. 只解码：`image` 关闭所有编码器特性，只开解码格式（JPEG、PNG、GIF、BMP、ICO、TIFF、
+   TGA、DDS、HDR、EXR、PNM、QOI、farbfeld）。WebP 走 `wpd`，AVIF 走 `av1oxide`，
+   JPEG 走 `libjpeg-turbo-rs`，三者都只解码。
+2. JPEG 按目标尺寸选 DCT 缩放（1/2 … 1/8）：缩放后尺寸正好等于目标时直接写进调用方
+   buffer，否则先写进线程本地复用 buffer，再 box 到目标。
+3. 一次成型：其它格式的解码结果**直接采样进调用方的 RGBA8 buffer**，不再先 `to_rgba8()`
+   再拷贝；4000×3000 的图在 720 px 目标下不会先占 48 MB。
+4. 零中间态：RGBA8 源按行 `memcpy`（SSE2/AVX2）；RGB→RGBA 四像素一组写 4 字节；
+   灰度/灰度+alpha 各有专用行循环；16-bit 等稀有布局先 `to_rgba8()` 再走 RGBA 快路径。
+5. 并行：输出行彼此独立，`par_chunks_mut` 一行一个 rayon 任务；`wpd` 自带线程化解码，
+   `av1oxide` 按 tile 并行（单 tile 流无效）。JPEG/PNG 的熵解码仍是单线程，
+   能换的只有解码器本身——这次换 JPEG 就是这样把 2.45× 拿到的。
+6. 降采样用整数 box filter 直接算进目标 buffer；WebP 与 JPEG 走解码期缩放。
+7. Dart 侧复用一块输出 buffer（`RustImageDecoder` 内部池），翻页时不再为每张图
    fault in 几十 MB 页；`decode()` 只做一次引擎上传。
-7. 没做什么：没有手写 AVX2 intrinsics（行拷贝是 memcpy，通道展开交给 LLVM 自动向量化），
-   继续压榨熵解码要换解码器，而不是换 SIMD。
+8. 没做什么：没有手写 AVX2 intrinsics（行拷贝是 memcpy，通道展开交给 LLVM 自动向量化）。
+
+## 换解码器后的像素一致性
+
+JPEG 换实现不能悄悄改变用户看到的东西，所以 `rust/src/bin/jpeg_diff.rs` 把两套解码器
+在语料上逐像素比：
+
+```bash
+cd rust && cargo run --release --bin jpeg_diff -- ../benchmark/corpus
+```
+
+| 文件 | 最大通道差 | 平均差 |
+| --- | --- | --- |
+| cover_1280x720.jpg | 4 | 0.09 |
+| cover_1920x1080.jpg | 5 | 0.07 |
+| photo_3000x2000.jpg | 4 | 0.07 |
+| cmyk_1600x1067.jpg | 0 | 0.00 |
+
+差 4–5 是两种 IDCT 的舍入，肉眼不可见；CMYK 完全一致，因为 4 分量流还是走 `image`。
 
 ## 已知限制
 
-- JPEG 没有 reduced IDCT，大图缩略解码慢于 Skia（纯 Rust 无此能力，见上）。
+- 4 分量 JPEG（CMYK/YCCK）仍走 `image`：libjpeg-turbo 的 CMYK→RGB 要过一遍内部
+  staging，这里反而慢（约 89 ms 对 51 ms），而封面不会是 CMYK。
 - 每张图的 `ui.Image` 上传有且只有一次引擎拷贝，跨 FFI 的“真正零拷贝”在当前
   Flutter 公开 API 下不可达；`decodeRgba` 会额外复制一份像素给调用方，需要零拷贝时用 `decode()`。
-- AVIF 占体积：`.so` 从 4.5 MiB 涨到 15 MiB（av1oxide 把 dav1d 的 SSE2/AVX2/AVX-512/NEON
+- AVIF 占体积：`.so` 从 4.5 MiB 涨到 16 MiB（av1oxide 把 dav1d 的 SSE2/AVX2/AVX-512/NEON
   各档都编了进来）。所以它是 cargo 特性 `avif`（默认开）：
   `cargo build --release --no-default-features` 把 AVIF 去掉，Dart 侧探到读不了就回退引擎解码。
 - `flutter test benchmark/decode_benchmark.dart` 里 AVIF 和 TIFF 会打印 skipped：

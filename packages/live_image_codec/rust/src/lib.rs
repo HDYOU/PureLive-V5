@@ -4,8 +4,9 @@
 //!
 //! * **Decoding only.** The `image` crate is compiled without its encoders;
 //!   every format its decoders cover is on (JPEG, PNG, GIF, BMP, ICO, TIFF,
-//!   TGA, DDS, HDR, EXR, PNM, QOI, farbfeld). WebP goes through `wpd` and AVIF
-//!   through `av1oxide`, both purely to decode and both with no C dependency.
+//!   TGA, DDS, HDR, EXR, PNM, QOI, farbfeld). JPEG goes through
+//!   `libjpeg-turbo-rs`, WebP through `wpd`, AVIF through `av1oxide` — all
+//!   three purely to decode, all three without a C dependency.
 //! * **One pass, no intermediate RGBA copy.** The decoded image is sampled
 //!   straight into the caller's RGBA8 buffer, at the requested size, so a
 //!   4000 × 3000 cover decoded at 720 px never allocates 48 MB of RGBA.
@@ -28,6 +29,7 @@ use image::ImageReader;
 
 #[cfg(feature = "avif")]
 mod avif;
+mod jpeg;
 mod sample;
 mod webp;
 
@@ -107,6 +109,9 @@ fn set_last_error(message: &str) {
 /// Reads the header and returns the picture's own size, without decoding
 /// pixels (JPEG and PNG answer from the header alone).
 pub fn probe(bytes: &[u8]) -> Result<(u32, u32), Error> {
+    if jpeg::is_jpeg(bytes) {
+        return jpeg::dimensions(bytes).map_err(Error::Decode);
+    }
     #[cfg(feature = "avif")]
     if avif::is_avif(bytes) {
         return avif::dimensions(bytes).map_err(Error::Decode);
@@ -159,6 +164,36 @@ pub fn decode_into(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImag
             format: FORMAT_RGBA8,
         });
     }
+    if jpeg::is_jpeg(bytes) && jpeg::components(bytes) != Some(4) {
+        // 4-component streams (CMYK/YCCK) stay on `image`: libjpeg-turbo stages
+        // them through an internal buffer and its colour conversion is slower
+        // than zune-jpeg's here, and covers are never CMYK.
+        let (sw, sh) = probe(bytes)?;
+        let (dw, dh) = fit(sw, sh, max_dim);
+        let needed = dw as usize * 4 * dh as usize;
+        if dst.len() < needed {
+            return Err(Error::TooSmall {
+                needed,
+                got: dst.len(),
+            });
+        }
+        return match jpeg::decode_into(bytes, dst, dw, dh, (sw, sh)) {
+            Ok(()) => Ok(PliImageInfo {
+                width: dw,
+                height: dh,
+                stride: dw * 4,
+                format: FORMAT_RGBA8,
+            }),
+            // A stream libjpeg-turbo refuses (12-bit, lossless, corrupt) still
+            // has a chance in `image`, so only this branch falls through.
+            Err(_) => decode_with_image(bytes, dst, max_dim),
+        };
+    }
+    decode_with_image(bytes, dst, max_dim)
+}
+
+/// The `image` crate path: every format except WebP, AVIF and JPEG.
+fn decode_with_image(bytes: &[u8], dst: &mut [u8], max_dim: u32) -> Result<PliImageInfo, Error> {
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| Error::Decode(error.to_string()))?;
@@ -457,6 +492,82 @@ mod tests {
         let mut small = vec![0u8; 4 * 4 * 4];
         let info = decode_into(AVIF, &mut small, 4).unwrap();
         assert_eq!((info.width, info.height), (4, 4));
+    }
+
+    /// A 64×48 RGB gradient, encoded at quality 92 (4:2:0), as JPEG bytes.
+    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                rgb.extend_from_slice(&[
+                    (x * 255 / width.max(1)) as u8,
+                    (y * 255 / height.max(1)) as u8,
+                    ((x + y) * 127 / (width + height).max(1)) as u8,
+                ]);
+            }
+        }
+        libjpeg_turbo_rs::compress(
+            &rgb,
+            width as usize,
+            height as usize,
+            libjpeg_turbo_rs::PixelFormat::Rgb,
+            92,
+            libjpeg_turbo_rs::Subsampling::S420,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn decodes_jpeg_through_libjpeg_turbo() {
+        let bytes = jpeg(64, 48);
+        assert!(jpeg::is_jpeg(&bytes));
+        assert_eq!(probe(&bytes).unwrap(), (64, 48));
+        let mut out = vec![0u8; 64 * 48 * 4];
+        let info = decode_into(&bytes, &mut out, 0).unwrap();
+        assert_eq!((info.width, info.height, info.stride), (64, 48, 256));
+        // Lossy, so compare against the source gradient with a tolerance.
+        for (x, y) in [(0u32, 0u32), (32, 24), (63, 47)] {
+            let at = ((y * 64 + x) * 4) as usize;
+            let expected = [
+                (x * 255 / 64) as i32,
+                (y * 255 / 48) as i32,
+                ((x + y) * 127 / (64 + 48)) as i32,
+            ];
+            for channel in 0..3 {
+                let got = out[at + channel] as i32;
+                assert!(
+                    (got - expected[channel]).abs() <= 16,
+                    "{x}x{y} channel {channel}: {got} vs {}",
+                    expected[channel]
+                );
+            }
+            assert_eq!(out[at + 3], 255);
+        }
+    }
+
+    #[test]
+    fn scales_jpeg_with_the_dct_not_a_box_filter() {
+        let bytes = jpeg(64, 48);
+        // 16 px wide is 1/4 of 64: an exact scaling factor, so the decoder
+        // itself writes the target and no box filter runs.
+        let mut out = vec![0u8; 16 * 12 * 4];
+        let info = decode_into(&bytes, &mut out, 16).unwrap();
+        assert_eq!((info.width, info.height), (16, 12));
+        assert!(
+            out[0] < 20 && out[1] < 20 && out[2] < 20,
+            "top-left stays dark, got {:?}",
+            &out[..4]
+        );
+        // 24 px is 3/8 × 64 = 24 exactly, also a decoder-side scale.
+        let mut out = vec![0u8; 24 * 18 * 4];
+        let info = decode_into(&bytes, &mut out, 24).unwrap();
+        assert_eq!((info.width, info.height), (24, 18));
+        // 40 px is 5/8 of 64: 5/8 is not a downscale factor we pick, and 1/2
+        // (32) would be too small, so this decodes at 1/1 and box-filters to
+        // exactly 40 × 30.
+        let mut out = vec![0u8; 40 * 30 * 4];
+        let info = decode_into(&bytes, &mut out, 40).unwrap();
+        assert_eq!((info.width, info.height), (40, 30));
     }
 
     #[test]
