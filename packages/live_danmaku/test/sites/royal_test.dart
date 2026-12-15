@@ -426,6 +426,38 @@ void main() {
     });
   });
 
+  group('emoticons of the users', () {
+    test('a code the built-in table lacks is asked for by name, and the line carries the picture', () {
+      const picture = '/smiley/07/55/neznost.gif';
+      const text = 'oh :neznost and :hi and 12:05';
+      final frame = RoyalDanmakuProtocol.decode(_chatPush(message: text));
+      // `:hi` is the site's own table; `12:05` is a clock, not a `:0`.
+      expect(frame.codes, {':neznost'});
+      expect(frame.messages.single.emotes.map((emote) => emote.code), [':hi']);
+
+      // The search matches on a prefix: `:neznost11` answers `:neznost` too.
+      final answer = jsonEncode([
+        {'sh': ':neznost11', 'ur': '/smiley/07/55/neznost11.gif'},
+        {'sh': ':neznost', 'ur': picture},
+      ]);
+      expect(RoyalDanmakuProtocol.emotePicture(':neznost', answer), 'https://i.bgicdn.com$picture');
+      expect(RoyalDanmakuProtocol.emotePicture(':neznost', '[]'), isNull);
+      expect(RoyalDanmakuProtocol.emoteUrl(':neznost').queryParameters, {'q': 'neznost', 'onlyGraphics': '1'});
+
+      final read = RoyalDanmakuProtocol.decode(
+        _chatPush(message: text),
+        resolved: {':neznost': 'https://i.bgicdn.com$picture'},
+      );
+      expect(read.codes, isEmpty);
+      expect([for (final emote in read.messages.single.emotes) '${emote.code} ${emote.url}'], [
+        ':hi https://i.bgicdn.com/images/chat/smiles/v3/hi.gif',
+        ':neznost https://i.bgicdn.com$picture',
+      ]);
+      // Read once more, the line keeps the picture even though the answer is old.
+      expect(read.messages.single.message, text);
+    });
+  });
+
   group('connection', () {
     test('timing: keep-alive 30 s, join timeout 12 s', () {
       final connection = RoyalDanmakuConnection(http: _Http([_roomData()]));
@@ -532,6 +564,41 @@ void main() {
       expect((join['args']! as List<Object?>).first, 'Na-izi');
       // The bootstrap still asks for the room as it was given.
       expect(http.requests.single.url.path, '/tools/amf.php');
+    });
+
+    test('a picture of a line is fetched before the line is shown', () async {
+      final http = _Http([
+        _roomData(),
+        jsonEncode([
+          {'sh': ':neznost', 'ur': '/smiley/07/55/neznost.gif'},
+        ]),
+      ]);
+      final connector = _Connector();
+      final connection = RoyalDanmakuConnection(http: http, connector: connector.call);
+      final events = _record(connection);
+      await connection.connect(_args);
+      final channel = connector.channels.single;
+      await channel.receive(
+        jsonEncode({'id': 1, 'result': {'status': 'public', 'clientId': 'c-1', 'trackList': <Object>[]}}),
+      );
+      await channel.receive(_chatPush(message: 'look :neznost'));
+      await _until(() => _messages(events).any((message) => message.message.contains('neznost')));
+      final line = _messages(events).last;
+      expect(line.message, 'look :neznost');
+      expect([for (final emote in line.emotes) '${emote.code} ${emote.url}'], [
+        ':neznost https://i.bgicdn.com/smiley/07/55/neznost.gif',
+      ]);
+      final ask = http.requests.last;
+      expect(ask.method, 'GET');
+      expect(ask.url.path, '/smile-autocompleter');
+      expect(ask.url.queryParameters['q'], 'neznost');
+      // Asked once, not again on the next line.
+      final asked = http.requests.length;
+      await channel.receive(_chatPush(id: '52', message: 'again :neznost'));
+      await _until(() => _messages(events).where((message) => message.message.contains('neznost')).length == 2);
+      expect(http.requests, hasLength(asked));
+      expect(_messages(events).last.emotes.single.url, endsWith('/smiley/07/55/neznost.gif'));
+      await connection.close();
     });
 
     test('a key refused three times ends without a socket', () async {

@@ -208,6 +208,43 @@ abstract final class RoyalApi {
   static String roomDataBody(String slug) =>
       ['method=getRoomData', 'args[]=${Uri.encodeQueryComponent(slug)}', 'args[]=1', 'args[]='].join('&');
 
+  /// The address that answers the picture of a chat code: the site's own
+  /// smile search, the one its chat panel calls for the codes its users
+  /// uploaded ("User Submitted GIFs": `:neznost`, `:open_dk`), which are in
+  /// no built-in table.
+  static Uri emoteUrl(String code) =>
+      Uri.parse('$cn/smile-autocompleter').replace(queryParameters: {'q': code.startsWith(':') ? code.substring(1) : code, 'onlyGraphics': '1'});
+
+  /// Headers of the smile search: an XHR of a desktop browser (the site
+  /// answers the panel's JSON only to one).
+  static Map<String, String> get emoteHeaders => {
+    'user-agent': userAgent,
+    'x-requested-with': 'XMLHttpRequest',
+    'accept': 'application/json, text/javascript, */*; q=0.01',
+  };
+
+  /// The host the pictures of the codes are served from (`/smiley/07/55/x.gif`).
+  static const String pictureHost = 'https://i.bgicdn.com';
+
+  /// The picture of [code] out of the smile search's answer: the entry whose
+  /// `sh` is exactly [code] — the search matches on a prefix, so `:open_dk`
+  /// answers `:open_dk11` — and its `ur` on [pictureHost]. Null when the
+  /// answer names no such code.
+  static String? emotePicture(String code, Object? body) {
+    final decoded = body is String ? (jsonDecode(body) as Object?) : body;
+    if (decoded is! List) return null;
+    for (final entry in decoded) {
+      if (entry is! Map) continue;
+      if (entry['sh'] != code) continue;
+      final path = entry['ur']?.toString().trim() ?? '';
+      if (path.isEmpty) continue;
+      final uri = Uri.tryParse(path);
+      if (uri == null) continue;
+      return uri.hasScheme ? uri.toString() : '$pictureHost${path.startsWith('/') ? '' : '/'}$path';
+    }
+    return null;
+  }
+
   /// The site's chat data of [slug]: its mini profile lists the tags the chat
   /// header shows (`Interests:`), which `getRoomData` leaves out.
   static Uri chatDataUrl(String slug) =>
