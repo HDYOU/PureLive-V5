@@ -96,6 +96,10 @@ final class RustImageProvider extends ImageProvider<RustImageProvider> {
   ImageStreamCompleter loadImage(RustImageProvider key, ImageDecoderCallback decode) => RustImageCompleter(
     _decode(key),
     scale: key.scale,
+    // The phase travels with the source, not with this provider: `==` includes
+    // the decode box, so a resized cell makes a new completer, and without the
+    // key an animated picture would start over every time the grid re-laid out.
+    phaseKey: key.cacheKey ?? key.url,
     informationCollector: () => <DiagnosticsNode>[DiagnosticsProperty<RustImageProvider>('Image provider', this)],
   );
 

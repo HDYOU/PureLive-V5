@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:live_image_codec/live_image_codec.dart';
 import 'package:live_ui/src/widgets/animation_clock.dart';
+import 'package:live_ui/src/widgets/animation_phase.dart';
 
 /// An [ImageStreamCompleter] that shows a picture the Rust decoder produced,
 /// and keeps showing it frame by frame when there is more than one.
@@ -29,6 +30,9 @@ import 'package:live_ui/src/widgets/animation_clock.dart';
 /// * nothing is uploaded while nothing is listening, and the prefetched frame
 ///   is dropped when the last listener leaves — a picture that scrolled away
 ///   should not hold a `ui.Image`;
+/// * the position is remembered by `phaseKey`, so a rebuild that swaps the
+///   completer (`ImageProvider` equality includes the decode box) resumes
+///   instead of restarting at frame 0.
 ///
 /// Turns decoded RGBA8 into a `ui.Image`: [RustImageDecoder.image] in
 /// production, a stub in tests that must not load the native library.
@@ -42,18 +46,31 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
   /// already) or a [DecodedAnimation], whose frames are uploaded one at a time
   /// as they are shown. [upload] overrides [RustImageDecoder.image], which is
   /// what tests use to keep the native library out of the way; [clock],
-  /// [clock] is likewise for tests and for the provider.
-  new(this._decoded, {required this.scale, this.informationCollector, RgbaUploader? upload, AnimationClock? clock})
-    : _upload = upload ?? RustImageDecoder.image,
-      _clock = clock ?? AnimationClock.instance {
+  /// [phases] and [phaseKey] are likewise for tests and for the provider.
+  new(
+    this._decoded, {
+    required this.scale,
+    this.phaseKey,
+    this.informationCollector,
+    RgbaUploader? upload,
+    AnimationClock? clock,
+    AnimationPhaseRegistry? phases,
+  }) : _upload = upload ?? RustImageDecoder.image,
+       _clock = clock ?? AnimationClock.instance,
+       _phases = phases ?? AnimationPhaseRegistry.instance {
     unawaited(_load());
   }
 
   /// Passed to [reportError], so a failure names the widget that wanted it.
   final InformationCollector? informationCollector;
 
+  /// Identity of the source, so a rebuilt completer resumes where this one
+  /// stopped; `null` keeps the position to this instance.
+  final String? phaseKey;
+
   final RgbaUploader _upload;
   final AnimationClock _clock;
+  final AnimationPhaseRegistry _phases;
 
   /// Scale of the picture, as [ImageInfo.scale].
   final double scale;
@@ -119,6 +136,11 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
       _frames = animation.frames;
       _width = animation.width;
       _height = animation.height;
+      final key = phaseKey;
+      if (key != null) {
+        final resume = _phases.resume(key);
+        if (resume != null) _index = resume % animation.frames.length;
+      }
       if (hasListeners) _clock.request(this);
     } on Object catch (error, stack) {
       if (_closed) return;
@@ -148,6 +170,7 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
       }
       setImage(ImageInfo(image: image, scale: scale));
       _published = true;
+      _rememberPhase();
       _armDelay(frames[wanted].delay);
       unawaited(_prefetch());
     } on Object catch (error, stack) {
@@ -233,11 +256,21 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
     return RgbaImage(pixels: frame.pixels, width: _width, height: _height);
   }
 
-  /// Stops the clock for a picture nobody is looking at.
+  void _rememberPhase() {
+    final key = phaseKey;
+    if (key == null || _frames == null) return;
+    _phases.remember(key, _index);
+  }
+
+  /// Stops the clock and gives back everything nobody is looking at.
   void _pause() {
     _deadline?.cancel();
     _deadline = null;
     _clock.cancel(this);
+    _ready?.dispose();
+    _ready = null;
+    _readyIndex = -1;
+    _rememberPhase();
   }
 
   @override

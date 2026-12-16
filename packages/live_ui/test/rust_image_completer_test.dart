@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:live_image_codec/live_image_codec.dart';
 import 'package:live_ui/live_ui.dart';
 import 'package:live_ui/src/widgets/animation_clock.dart';
+import 'package:live_ui/src/widgets/animation_phase.dart';
 
 /// One 2x2 frame of one colour.
 AnimationFrame _frame(int red, int green, int blue, int delayMs) => AnimationFrame(
@@ -67,7 +68,12 @@ void main() {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint());
     final image = await recorder.endRecording().toImage(2, 2);
-    final completer = RustImageCompleter(Future<Object>.value(image), scale: 2, clock: AnimationClock());
+    final completer = RustImageCompleter(
+      Future<Object>.value(image),
+      scale: 2,
+      clock: AnimationClock(),
+      phases: AnimationPhaseRegistry(),
+    );
 
     final seen = <ImageInfo>[];
     completer.addListener(ImageStreamListener((info, _) => seen.add(info)));
@@ -87,6 +93,7 @@ void main() {
       scale: 1,
       upload: uploads.call,
       clock: clock,
+      phases: AnimationPhaseRegistry(),
     );
 
     final seen = <ImageInfo>[];
@@ -117,6 +124,7 @@ void main() {
       scale: 1,
       upload: uploads.call,
       clock: clock,
+      phases: AnimationPhaseRegistry(),
     );
     await _settle(tester);
     // Nothing was listening while the decode resolved: nothing was uploaded,
@@ -142,6 +150,7 @@ void main() {
       scale: 1,
       upload: uploads.call,
       clock: clock,
+      phases: AnimationPhaseRegistry(),
     );
 
     final seen = <ImageInfo>[];
@@ -176,6 +185,7 @@ void main() {
         scale: 1,
         upload: uploads.call,
         clock: clock,
+        phases: AnimationPhaseRegistry(),
       );
       completers.add(completer);
       final listener = ImageStreamListener((info, _) => seen.add(i));
@@ -191,5 +201,58 @@ void main() {
     for (var i = 0; i < completers.length; i++) {
       completers[i].removeListener(listeners[i]);
     }
+  });
+
+  testWidgets('a rebuilt completer resumes the animation where it stopped', (tester) async {
+    final clock = AnimationClock();
+    final phases = AnimationPhaseRegistry();
+    final firstUploads = _Uploads(clock);
+    final first = RustImageCompleter(
+      Future<Object>.value(DecodedAnimation(_blink())),
+      scale: 1,
+      phaseKey: 'https://cdn.test/emote.gif',
+      upload: firstUploads.call,
+      clock: clock,
+      phases: phases,
+    );
+
+    final before = <ImageInfo>[];
+    final listenerA = ImageStreamListener((info, _) => before.add(info));
+    first.addListener(listenerA);
+    await _settle(tester);
+    await tester.pump(const Duration(milliseconds: 40));
+    await _settle(tester);
+    expect(before, hasLength(2), reason: 'frame 1 is on screen');
+
+    // The grid re-laid out: the provider (and so the completer) is replaced.
+    first.removeListener(listenerA);
+
+    final secondUploads = _Uploads(clock);
+    final second = RustImageCompleter(
+      Future<Object>.value(DecodedAnimation(_blink())),
+      scale: 1.5,
+      phaseKey: 'https://cdn.test/emote.gif',
+      upload: secondUploads.call,
+      clock: clock,
+      phases: phases,
+    );
+    final after = <ImageInfo>[];
+    final listenerB = ImageStreamListener((info, _) => after.add(info));
+    second.addListener(listenerB);
+    await _settle(tester);
+
+    expect(after, hasLength(1));
+    expect(secondUploads.colours.first, [
+      0,
+      0,
+      255,
+      255,
+    ], reason: 'the new completer starts at the frame the old one was showing');
+    second.removeListener(listenerB);
+  });
+
+  testWidgets('a stale phase restarts from the first frame', (tester) async {
+    final phases = AnimationPhaseRegistry(freshness: Duration.zero)..remember('https://cdn.test/emote.gif', 1);
+    expect(phases.resume('https://cdn.test/emote.gif'), isNull);
   });
 }
