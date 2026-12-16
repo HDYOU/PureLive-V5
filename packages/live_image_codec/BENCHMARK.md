@@ -118,6 +118,24 @@ GIF、APNG 与动画 WebP 交给 Rust 逐帧解，一帧不丢：
   真需要时 `wpd` 的 `info().loop_count` 和 `image` 的 `AnimationDecoder::loop_count`
   都已经在手边。
 
+### 播放节奏
+
+解码只发生一次，播放才是每一帧都要付钱的地方，所以 `live_ui` 侧做了四件事
+（参考了 power_image 在 Android 上的 `MultiFrameRenderCoordinator`）：
+
+- **一个时钟**：`AnimationClock` 用一次 VSync 回调分发所有到期的图，同时最多
+  `maxUploads = 4` 个上传在飞，其余按到达顺序排队等下一个 VSync。之前每个
+  completer 一个 `Timer`，一屏 20 个动图就是 20 个上传同时抢引擎的上传线程。
+- **提前一帧**：当前帧在屏上时就把下一帧传好，截止时间只负责 `setImage`；上传
+  因此不再加进帧间隔里（截止时间撞上未完成的上传时直接等它，不重复传）。
+- **相位不跟 widget 走**：`AnimationPhaseRegistry` 按 `cacheKey ?? url` 记住帧号，
+  重建 completer（`ImageProvider` 的等值含解码框，改列宽就会重建）时接着播，
+  10 秒内有效、最多 64 条。
+- **看不见就不占**：最后一个监听者离开时停表并释放预取帧的 `ui.Image`；帧数据
+  留在 Dart 堆里（上限 64 MiB），回来重传一帧即可。
+
+帧的时间戳仍来自容器：90 ms 的 GIF 帧不是整数个 VSync，硬对齐会漂移。
+
 同一进程实测（2 核，`pli_bench`）：
 
 | 文件 | 帧数 | 压缩体积 | 720 px 框内总耗时 | 每帧 |
