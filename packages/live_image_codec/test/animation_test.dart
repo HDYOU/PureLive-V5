@@ -139,4 +139,80 @@ void main() {
       expect(animation.frames[1].pixels.sublist(0, 4), [0, 0, 255, 255]);
     });
   });
+
+  group('RustAnimationHandle', () {
+    test('lends frames out by index and can be re-read', () {
+      final handle = RustAnimationHandle.open(webp());
+      expect(handle, isNotNull);
+      addTearDown(handle!.close);
+      expect((handle.frameCount, handle.width, handle.height), (2, 4, 4));
+      expect(handle.stride, 16);
+      expect(handle.frameBytes, 64);
+      expect(handle.isAnimated, isTrue);
+      expect(handle.delay(0), const Duration(milliseconds: 40));
+
+      // Frame 1 first: a handle is random access, not a stream.
+      final reused = Uint8List(handle.frameBytes);
+      handle.frameInto(1, reused);
+      expect(reused.sublist(0, 4), [0, 0, 255, 128]);
+      handle.frameInto(0, reused);
+      expect(reused.sublist(0, 4), [255, 0, 0, 255]);
+
+      expect(() => handle.delay(2), throwsStateError);
+      expect(
+        () => handle.frameInto(2, reused),
+        throwsA(isA<ImageCodecException>()),
+      );
+    });
+
+    test('a short destination is refused, not overrun', () {
+      final handle = RustAnimationHandle.open(gif())!;
+      addTearDown(handle.close);
+      expect(
+        () => handle.frameInto(0, Uint8List(4)),
+        throwsA(isA<ArgumentError>()),
+      );
+    });
+
+    test('a still picture is refused', () async {
+      expect(RustAnimationHandle.open(await stillPng()), isNull);
+      expect(RustAnimationHandle.open(stillWebp()), isNull);
+    });
+
+    test('a handle opened on a worker is usable here', () async {
+      DecodeWorkers.workers = 1;
+      addTearDown(DecodeWorkers.shutdown);
+      final handle = await RustAnimationHandle.openAsync(apng());
+      expect(handle, isNotNull);
+      addTearDown(handle!.close);
+      expect(handle.frameCount, 2);
+      expect((handle.width, handle.height), (4, 4));
+      // The frames live in the library's heap, which the worker and this
+      // isolate share: reading one here must see the APNG's own pixels.
+      expect(handle.frame(0).sublist(0, 4), [0, 255, 0, 255]);
+    });
+
+    test('decodeAnyHandleAsync keeps a GIF behind a handle and a still as '
+        'pixels', () async {
+      final gifBytes = gif();
+      final animated = await RustImageDecoder.decodeAnyHandleAsync(gifBytes);
+      expect(animated, isA<RustAnimationHandle>());
+      final handle = animated as RustAnimationHandle;
+      addTearDown(handle.close);
+      expect(handle.frameCount, 2);
+      expect(handle.frame(1).sublist(0, 4), [0, 0, 255, 255]);
+
+      final still = await RustImageDecoder.decodeAnyHandleAsync(
+        await stillPng(),
+      );
+      expect(still, isA<RgbaImage>());
+      expect((still as RgbaImage).width, 4);
+    });
+
+    test('closing twice is a no-op', () {
+      final handle = RustAnimationHandle.open(gif())!;
+      handle.close();
+      handle.close();
+    });
+  });
 }

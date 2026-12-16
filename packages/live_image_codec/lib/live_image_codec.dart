@@ -9,6 +9,8 @@
 /// described in `BENCHMARK.md` and `rust/src/lib.rs`.
 library;
 
+export 'src/animation_handle.dart'
+    show OpenedAnimation, RustAnimationHandle, openAnimationRaw;
 export 'src/bindings.dart' show PliImageInfo, PliNative;
 export 'src/decoder.dart'
     show

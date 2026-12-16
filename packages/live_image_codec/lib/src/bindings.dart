@@ -51,6 +51,29 @@ final class PliAnimation extends Struct {
   external int stride;
 }
 
+/// Geometry of an animation held open by `pli_anim_open`, mirroring the Rust
+/// `PliAnimInfo`.
+final class PliAnimInfo extends Struct {
+  /// Creates the struct (FFI allocates it).
+  external factory PliAnimInfo();
+
+  /// Number of frames.
+  @Uint32()
+  external int frames;
+
+  /// Width of one frame in pixels.
+  @Uint32()
+  external int width;
+
+  /// Height of one frame in pixels.
+  @Uint32()
+  external int height;
+
+  /// Bytes per row of one frame.
+  @Uint32()
+  external int stride;
+}
+
 /// `int pli_probe(const uint8_t*, size_t, PliImageInfo*)`.
 typedef ProbeNative = Int32 Function(
   Pointer<Uint8>,
@@ -152,6 +175,43 @@ external Pointer<PliAnimation> _animDecode(
 )
 external void _animFree(Pointer<PliAnimation> animation);
 
+@Native<Uint64 Function(Pointer<Uint8>, IntPtr, Uint32, Uint32)>(
+  symbol: 'pli_anim_open',
+  assetId: _assetId,
+)
+external int _animOpen(
+  Pointer<Uint8> data,
+  int length,
+  int maxWidth,
+  int maxHeight,
+);
+
+@Native<Int32 Function(Uint64, Pointer<PliAnimInfo>)>(
+  symbol: 'pli_anim_info',
+  assetId: _assetId,
+)
+external int _animInfo(int handle, Pointer<PliAnimInfo> out);
+
+@Native<Int32 Function(Uint64, Uint32)>(
+  symbol: 'pli_anim_delay_ms',
+  assetId: _assetId,
+)
+external int _animDelayMs(int handle, int index);
+
+@Native<Int32 Function(Uint64, Uint32, Pointer<Uint8>, IntPtr)>(
+  symbol: 'pli_anim_frame_into',
+  assetId: _assetId,
+)
+external int _animFrameInto(
+  int handle,
+  int index,
+  Pointer<Uint8> destination,
+  int capacity,
+);
+
+@Native<Void Function(Uint64)>(symbol: 'pli_anim_close', assetId: _assetId)
+external void _animClose(int handle);
+
 @Native<Pointer<Char> Function()>(symbol: 'pli_last_error', assetId: _assetId)
 external Pointer<Char> _lastError();
 
@@ -192,6 +252,46 @@ typedef AnimFreeNative = Void Function(Pointer<PliAnimation>);
 /// The Dart view of [AnimFreeNative].
 typedef AnimFreeDart = void Function(Pointer<PliAnimation>);
 
+/// `uint64_t pli_anim_open(const uint8_t*, size_t, uint32_t, uint32_t)`.
+typedef AnimOpenNative = Uint64 Function(
+  Pointer<Uint8>,
+  IntPtr,
+  Uint32,
+  Uint32,
+);
+
+/// The Dart view of [AnimOpenNative].
+typedef AnimOpenDart = int Function(Pointer<Uint8>, int, int, int);
+
+/// `int pli_anim_info(uint64_t, PliAnimInfo*)`.
+typedef AnimInfoNative = Int32 Function(Uint64, Pointer<PliAnimInfo>);
+
+/// The Dart view of [AnimInfoNative].
+typedef AnimInfoDart = int Function(int, Pointer<PliAnimInfo>);
+
+/// `int pli_anim_delay_ms(uint64_t, uint32_t)`.
+typedef AnimDelayMsNative = Int32 Function(Uint64, Uint32);
+
+/// The Dart view of [AnimDelayMsNative].
+typedef AnimDelayMsDart = int Function(int, int);
+
+/// `int pli_anim_frame_into(uint64_t, uint32_t, uint8_t*, size_t)`.
+typedef AnimFrameIntoNative = Int32 Function(
+  Uint64,
+  Uint32,
+  Pointer<Uint8>,
+  IntPtr,
+);
+
+/// The Dart view of [AnimFrameIntoNative].
+typedef AnimFrameIntoDart = int Function(int, int, Pointer<Uint8>, int);
+
+/// `void pli_anim_close(uint64_t)`.
+typedef AnimCloseNative = Void Function(Uint64);
+
+/// The Dart view of [AnimCloseNative].
+typedef AnimCloseDart = void Function(int);
+
 /// Binds the symbols of an opened library.
 PliNative _bind(DynamicLibrary library) => PliNative._(
   library: library,
@@ -219,6 +319,21 @@ PliNative _bind(DynamicLibrary library) => PliNative._(
   animFree: library.lookupFunction<AnimFreeNative, AnimFreeDart>(
     'pli_anim_free',
   ),
+  animOpen: library.lookupFunction<AnimOpenNative, AnimOpenDart>(
+    'pli_anim_open',
+  ),
+  animInfo: library.lookupFunction<AnimInfoNative, AnimInfoDart>(
+    'pli_anim_info',
+  ),
+  animDelayMs: library.lookupFunction<AnimDelayMsNative, AnimDelayMsDart>(
+    'pli_anim_delay_ms',
+  ),
+  animFrameInto: library.lookupFunction<AnimFrameIntoNative, AnimFrameIntoDart>(
+    'pli_anim_frame_into',
+  ),
+  animClose: library.lookupFunction<AnimCloseNative, AnimCloseDart>(
+    'pli_anim_close',
+  ),
 );
 
 /// The C entry points of `live_image_codec`.
@@ -242,7 +357,12 @@ final class PliNative {
       setThreads = _setThreads,
       animIsAnimated = _animIsAnimated,
       animDecode = _animDecode,
-      animFree = _animFree;
+      animFree = _animFree,
+      animOpen = _animOpen,
+      animInfo = _animInfo,
+      animDelayMs = _animDelayMs,
+      animFrameInto = _animFrameInto,
+      animClose = _animClose;
 
   /// Binds an explicitly opened library.
   factory PliNative.open(DynamicLibrary opened) => _bind(opened);
@@ -258,6 +378,11 @@ final class PliNative {
     required this.animIsAnimated,
     required this.animDecode,
     required this.animFree,
+    required this.animOpen,
+    required this.animInfo,
+    required this.animDelayMs,
+    required this.animFrameInto,
+    required this.animClose,
   });
 
   /// The opened library, or `null` when bound through Native Assets.
@@ -289,4 +414,19 @@ final class PliNative {
 
   /// Frees a [PliAnimation].
   final AnimFreeDart animFree;
+
+  /// Decodes every frame of an animation and keeps it behind a handle.
+  final AnimOpenDart animOpen;
+
+  /// Geometry of an open animation.
+  final AnimInfoDart animInfo;
+
+  /// Delay that follows the frame at an index.
+  final AnimDelayMsDart animDelayMs;
+
+  /// Copies one frame of an open animation into a buffer.
+  final AnimFrameIntoDart animFrameInto;
+
+  /// Drops an open animation.
+  final AnimCloseDart animClose;
 }

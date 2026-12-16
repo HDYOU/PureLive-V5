@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -249,6 +250,66 @@ void main() {
       255,
     ], reason: 'the new completer starts at the frame the old one was showing');
     second.removeListener(listenerB);
+  });
+
+  testWidgets('a handle keeps the frames out of Dart and drives the same '
+      'clock', (tester) async {
+    if (!RustImageDecoder.load(path: '../live_image_codec/native/linux-x64/liblive_image_codec.so')) {
+      markTestSkipped('native library not built: ${RustImageDecoder.loadError}');
+      return;
+    }
+    final bytes = File('../live_image_codec/rust/testdata/anim_4x4.gif').readAsBytesSync();
+    final handle = RustAnimationHandle.open(bytes)!;
+    addTearDown(handle.close);
+
+    final clock = AnimationClock();
+    final uploads = _Uploads(clock);
+    final completer = RustImageCompleter(
+      Future<Object>.value(handle),
+      scale: 1,
+      upload: uploads.call,
+      clock: clock,
+      phases: AnimationPhaseRegistry(),
+    );
+    final listener = ImageStreamListener((_, _) {});
+    completer.addListener(listener);
+    await _settle(tester);
+    expect(uploads.colours.first, [255, 0, 0, 255], reason: 'frame 0');
+    // 40 ms later the handle is asked for frame 1 only, not for the sequence.
+    await tester.pump(const Duration(milliseconds: 40));
+    await _settle(tester);
+    expect(uploads.colours.map((colour) => colour.join(',')), contains('0,0,255,255'));
+    expect(uploads.total, lessThanOrEqualTo(3), reason: 'one frame at a time');
+    completer.removeListener(listener);
+  });
+
+  testWidgets('disposing a completer closes its handle', (tester) async {
+    if (!RustImageDecoder.load(path: '../live_image_codec/native/linux-x64/liblive_image_codec.so')) {
+      markTestSkipped('native library not built: ${RustImageDecoder.loadError}');
+      return;
+    }
+    final bytes = File('../live_image_codec/rust/testdata/anim_4x4.gif').readAsBytesSync();
+    final handle = RustAnimationHandle.open(bytes)!;
+    var closedWhileOpen = 0;
+    final clock = AnimationClock();
+    final completer = RustImageCompleter(
+      Future<Object>.value(handle),
+      scale: 1,
+      upload: _stubUpload,
+      clock: clock,
+      phases: AnimationPhaseRegistry(),
+    );
+    final listener = ImageStreamListener((_, _) {});
+    completer.addListener(listener);
+    await _settle(tester);
+    closedWhileOpen = handle.frameCount;
+    expect(closedWhileOpen, 2);
+    // Disposal goes through ImageStreamCompleter's own lifecycle; calling it
+    // twice must not close the handle twice either.
+    completer.onDisposed();
+    completer.onDisposed();
+    // Reading a closed handle throws instead of touching freed memory.
+    expect(() => handle.frame(0), throwsA(isA<ImageCodecException>()));
   });
 
   testWidgets('a stale phase restarts from the first frame', (tester) async {

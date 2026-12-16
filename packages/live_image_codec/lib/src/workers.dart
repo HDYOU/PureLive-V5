@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:live_image_codec/src/animation_handle.dart';
 import 'package:live_image_codec/src/decoder.dart';
 
 /// Runs [RustImageDecoder] off the isolate that calls it.
@@ -25,6 +26,8 @@ abstract final class DecodeWorkers {
   static const int _kindStill = 0;
   static const int _kindAnimation = 1;
   static const int _kindAuto = 2;
+  static const int _kindOpen = 3;
+  static const int _kindAutoOpen = 4;
   static const int _kindConfigure = -1;
 
   /// One worker by default: a single decode already uses every core through
@@ -42,6 +45,10 @@ abstract final class DecodeWorkers {
   static final List<_Slot> _slots = <_Slot>[];
   static final Map<int, Completer<Object>> _pending =
       <int, Completer<Object>>{};
+
+  /// Kind of each pending job, so a reply can be turned into the right type
+  /// when two kinds share a payload shape (an open handle).
+  static final Map<int, int> _pendingKind = <int, int>{};
   static int _nextId = 1;
   static Future<void>? _growing;
 
@@ -78,6 +85,7 @@ abstract final class DecodeWorkers {
     final id = _nextId++;
     final completer = Completer<Object>();
     _pending[id] = completer;
+    _pendingKind[id] = _kindStill;
     slot.inFlight++;
     slot.port.send(<Object?>[
       id,
@@ -92,6 +100,7 @@ abstract final class DecodeWorkers {
       return await completer.future as RgbaImage;
     } finally {
       _pending.remove(id);
+      _pendingKind.remove(id);
       slot.inFlight--;
     }
   }
@@ -114,6 +123,7 @@ abstract final class DecodeWorkers {
     final id = _nextId++;
     final completer = Completer<Object>();
     _pending[id] = completer;
+    _pendingKind[id] = _kindAnimation;
     slot.inFlight++;
     slot.port.send(<Object?>[
       id,
@@ -127,6 +137,7 @@ abstract final class DecodeWorkers {
       return await completer.future as RustAnimation;
     } finally {
       _pending.remove(id);
+      _pendingKind.remove(id);
       slot.inFlight--;
     }
   }
@@ -159,6 +170,7 @@ abstract final class DecodeWorkers {
     final id = _nextId++;
     final completer = Completer<Object>();
     _pending[id] = completer;
+    _pendingKind[id] = _kindAuto;
     slot.inFlight++;
     slot.port.send(<Object?>[
       id,
@@ -173,6 +185,108 @@ abstract final class DecodeWorkers {
       return await completer.future;
     } finally {
       _pending.remove(id);
+      _pendingKind.remove(id);
+      slot.inFlight--;
+    }
+  }
+
+  /// Decodes every frame of an animation on a worker and leaves them there,
+  /// behind a handle.
+  ///
+  /// The frames stay in the native library's heap, which the whole process
+  /// shares, so the handle is valid on the calling isolate. Returns `null` when
+  /// the bytes are not an animation, or when the decoder already holds its
+  /// ceiling of animation bytes.
+  static Future<OpenedAnimation?> openAnimation(
+    Uint8List bytes, {
+    int? maxWidth,
+    int? maxHeight,
+  }) async {
+    final slot = await _pick();
+    // No worker: the caller opens inline, so the handle it gets back is the
+    // one it will close.
+    if (slot == null) return null;
+    final id = _nextId++;
+    final completer = Completer<Object>();
+    _pending[id] = completer;
+    _pendingKind[id] = _kindOpen;
+    slot.inFlight++;
+    slot.port.send(<Object?>[
+      id,
+      _kindOpen,
+      TransferableTypedData.fromList(<Uint8List>[bytes]),
+      maxWidth,
+      maxHeight,
+      slot.replyPort,
+    ]);
+    try {
+      return await completer.future as OpenedAnimation?;
+    } finally {
+      _pending.remove(id);
+      _pendingKind.remove(id);
+      slot.inFlight--;
+    }
+  }
+
+  /// Decides what [bytes] are in one job and leaves an animation behind a
+  /// handle instead of copying its frames here.
+  ///
+  /// Returns a [RustAnimationHandle] or an [RgbaImage]; the caller uploads
+  /// either. This is what an image widget wants: the frames stay in the
+  /// library's heap, the widget asks for one at a time, and nothing per frame
+  /// reaches the Dart heap or `ImageCache`'s books.
+  static Future<Object> decodeAnyToHandle(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) async {
+    final slot = await _pick();
+    if (slot == null) {
+      final handle = RustAnimationHandle.open(
+        bytes,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      );
+      if (handle != null) return handle;
+      // An animation the handle refused (the decoder's held-bytes ceiling is
+      // reached) still animates: it just costs Dart-heap frames this once.
+      if (RustImageDecoder.isAnimation(bytes)) {
+        return DecodedAnimation(
+          RustImageDecoder.decodeAnimation(
+            bytes,
+            maxWidth: maxWidth,
+            maxHeight: maxHeight,
+          ),
+        );
+      }
+      return RustImageDecoder.decodeRgba(
+        bytes,
+        maxDimension: maxDimension,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      );
+    }
+    final id = _nextId++;
+    final completer = Completer<Object>();
+    _pending[id] = completer;
+    _pendingKind[id] = _kindAutoOpen;
+    slot.inFlight++;
+    slot.port.send(<Object?>[
+      id,
+      _kindAutoOpen,
+      TransferableTypedData.fromList(<Uint8List>[bytes]),
+      maxDimension,
+      maxWidth,
+      maxHeight,
+      slot.replyPort,
+    ]);
+    try {
+      final result = await completer.future;
+      return result is RustAnimation ? DecodedAnimation(result) : result;
+    } finally {
+      _pending.remove(id);
+      _pendingKind.remove(id);
       slot.inFlight--;
     }
   }
@@ -198,6 +312,7 @@ abstract final class DecodeWorkers {
     }
     final pending = List<Completer<Object>>.of(_pending.values);
     _pending.clear();
+    _pendingKind.clear();
     for (final completer in pending) {
       if (!completer.isCompleted) {
         completer.completeError(StateError('decode workers were shut down'));
@@ -281,6 +396,99 @@ abstract final class DecodeWorkers {
         if (count > 0) RustImageDecoder.configure(threads: count);
         return;
       }
+      if (kind == _kindAutoOpen) {
+        final reply = job[6] as SendPort;
+        try {
+          final data = (job[2] as TransferableTypedData).materialize();
+          final bytes = data.asUint8List();
+          final opened = openAnimationRaw(
+            bytes,
+            maxWidth: job[4] as int?,
+            maxHeight: job[5] as int?,
+          );
+          if (opened != null) {
+            reply.send(<Object?>[
+              id,
+              _kindOpen,
+              opened.handle,
+              opened.frames,
+              opened.width,
+              opened.height,
+            ]);
+            return;
+          }
+          if (RustImageDecoder.isAnimation(bytes)) {
+            // The handle was refused (the decoder holds its ceiling of
+            // animation bytes), so fall back to a whole sequence.
+            final animation = RustImageDecoder.decodeAnimation(
+              bytes,
+              maxWidth: job[4] as int?,
+              maxHeight: job[5] as int?,
+            );
+            reply.send(<Object?>[
+              id,
+              _kindAnimation,
+              animation.width,
+              animation.height,
+              <TransferableTypedData>[
+                for (final frame in animation.frames)
+                  TransferableTypedData.fromList(<Uint8List>[frame.pixels]),
+              ],
+              <int>[
+                for (final frame in animation.frames)
+                  frame.delay.inMilliseconds,
+              ],
+            ]);
+            return;
+          }
+          final decoded = decodeToNative(
+            bytes,
+            maxDimension: job[3] as int?,
+            maxWidth: job[4] as int?,
+            maxHeight: job[5] as int?,
+          );
+          try {
+            reply.send(<Object?>[
+              id,
+              _kindStill,
+              decoded.width,
+              decoded.height,
+              TransferableTypedData.fromList(<Uint8List>[decoded.pixels]),
+            ]);
+          } finally {
+            decoded.dispose();
+          }
+        } on Object catch (error) {
+          reply.send(<Object?>[id, _kindOpen, error]);
+        }
+        return;
+      }
+      if (kind == _kindOpen) {
+        final reply = job[5] as SendPort;
+        try {
+          final data = (job[2] as TransferableTypedData).materialize();
+          final opened = openAnimationRaw(
+            data.asUint8List(),
+            maxWidth: job[3] as int?,
+            maxHeight: job[4] as int?,
+          );
+          if (opened == null) {
+            reply.send(<Object?>[id, _kindOpen, null]);
+          } else {
+            reply.send(<Object?>[
+              id,
+              _kindOpen,
+              opened.handle,
+              opened.frames,
+              opened.width,
+              opened.height,
+            ]);
+          }
+        } on Object catch (error) {
+          reply.send(<Object?>[id, _kindOpen, error]);
+        }
+        return;
+      }
       if (kind == _kindAnimation || kind == _kindAuto) {
         // An auto job carries one more field (the still size), so its reply
         // port sits one slot further along.
@@ -362,6 +570,29 @@ abstract final class DecodeWorkers {
   static void _onReply(List<Object?> reply) {
     final completer = _pending[reply[0] as int];
     if (completer == null || completer.isCompleted) return;
+    if (reply[1] as int == _kindOpen) {
+      final payload = reply[2];
+      if (payload is! int) {
+        completer.completeError(
+          payload is Object
+              ? ImageCodecException('$payload')
+              : const ImageCodecException('open failed'),
+        );
+        return;
+      }
+      final opened = OpenedAnimation(
+        handle: payload,
+        frames: reply[3] as int,
+        width: reply[4] as int,
+        height: reply[5] as int,
+      );
+      completer.complete(
+        _pendingKind[reply[0] as int] == _kindAutoOpen
+            ? opened.toHandle()
+            : opened,
+      );
+      return;
+    }
     if (reply[1] as int == _kindAnimation) {
       final payload = reply[4];
       if (payload is! List<Object?>) {

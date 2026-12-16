@@ -104,14 +104,22 @@ final class RustImageProvider extends ImageProvider<RustImageProvider> {
   );
 
   /// The picture, still or animated — the bytes decide, in one background job
-  /// (`RustImageDecoder.decodeAnyAsync`), so a `.gif` that turns out to be a
-  /// still costs no more than a `.png` that turns out to be one.
+  /// (`RustImageDecoder.decodeAnyHandleAsync`), so a `.gif` that turns out to be
+  /// a still costs no more than a `.png` that turns out to be one.
+  ///
+  /// An animation comes back as a handle: its frames stay in Rust and the
+  /// completer reads one at a time, which keeps a wall of emoji out of the Dart
+  /// heap and out of `ImageCache`'s misleading byte count.
   Future<Object> _decode(RustImageProvider key) async {
     final bytes = await _read(key);
     try {
-      final decoded = await RustImageDecoder.decodeAnyAsync(bytes, maxWidth: key.maxWidth, maxHeight: key.maxHeight);
-      if (decoded is DecodedAnimation) return decoded;
-      return await RustImageDecoder.image((decoded as DecodedStill).image);
+      final decoded = await RustImageDecoder.decodeAnyHandleAsync(
+        bytes,
+        maxWidth: key.maxWidth,
+        maxHeight: key.maxHeight,
+      );
+      if (decoded is RustAnimationHandle) return decoded;
+      return await RustImageDecoder.image(decoded as RgbaImage);
     } on ImageCodecException {
       // A format this build does not read: let the engine try, as before.
       return await RustImageDecoder.decodeWithFlutter(bytes, targetWidth: key.maxWidth, targetHeight: key.maxHeight);

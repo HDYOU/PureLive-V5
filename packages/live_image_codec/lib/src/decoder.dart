@@ -174,6 +174,13 @@ abstract final class RustImageDecoder {
   static int _pooledSourceLength = 0;
   static String? _libraryPath;
 
+  /// The bound library, for the entry points that build on it
+  /// ([RustAnimationHandle]).
+  static PliNative? get native {
+    load();
+    return _native;
+  }
+
   /// The worker count of the Rust pool once loaded, else `null`.
   static int? get threads => _native?.threads();
 
@@ -462,6 +469,24 @@ abstract final class RustImageDecoder {
         ? DecodedAnimation(decoded)
         : DecodedStill(decoded as RgbaImage);
   }
+
+  /// [decodeAny] where an animation comes back as a [RustAnimationHandle].
+  ///
+  /// Use this on the UI isolate: the frames never enter the Dart heap, the
+  /// picture is read one frame at a time through the handle, and
+  /// `ImageCache`'s byte budget is not misled by frames it cannot see. A still
+  /// picture comes back as an [RgbaImage], ready to upload.
+  static Future<Object> decodeAnyHandleAsync(
+    Uint8List bytes, {
+    int? maxDimension,
+    int? maxWidth,
+    int? maxHeight,
+  }) => DecodeWorkers.decodeAnyToHandle(
+    bytes,
+    maxDimension: maxDimension,
+    maxWidth: maxWidth,
+    maxHeight: maxHeight,
+  );
 
   /// [decodeAnimation] on a background isolate; nothing but the engine upload
   /// then touches the calling isolate.

@@ -34,6 +34,15 @@ import 'package:live_ui/src/widgets/animation_phase.dart';
 ///   completer (`ImageProvider` equality includes the decode box) resumes
 ///   instead of restarting at frame 0.
 ///
+/// Frames are read from wherever the decoder left them: a
+/// [RustAnimationHandle] keeps them in Rust and is asked for one frame at a
+/// time ([_HandleSource]), a [DecodedAnimation] brings them along on the Dart
+/// heap ([_HeapSource]). The handle is what `ImageCache` cannot account for
+/// — it charges the first `ui.Image` and never learns about the frames behind
+/// it — so production goes through
+/// [RustImageDecoder.decodeAnyHandleAsync] and a grid of emoji costs the
+/// decoder's own ceiling instead of an unbounded heap.
+///
 /// Turns decoded RGBA8 into a `ui.Image`: [RustImageDecoder.image] in
 /// production, a stub in tests that must not load the native library.
 typedef RgbaUploader = Future<ui.Image> Function(RgbaImage pixels);
@@ -78,10 +87,7 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
   final Future<Object> _decoded;
 
   /// Frames of an animation, `null` while it is a still picture.
-  List<AnimationFrame>? _frames;
-
-  int _width = 0;
-  int _height = 0;
+  _AnimationSource? _frames;
 
   /// Index of the frame currently displayed.
   int _index = 0;
@@ -119,13 +125,16 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
         setImage(ImageInfo(image: decoded, scale: scale));
         return;
       }
-      final animation = (decoded as DecodedAnimation).animation;
-      if (!animation.isAnimated) {
+      final source = switch (decoded) {
+        DecodedAnimation(:final animation) => _HeapSource(animation),
+        RustAnimationHandle() => _HandleSource(decoded),
+        _ => throw StateError('not an animation: $decoded'),
+      };
+      if (!source.isAnimated) {
         // A one-frame GIF: upload it like a still rather than arming a timer
         // that would only ever show the same pixels again.
-        final image = await _upload(
-          RgbaImage(pixels: animation.frames.first.pixels, width: animation.width, height: animation.height),
-        );
+        final image = await _upload(source.rgbaAt(0));
+        source.dispose();
         if (_closed) {
           image.dispose();
           return;
@@ -133,13 +142,11 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
         setImage(ImageInfo(image: image, scale: scale));
         return;
       }
-      _frames = animation.frames;
-      _width = animation.width;
-      _height = animation.height;
+      _frames = source;
       final key = phaseKey;
       if (key != null) {
         final resume = _phases.resume(key);
-        if (resume != null) _index = resume % animation.frames.length;
+        if (resume != null) _index = resume % source.frameCount;
       }
       if (hasListeners) _clock.request(this);
     } on Object catch (error, stack) {
@@ -171,7 +178,7 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
       setImage(ImageInfo(image: image, scale: scale));
       _published = true;
       _rememberPhase();
-      _armDelay(frames[wanted].delay);
+      _armDelay(frames.delay(wanted));
       unawaited(_prefetch());
     } on Object catch (error, stack) {
       if (_closed) return;
@@ -210,7 +217,7 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
     final frames = _frames;
     if (_closed || frames == null || _ready != null || _prefetching != null) return;
     if (!hasListeners || !_clock.hasUploadSlot) return;
-    final next = (_index + 1) % frames.length;
+    final next = (_index + 1) % frames.frameCount;
     _clock.beginUpload();
     final upload = _upload(_pixelsOf(next));
     _prefetching = upload;
@@ -246,15 +253,12 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
       _deadline = null;
       final frames = _frames;
       if (_closed || frames == null || !hasListeners) return;
-      _index = (_index + 1) % frames.length;
+      _index = (_index + 1) % frames.frameCount;
       _clock.request(this);
     });
   }
 
-  RgbaImage _pixelsOf(int index) {
-    final frame = _frames![index];
-    return RgbaImage(pixels: frame.pixels, width: _width, height: _height);
-  }
+  RgbaImage _pixelsOf(int index) => _frames!.rgbaAt(index);
 
   void _rememberPhase() {
     final key = phaseKey;
@@ -281,7 +285,7 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
     if (_published) {
       // Back in view: the new listener already got the frame we last
       // published, so only the clock has to start again.
-      _armDelay(frames[_index].delay);
+      _armDelay(frames.delay(_index));
     } else {
       _clock.request(this);
     }
@@ -297,6 +301,90 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
   void onDisposed() {
     _closed = true;
     _pause();
+    // The handle's frames are 12 MiB a picture for a 24-frame emote: give them
+    // back with the stream, not when the GC gets round to a `ui.Image`.
+    _frames?.dispose();
+    _frames = null;
     super.onDisposed();
   }
+}
+
+/// Where the frames of an animation live.
+///
+/// Two implementations, so the completer's timing logic is the same whether the
+/// decoder handed over a handle ([RustAnimationHandle], frames in Rust) or a
+/// whole sequence ([RustAnimation], frames on the Dart heap — tests, and the
+/// fallback when the decoder is at its ceiling).
+abstract interface class _AnimationSource {
+  int get frameCount;
+
+  int get width;
+
+  int get height;
+
+  bool get isAnimated;
+
+  Duration delay(int index);
+
+  RgbaImage rgbaAt(int index);
+
+  void dispose();
+}
+
+/// Frames kept in Rust, read one at a time.
+final class _HandleSource implements _AnimationSource {
+  new(this._handle);
+
+  final RustAnimationHandle _handle;
+
+  @override
+  int get frameCount => _handle.frameCount;
+
+  @override
+  int get width => _handle.width;
+
+  @override
+  int get height => _handle.height;
+
+  @override
+  bool get isAnimated => _handle.isAnimated;
+
+  @override
+  Duration delay(int index) => _handle.delay(index);
+
+  /// Copies just this frame out of the native sequence.
+  @override
+  RgbaImage rgbaAt(int index) => RgbaImage(pixels: _handle.frame(index), width: _handle.width, height: _handle.height);
+
+  @override
+  void dispose() => _handle.close();
+}
+
+/// Frames that arrived on the Dart heap.
+final class _HeapSource implements _AnimationSource {
+  new(this._animation);
+
+  final RustAnimation _animation;
+
+  @override
+  int get frameCount => _animation.frames.length;
+
+  @override
+  int get width => _animation.width;
+
+  @override
+  int get height => _animation.height;
+
+  @override
+  bool get isAnimated => _animation.isAnimated;
+
+  @override
+  Duration delay(int index) => _animation.frames[index].delay;
+
+  @override
+  RgbaImage rgbaAt(int index) =>
+      RgbaImage(pixels: _animation.frames[index].pixels, width: _animation.width, height: _animation.height);
+
+  @override
+  void dispose() {}
 }

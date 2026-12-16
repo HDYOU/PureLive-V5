@@ -23,8 +23,11 @@
 //! The C ABI below is what the Dart package `live_image_codec` binds to.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::slice;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use image::ImageReader;
 
@@ -602,6 +605,184 @@ pub unsafe extern "C" fn pli_anim_decode(
     }
 }
 
+/// Geometry of an animation held open by [`pli_anim_open`], `repr(C)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PliAnimInfo {
+    /// Number of frames.
+    pub frames: u32,
+    /// Width of one frame in pixels, after the decode box.
+    pub width: u32,
+    /// Height of one frame in pixels, after the decode box.
+    pub height: u32,
+    /// Bytes per row (`width * 4`).
+    pub stride: u32,
+}
+
+/// Open animations, so `Dart` can take one frame at a time.
+///
+/// The whole sequence is decoded once and kept here, not on the Dart heap: a
+/// 24-frame 480x270 emote is 12 MiB of RGBA that the image cache cannot see,
+/// and a page of them would quietly own hundreds of megabytes. With a handle,
+/// the only resident copy is this one, it is bounded below, and a picture that
+/// scrolls away can close it and re-open later from the compressed bytes.
+static ANIMATIONS: Mutex<Option<HashMap<u64, anim::Animation>>> = Mutex::new(None);
+static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+static HELD_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// How many bytes of decoded animation may be held at once.
+///
+/// Four 64 MiB emote animations would be a video, not a screen; refusing the
+/// fifth open makes the Dart side fall back to decoding one sequence and
+/// copying it, which is what it did before handles existed.
+const MAX_HELD_BYTES: usize = 96 << 20;
+
+fn animations() -> std::sync::MutexGuard<'static, Option<HashMap<u64, anim::Animation>>> {
+    ANIMATIONS.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn anim_bytes(animation: &anim::Animation) -> usize {
+    animation.frames.iter().map(|(pixels, _)| pixels.len()).sum()
+}
+
+/// Decodes every frame of a GIF/APNG/WebP animation and keeps it behind a
+/// handle, without copying the pixels to the caller yet.
+///
+/// Returns the handle, or `0` with [`pli_last_error`] set: not an animation,
+/// a frame failed, the sequence is over `anim::MAX_FRAMES` / `anim::MAX_BYTES`,
+/// or other open animations already hold `MAX_HELD_BYTES`.
+///
+/// # Safety
+/// `src` must point to `len` readable bytes; the handle must be closed with
+/// [`pli_anim_close`].
+#[no_mangle]
+pub unsafe extern "C" fn pli_anim_open(
+    src: *const u8,
+    len: usize,
+    max_width: u32,
+    max_height: u32,
+) -> u64 {
+    if src.is_null() || len == 0 {
+        set_last_error("null pointer or empty input");
+        return 0;
+    }
+    let bytes = slice::from_raw_parts(src, len);
+    if !anim::is_animated(bytes) {
+        set_last_error("not an animated GIF, APNG or WebP");
+        return 0;
+    }
+    let animation = match anim::decode(bytes, max_width, max_height) {
+        Ok(animation) => animation,
+        Err(error) => {
+            set_last_error(&format!("animation decode failed: {error}"));
+            return 0;
+        }
+    };
+    let bytes = anim_bytes(&animation);
+    let held = HELD_BYTES.fetch_add(bytes, Ordering::AcqRel) + bytes;
+    if held > MAX_HELD_BYTES {
+        HELD_BYTES.fetch_sub(bytes, Ordering::AcqRel);
+        set_last_error(&format!(
+            "open animations already hold {} MiB, the limit is {} MiB",
+            (held - bytes) >> 20,
+            MAX_HELD_BYTES >> 20
+        ));
+        return 0;
+    }
+    let handle = NEXT_HANDLE.fetch_add(1, Ordering::AcqRel);
+    animations()
+        .get_or_insert_with(HashMap::new)
+        .insert(handle, animation);
+    handle
+}
+
+/// Geometry and frame count of an open animation.
+///
+/// # Safety
+/// `out` must point to a writable [`PliAnimInfo`].
+#[no_mangle]
+pub unsafe extern "C" fn pli_anim_info(handle: u64, out: *mut PliAnimInfo) -> i32 {
+    if out.is_null() {
+        set_last_error("null output");
+        return ERR_ARGS;
+    }
+    let animations = animations();
+    let Some(animation) = animations.as_ref().and_then(|open| open.get(&handle)) else {
+        set_last_error("unknown animation handle");
+        return ERR_ARGS;
+    };
+    *out = PliAnimInfo {
+        frames: animation.frames.len() as u32,
+        width: animation.width,
+        height: animation.height,
+        stride: animation.width * 4,
+    };
+    OK
+}
+
+/// Delay that follows frame `index`, in milliseconds, or [`ERR_ARGS`].
+#[no_mangle]
+pub extern "C" fn pli_anim_delay_ms(handle: u64, index: u32) -> i32 {
+    let animations = animations();
+    let Some(animation) = animations.as_ref().and_then(|open| open.get(&handle)) else {
+        set_last_error("unknown animation handle");
+        return ERR_ARGS;
+    };
+    match animation.frames.get(index as usize) {
+        Some((_, delay)) => *delay as i32,
+        None => {
+            set_last_error("frame index out of range");
+            ERR_ARGS
+        }
+    }
+}
+
+/// Copies frame `index` into `dst` (tightly packed RGBA8, `stride * height`).
+///
+/// # Safety
+/// `dst` must point to `len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pli_anim_frame_into(
+    handle: u64,
+    index: u32,
+    dst: *mut u8,
+    len: usize,
+) -> i32 {
+    if dst.is_null() {
+        set_last_error("null destination");
+        return ERR_ARGS;
+    }
+    let animations = animations();
+    let Some(animation) = animations.as_ref().and_then(|open| open.get(&handle)) else {
+        set_last_error("unknown animation handle");
+        return ERR_ARGS;
+    };
+    let Some((pixels, _)) = animation.frames.get(index as usize) else {
+        set_last_error("frame index out of range");
+        return ERR_ARGS;
+    };
+    if len < pixels.len() {
+        set_last_error("destination too small");
+        return ERR_TOO_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(pixels.as_ptr(), dst, pixels.len());
+    OK
+}
+
+/// Closes an animation from [`pli_anim_open`], freeing its frames.
+///
+/// Closing twice is a no-op, so a Dart finalizer and an explicit `close` can
+/// race without either having to win.
+#[no_mangle]
+pub extern "C" fn pli_anim_close(handle: u64) {
+    let removed = animations()
+        .get_or_insert_with(HashMap::new)
+        .remove(&handle);
+    if let Some(animation) = removed {
+        HELD_BYTES.fetch_sub(anim_bytes(&animation), Ordering::AcqRel);
+    }
+}
+
 /// Frees a [`PliAnimation`] from [`pli_anim_decode`].
 ///
 /// # Safety
@@ -944,6 +1125,63 @@ mod tests {
         let bytes = png(4, 4, [0, 0, 0, 255]);
         assert!(!anim::is_animated(&bytes));
         assert!(anim::decode(&bytes, 0, 0).is_err());
+    }
+
+    #[test]
+    fn a_handle_lends_out_one_frame_at_a_time() {
+        let bytes = include_bytes!("../testdata/anim_4x4.webp");
+        let handle = unsafe { pli_anim_open(bytes.as_ptr(), bytes.len(), 0, 0) };
+        assert_ne!(handle, 0);
+        let mut info = PliAnimInfo::default();
+        assert_eq!(unsafe { pli_anim_info(handle, &mut info) }, OK);
+        assert_eq!(info.frames, 2);
+        assert_eq!((info.width, info.height, info.stride), (4, 4, 16));
+        assert_eq!(pli_anim_delay_ms(handle, 0), 40);
+        assert_eq!(pli_anim_delay_ms(handle, 1), 90);
+        assert_eq!(pli_anim_delay_ms(handle, 2), ERR_ARGS);
+
+        // Frame 1 is the half-blue one: the handle hands out the frame asked
+        // for, not the first one, and leaves the sequence open for frame 0.
+        let mut frame = vec![0u8; info.stride as usize * info.height as usize];
+        assert_eq!(
+            unsafe { pli_anim_frame_into(handle, 1, frame.as_mut_ptr(), frame.len()) },
+            OK
+        );
+        assert_eq!(&frame[..4], &[0, 0, 255, 128]);
+        let mut first = vec![0u8; frame.len()];
+        assert_eq!(
+            unsafe { pli_anim_frame_into(handle, 0, first.as_mut_ptr(), first.len()) },
+            OK
+        );
+        assert_eq!(&first[..4], &[255, 0, 0, 255]);
+
+        // A short destination is refused rather than overrunning.
+        assert_eq!(
+            unsafe { pli_anim_frame_into(handle, 0, frame.as_mut_ptr(), 4) },
+            ERR_TOO_SMALL
+        );
+
+        pli_anim_close(handle);
+        pli_anim_close(handle);
+        assert_eq!(unsafe { pli_anim_info(handle, &mut info) }, ERR_ARGS);
+    }
+
+    #[test]
+    fn a_gif_can_be_held_by_a_handle() {
+        let bytes = include_bytes!("../testdata/anim_4x4.gif");
+        let handle = unsafe { pli_anim_open(bytes.as_ptr(), bytes.len(), 2, 2) };
+        assert_ne!(handle, 0);
+        let mut info = PliAnimInfo::default();
+        assert_eq!(unsafe { pli_anim_info(handle, &mut info) }, OK);
+        assert_eq!((info.width, info.height), (2, 2));
+        assert!(info.frames >= 2);
+        pli_anim_close(handle);
+    }
+
+    #[test]
+    fn a_still_is_refused_by_the_handle_entry_point() {
+        let bytes = png(4, 4, [0, 0, 0, 255]);
+        assert_eq!(unsafe { pli_anim_open(bytes.as_ptr(), bytes.len(), 0, 0) }, 0);
     }
 
     #[test]
