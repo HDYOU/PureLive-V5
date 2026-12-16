@@ -258,7 +258,7 @@ final class LiveUiConfig {
   /// fetched again under a new key (`imageCacheEpoch`).
   final int imageCacheEpoch;
 
-  /// The cache key of [url]: the picture's own address, plus `#epoch` once the
+  /// The cache key of [url]: the address itself, plus `#epoch` once the
   /// cache has been cleared.
   String imageCacheKey(String url) => imageCacheEpoch == 0 ? url : '$url#$imageCacheEpoch';
 
