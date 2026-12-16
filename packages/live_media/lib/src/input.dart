@@ -95,9 +95,9 @@ final class MediaOpener {
   final ProxyPolicy proxy;
 
   /// Prefetch live HLS through the existing relay: SOOP, Twitch and YouTube
-  /// (overseas, slow per request) and RoyalCams (a three-segment, 2 s window
-  /// that a serial reader outlives). Recording supplies its own window and
-  /// disables this playback policy.
+  /// (overseas, slow per request) and RoyalCams with Stripchat (chunked HLS
+  /// whose playlist lists only the last few seconds, which a serial reader
+  /// outlives). Recording supplies its own window and disables this policy.
   final bool prefetchLiveHls;
 
   /// Live HLS whose window slides faster than a serial engine can follow: the
@@ -113,8 +113,10 @@ final class MediaOpener {
     'youtube',
     // RoyalCams publishes three 2 s segments and drops the oldest at every
     // step: six seconds of window, and a playlist answer from its edge
-    // takes ~1 s.
+    // takes ~1 s. Stripchat's chunks.m3u8 is the same shape of chunked HLS
+    // and only lists the last few seconds.
     'royal',
+    'stripchat',
   };
   static const _livePrefetch = HlsPrefetchOptions(
     maxSegments: 12,
@@ -124,12 +126,16 @@ final class MediaOpener {
     idlePolls: 3,
   );
 
-  /// The window of [site]. A three-segment window needs a patient one: mpv
+  /// Sites whose upstream window is shorter than what a serial reader needs,
+  /// see [_prefetchFor].
+  static const _patientWindowSites = {'royal', 'stripchat'};
+
+  /// The window of [site]. A short upstream window needs a patient one: mpv
   /// and libmdk stop reloading the playlist while their cache is full
-  /// (`cache-secs` 6 s is three of these segments), and the three idle polls
-  /// of [_livePrefetch] would end the prefetch and drop the very segments the
-  /// six-second upstream window can no longer give back.
-  static HlsPrefetchOptions _prefetchFor(String site) => site == 'royal'
+  /// (`cache-secs` 6 s is three 2 s segments), and the three idle polls of
+  /// [_livePrefetch] would end the prefetch and drop the very segments the
+  /// upstream window can no longer give back.
+  static HlsPrefetchOptions _prefetchFor(String site) => _patientWindowSites.contains(site)
       ? const HlsPrefetchOptions(
           maxSegments: 24,
           maxBytes: 24 << 20,

@@ -26,7 +26,7 @@ void main() {
     }
   });
 
-  for (final site in ['soop', 'twitch', 'youtube', 'royal']) {
+  for (final site in ['soop', 'twitch', 'youtube', 'royal', 'stripchat']) {
     test('issue240: $site starts bounded parallel HLS reads before the serial engine asks', () async {
       final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final started = Completer<void>();
@@ -156,9 +156,7 @@ void main() {
     }
 
     input = await opener.open(
-      LineSource(
-        LivePlayLine('http://127.0.0.1:${upstream.port}/chunks.m3u8', format: StreamFormat.hls),
-      ),
+      LineSource(LivePlayLine('http://127.0.0.1:${upstream.port}/chunks.m3u8', format: StreamFormat.hls)),
       site: 'royal',
     );
     expect(input.route, MediaRoute.hlsRelay);
@@ -180,72 +178,74 @@ void main() {
     expect(await body(first[2]), [102]);
   });
 
-  test('issue241: a reader that stops reloading while its cache fills keeps its segments', () async {
-    // mpv and libmdk pause their demuxer when the cache is full, which is
-    // several seconds for these 2 s segments. The window must outlive that
-    // pause: with the ordinary three idle polls it ended the prefetch and
-    // dropped the segment the reader was about to need.
-    var base = 200;
-    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final subscription = upstream.listen((request) async {
-      final response = request.response;
-      final path = request.uri.path;
-      if (path.endsWith('.m3u8')) {
-        response.write('#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:$base\n');
-        for (var i = 0; i < 3; i++) {
-          response.write('#EXTINF:2,\n${base + i}.ts\n');
-        }
-      } else {
-        final sequence = int.tryParse(path.substring(path.lastIndexOf('/') + 1).replaceAll('.ts', ''));
-        if (sequence == null || sequence < base) {
-          response.statusCode = HttpStatus.notFound;
+  for (final site in ['royal', 'stripchat']) {
+    test('issue241[$site]: a reader that stops reloading while its cache fills keeps its segments', () async {
+      // mpv and libmdk pause their demuxer when the cache is full, which is
+      // several seconds for these 2 s segments. The window must outlive that
+      // pause: with the ordinary three idle polls it ended the prefetch and
+      // dropped the segment the reader was about to need.
+      var base = 200;
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = upstream.listen((request) async {
+        final response = request.response;
+        final path = request.uri.path;
+        if (path.endsWith('.m3u8')) {
+          response.write('#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:$base\n');
+          for (var i = 0; i < 3; i++) {
+            response.write('#EXTINF:2,\n${base + i}.ts\n');
+          }
         } else {
-          response.add([sequence % 256]);
+          final sequence = int.tryParse(path.substring(path.lastIndexOf('/') + 1).replaceAll('.ts', ''));
+          if (sequence == null || sequence < base) {
+            response.statusCode = HttpStatus.notFound;
+          } else {
+            response.add([sequence % 256]);
+          }
         }
+        await response.close().catchError((Object _) {});
+      });
+      final opener = MediaOpener();
+      final client = HttpClient();
+      MediaInput? input;
+      addTearDown(() async {
+        client.close(force: true);
+        await input?.close();
+        await opener.close();
+        await subscription.cancel();
+        await upstream.close(force: true);
+      });
+      Future<List<String>> entries() async {
+        final response = await (await client.getUrl(input!.uri)).close();
+        return [
+          for (final line in const LineSplitter().convert(await utf8.decoder.bind(response).join()))
+            if (line.isNotEmpty && !line.startsWith('#')) line,
+        ];
       }
-      await response.close().catchError((Object _) {});
-    });
-    final opener = MediaOpener();
-    final client = HttpClient();
-    MediaInput? input;
-    addTearDown(() async {
-      client.close(force: true);
-      await input?.close();
-      await opener.close();
-      await subscription.cancel();
-      await upstream.close(force: true);
-    });
-    Future<List<String>> entries() async {
-      final response = await (await client.getUrl(input!.uri)).close();
-      return [
-        for (final line in const LineSplitter().convert(await utf8.decoder.bind(response).join()))
-          if (line.isNotEmpty && !line.startsWith('#')) line,
-      ];
-    }
 
-    Future<List<int>> body(String name) async {
-      final response = await (await client.getUrl(input!.uri.resolve(name))).close();
-      final bytes = <int>[];
-      await for (final chunk in response) {
-        bytes.addAll(chunk);
+      Future<List<int>> body(String name) async {
+        final response = await (await client.getUrl(input!.uri.resolve(name))).close();
+        final bytes = <int>[];
+        await for (final chunk in response) {
+          bytes.addAll(chunk);
+        }
+        return bytes;
       }
-      return bytes;
-    }
 
-    input = await opener.open(
-      LineSource(LivePlayLine('http://127.0.0.1:${upstream.port}/chunks.m3u8', format: StreamFormat.hls)),
-      site: 'royal',
-    );
-    final first = await entries();
-    expect(await body(first.first), [200]);
-    // The second serve starts the prefetch; then the reader goes quiet for
-    // longer than three polls while its cache fills.
-    await entries();
-    await Future<void>.delayed(const Duration(seconds: 5));
-    base = 203;
-    await Future<void>.delayed(const Duration(seconds: 2));
-    final next = await entries();
-    expect(next, containsAll(first.skip(1)));
-    expect(await body(first[1]), [201]);
-  });
+      input = await opener.open(
+        LineSource(LivePlayLine('http://127.0.0.1:${upstream.port}/chunks.m3u8', format: StreamFormat.hls)),
+        site: site,
+      );
+      final first = await entries();
+      expect(await body(first.first), [200]);
+      // The second serve starts the prefetch; then the reader goes quiet for
+      // longer than three polls while its cache fills.
+      await entries();
+      await Future<void>.delayed(const Duration(seconds: 5));
+      base = 203;
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final next = await entries();
+      expect(next, containsAll(first.skip(1)));
+      expect(await body(first[1]), [201]);
+    });
+  }
 }
