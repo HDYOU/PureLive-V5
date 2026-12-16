@@ -714,14 +714,18 @@ abstract final class RustImageDecoder {
       ? 'liblive_image_codec.dylib'
       : 'liblive_image_codec.so';
 
-  /// Where `tools/build_native.sh` leaves the library, walking up from the
-  /// current directory and from the test runner.
+  /// Where the library can be on disk: the packaged bundle first (a release
+  /// build without the Native Assets manifest — `bundle/lib/`, which is what
+  /// the executable's `$ORIGIN/lib` RPATH covers — and the bundle root), then
+  /// `tools/build_native.sh`'s output, walking up from the current directory
+  /// and from the test runner.
   static Iterable<String> _developmentPaths() sync* {
     final name = _libraryName();
-    final roots = <String>{
-      Directory.current.path,
-      File(Platform.resolvedExecutable).parent.path,
-    };
+    final executable = File(Platform.resolvedExecutable).parent.path;
+    yield '$executable/$name';
+    yield '$executable/lib/$name';
+    yield '$executable/../lib/$name';
+    final roots = <String>{Directory.current.path, executable};
     for (final root in roots) {
       var directory = Directory(root);
       for (var depth = 0; depth < 6; depth++) {

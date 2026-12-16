@@ -11,9 +11,22 @@ version=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\1/p' "$root/apps/pure_liv
 build=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\2/p' "$root/apps/pure_live/pubspec.yaml")
 name="PureLive-$version-$build-linux-x64"
 bash "$root/tools/ffmpeg_kit/fetch.sh" linux >/dev/null
+# The Rust decoder is a Native Assets code asset: build it first so the hook
+# only has to copy, then check the bundle really carries it (see
+# tools/release/verify_native_libs.py).
+bash "$root/packages/live_image_codec/tools/build_native.sh" >/dev/null
 (cd "$root/apps/pure_live" && flutter build linux --release)
 # Each build rewrites analysis_options.yaml's excludes; keep the committed one.
 git -C "$root" checkout -- apps/pure_live/analysis_options.yaml 2>/dev/null || true
+bundle="$root/apps/pure_live/build/linux/x64/release/bundle"
+# The code asset should already be in the bundle. When it is not (a hook that
+# could not compile, an older Flutter that skipped it), fall back to the
+# checked-in library: RPATH is $ORIGIN/lib, so that copy is found anyway.
+if ! python3 "$root/tools/release/verify_native_libs.py" "$bundle"; then
+  echo "note: bundling native/linux-x64/liblive_image_codec.so by hand" >&2
+  cp "$root/packages/live_image_codec/native/linux-x64/liblive_image_codec.so" "$bundle/lib/"
+  python3 "$root/tools/release/verify_native_libs.py" "$bundle"
+fi
 stage="$(mktemp -d)/$name"
 mkdir -p "$stage" "$out"
 cp -a "$root/apps/pure_live/build/linux/x64/release/bundle/." "$stage/"

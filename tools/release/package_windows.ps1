@@ -36,6 +36,17 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed" }
 } finally { Pop-Location }
 $release = "$root\apps\pure_live\build\windows\x64\runner\Release"
+# The Rust image decoder is a Native Assets code asset; a release without it
+# decodes through Skia and loses animated WebP, AVIF and JXL (R03). When the
+# hook could not compile, fall back to the checked-in library beside the exe,
+# where the loader looks before giving up.
+python "$root\tools\release\verify_native_libs.py" $release
+if ($LASTEXITCODE -ne 0) {
+  Write-Host 'note: bundling native\windows-x64\live_image_codec.dll by hand'
+  Copy-Item "$root\packages\live_image_codec\native\windows-x64\live_image_codec.dll" $release
+  python "$root\tools\release\verify_native_libs.py" $release
+}
+if ($LASTEXITCODE -ne 0) { throw 'the Rust image decoder is not in the Windows bundle' }
 # A clean copy: no UserData or logs from a test run.
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("$name-portable-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null

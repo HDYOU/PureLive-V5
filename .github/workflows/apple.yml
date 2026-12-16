@@ -74,8 +74,12 @@ jobs:
         id: toolchain
         run: |
           set -euo pipefail
-          grep -E '^FLUTTER_VERSION=' toolchain.env >> "$GITHUB_ENV"
+          grep -E '^(FLUTTER_VERSION|RUST_VERSION)=' toolchain.env >> "$GITHUB_ENV"
           bash tools/toolchain/apple.sh
+          # The Rust image decoder is compiled by hook/build.dart during the
+          # app build; without the toolchain the packaged app has no AVIF, JXL
+          # or animated WebP (R03).
+          bash tools/toolchain/rust.sh apple
           version=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\1/p' apps/pure_live/pubspec.yaml)
           build=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\2/p' apps/pure_live/pubspec.yaml)
           echo "name=PureLive-$version-$build" >> "$GITHUB_OUTPUT"
@@ -110,6 +114,9 @@ jobs:
           app=apps/pure_live/build/macos/Build/Products/Release/PureLive.app
           test -x "$app/Contents/MacOS/PureLive"
           lipo -info "$app/Contents/MacOS/PureLive"
+          # A release without the Rust decoder decodes through Skia: no
+          # animated WebP, no AVIF/JXL (R03).
+          python3 tools/release/verify_native_libs.py --universal-macos "$app"
           find "$app/Contents/Frameworks" -maxdepth 1 -name '*.framework' | sort
           # Ad-hoc signature with the sandbox entitlements ("Sign to Run Locally").
           codesign --verify --deep --strict "$app"
@@ -177,6 +184,9 @@ jobs:
           app=apps/pure_live/build/ios/iphoneos/Runner.app
           test -x "$app/Runner"
           lipo -info "$app/Runner"
+          # Native Assets leaves the decoder dylib in the app; without it the
+          # shipped app has no AVIF/JXL/animated WebP (R03).
+          python3 tools/release/verify_native_libs.py "$app"
           # The share extension (A18.1 c8) rides inside the app.
           test -x "$app/PlugIns/ShareExtension.appex/ShareExtension"
           plutil -p "$app/PlugIns/ShareExtension.appex/Info.plist" | grep -E 'CFBundleIdentifier|NSExtensionPointIdentifier|CFBundleShortVersionString'

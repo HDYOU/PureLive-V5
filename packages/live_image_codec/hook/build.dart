@@ -6,21 +6,30 @@
 //
 // Two sources, in order:
 //
-// 1. `native/<os>-<arch>/` — a checked-in or CI-produced library. Used as-is,
-//    so a machine without a Rust toolchain can still build the app.
+// 1. `native/<os>-<arch>/` — what `tools/build_native.sh` produced last time
+//    (git-ignored: it is a build cache, not a source file). Used as-is, so the
+//    second build of the day does not link again.
 // 2. `cargo build --release` in `rust/`. Used when the prebuilt file is
 //    missing (the normal case while developing) or when `cargo` is available
 //    and the source is newer than the binary.
 //
-// Cross-compiling is passed through to Cargo as `--target`, which needs the
-// matching linker configured in `rust/.cargo/config.toml` (Android NDK, iOS
-// SDK). When Cargo cannot build for the requested target and a prebuilt
-// library exists, the prebuilt one is used instead of failing the build.
+// Cross-compiling passes `--target` to Cargo, with the linker wired up in
+// `toolchain.dart` (Android NDK clang, iOS SDK). That used to be missing: an
+// Android build could not link, the hook fell back to "no library at all", and
+// the packaged APK shipped without `liblive_image_codec.so` — the app then
+// decoded through Skia and nobody noticed until a benchmark ran.
+//
+// When no library can be produced the hook says so loudly and registers
+// nothing: the Dart side falls back to Flutter's own decoder, and
+// `tools/release/verify_native_libs.py` fails the packaging step so a build
+// without the Rust decoder cannot be shipped by accident.
 
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
+
+import 'toolchain.dart';
 
 const String _crateName = 'live_image_codec';
 
@@ -28,36 +37,48 @@ void main(List<String> arguments) async {
   await build(arguments, (input, output) async {
     if (!input.config.buildCodeAssets) return;
     final code = input.config.code;
-    final cratePath = Directory.fromUri(
-      input.packageRoot.resolve('rust/'),
-    ).path.replaceFirst(RegExp(r'/+$'), '');
+    final cratePath = Directory.fromUri(input.packageRoot.resolve('rust/')).path
+        .replaceFirst(RegExp(r'/+$'), '');
 
-    final triple = _triple(code.targetOS, code.targetArchitecture);
+    final toolchain = resolveToolchain(
+      os: code.targetOS.name,
+      architecture: _architecture(code.targetArchitecture),
+      iosSimulator: code.targetOS == OS.iOS
+          ? code.iOS.targetSdk == IOSSdk.iPhoneSimulator
+          : false,
+      androidApi: code.targetOS == OS.android ? code.android.targetNdkApi : 26,
+    );
     final libraryName = code.targetOS.libraryFileName(
       _crateName,
       DynamicLoadingBundled(),
     );
     final prebuilt = File.fromUri(
       input.packageRoot.resolve(
-        'native/${code.targetOS.name}-${code.targetArchitecture.name}/$libraryName',
+        'native/${code.targetOS.name}-${code.targetArchitecture.name}/'
+        '$libraryName',
       ),
     );
 
     final built = await _cargoBuild(
       cratePath: cratePath,
-      triple: triple,
+      triple: toolchain.triple,
       output: output,
       libraryName: libraryName,
+      environment: toolchain.environment,
     );
     final library = built ?? (prebuilt.existsSync() ? prebuilt : null);
     if (library == null) {
-      // No Rust toolchain and no prebuilt binary: register nothing and let the
-      // Dart side fall back to Flutter's own decoder, instead of failing a
-      // whole app build over an optional decoder.
       stderr.writeln(
-        'live_image_codec: skipped (no `cargo` build for $triple and no '
-        '${prebuilt.path}). Install Rust (https://rustup.rs) for the fast '
-        'decoder.',
+        'live_image_codec: NO LIBRARY for ${code.targetOS.name}-'
+        '${code.targetArchitecture.name} (${toolchain.triple}).\n'
+        '  toolchain: ${toolchain.problem ?? 'resolved'}\n'
+        '  prebuilt: ${prebuilt.path} '
+        '(${prebuilt.existsSync() ? 'present' : 'absent'})\n'
+        '  The app still builds, but it decodes through Skia: no Rust '
+        'decoder, no animated WebP, no AVIF/JXL.\n'
+        '  Fix: install Rust and the target (`rustup target add '
+        '${toolchain.triple}`), or put a prebuilt library in '
+        '${prebuilt.parent.path}/.',
       );
       return;
     }
@@ -73,40 +94,60 @@ void main(List<String> arguments) async {
   });
 }
 
+/// Rust's spelling of a Flutter architecture.
+String _architecture(Architecture architecture) => switch (architecture) {
+  Architecture.arm64 => 'aarch64',
+  Architecture.x64 => 'x86_64',
+  Architecture.arm => 'arm',
+  Architecture.ia32 => 'i686',
+  Architecture.riscv64 => 'riscv64gc',
+  _ => '${architecture.name}',
+};
+
 /// Compiles the crate, or returns `null` when Cargo is missing or refuses the
 /// requested target.
 Future<File?> _cargoBuild({
   required String cratePath,
-  required String? triple,
+  required String triple,
   required BuildOutputBuilder output,
   required String libraryName,
+  required Map<String, String> environment,
 }) async {
-  if (!File('${cratePath}/Cargo.toml').existsSync()) return null;
+  if (!File('$cratePath/Cargo.toml').existsSync()) return null;
 
   // Re-run the hook when the crate's own files change.
-  final manifest = File('${cratePath}/Cargo.toml');
+  final manifest = File('$cratePath/Cargo.toml');
   output.dependencies.add(manifest.uri);
-  final lock = File('${cratePath}/Cargo.lock');
+  final lock = File('$cratePath/Cargo.lock');
   if (lock.existsSync()) output.dependencies.add(lock.uri);
-  await for (final entity in Directory('${cratePath}/src').list(
-    recursive: true,
-    followLinks: false,
-  )) {
+  await for (final entity in Directory(
+    '$cratePath/src',
+  ).list(recursive: true, followLinks: false)) {
     if (entity is File) output.dependencies.add(entity.uri);
   }
 
-  final host = await _hostTriple();
-  final arguments = [
+  final host = hostTriple();
+  final cross = host != null && triple != host;
+  final arguments = <String>[
     'build',
     '--release',
     '--manifest-path',
     manifest.path,
-    if (triple != null && triple != host) ...['--target', triple],
+    if (cross) ...<String>['--target', triple],
   ];
   ProcessResult? result;
-  for (final cargo in _cargoCandidates()) {
+  for (final cargo in cargoCandidates()) {
     try {
-      result = await Process.run(cargo, arguments);
+      result = await Process.run(
+        cargo,
+        arguments,
+        environment: <String, String>{
+          ...Platform.environment,
+          ...environment,
+          // A cross build must not inherit a target from the parent build.
+          if (cross) 'CARGO_BUILD_TARGET': triple,
+        },
+      );
       break;
     } on ProcessException {
       continue;
@@ -117,72 +158,29 @@ Future<File?> _cargoBuild({
     return null;
   }
   if (result.exitCode != 0) {
-    // Cross toolchains are the common cause; the caller falls back to a
-    // prebuilt library rather than failing the whole build here.
-    await File('${Directory.systemTemp.path}/live_image_codec_cargo.log')
-        .writeAsString('${result.stdout}\n${result.stderr}');
+    final log = '${result.stdout}\n${result.stderr}';
+    final logFile = File(
+      '${Directory.systemTemp.path}/live_image_codec_cargo.log',
+    );
+    await logFile.writeAsString(log);
+    stderr.writeln(
+      'live_image_codec: cargo failed for $triple: ${_firstError(log)}\n'
+      '  full log: ${logFile.path}',
+    );
     return null;
   }
-  final profile = triple != null && triple != host
-      ? '${cratePath}/target/$triple/release/$libraryName'
-      : '${cratePath}/target/release/$libraryName';
-  final library = File(profile);
+  final library = File(
+    cross
+        ? '$cratePath/target/$triple/release/$libraryName'
+        : '$cratePath/target/release/$libraryName',
+  );
   return library.existsSync() ? library : null;
 }
 
-/// `cargo` from `PATH`, then the rustup default: Flutter's test runner does
-/// not always inherit a shell's `PATH`, and `~/.cargo/bin` is where rustup
-/// puts it.
-List<String> _cargoCandidates() {
-  final home = Platform.environment['HOME'];
-  return [
-    'cargo',
-    if (home != null) '$home/.cargo/bin/cargo',
-  ];
-}
-
-/// The machine's own triple, so a native build skips `--target` (and therefore
-/// needs no cross configuration).
-Future<String?> _hostTriple() async {
-  try {
-    final result = await Process.run('rustc', ['-vV']);
-    if (result.exitCode != 0) return null;
-    for (final line in (result.stdout as String).split('\n')) {
-      if (line.startsWith('host:')) return line.substring(5).trim();
-    }
-    return null;
-  } on ProcessException {
-    return null;
+/// The one line of a Cargo log worth printing.
+String _firstError(String log) {
+  for (final line in log.split('\n')) {
+    if (line.startsWith('error')) return line.trim();
   }
+  return 'see the log';
 }
-
-/// Rust target triple for a code-asset target, or `null` to build for the host.
-String? _triple(OS os, Architecture architecture) {
-  final arch = switch (architecture) {
-    Architecture.arm64 => 'aarch64',
-    Architecture.x64 => 'x86_64',
-    Architecture.arm => 'armv7',
-    Architecture.ia32 => 'i686',
-    Architecture.riscv64 => 'riscv64gc',
-    _ => null,
-  };
-  if (arch == null) return null;
-  return switch (os) {
-    OS.linux => '$arch-unknown-linux-gnu',
-    OS.macOS => '$arch-apple-darwin',
-    OS.windows => _windowsTriple(architecture),
-    OS.android => switch (architecture) {
-      Architecture.arm => 'armv7-linux-androideabi',
-      _ => '$arch-linux-android',
-    },
-    OS.iOS => '$arch-apple-ios',
-    _ => null,
-  };
-}
-
-String? _windowsTriple(Architecture architecture) => switch (architecture) {
-  Architecture.x64 => 'x86_64-pc-windows-msvc',
-  Architecture.arm64 => 'aarch64-pc-windows-msvc',
-  Architecture.ia32 => 'i686-pc-windows-msvc',
-  _ => null,
-};
