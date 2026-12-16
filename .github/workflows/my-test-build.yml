@@ -454,6 +454,77 @@ jobs:
           path: /usr/local/lib/android/sdk/build-tools/${{ steps.sdkver.outputs.build_tools }}
           key: android-build-tools-${{ steps.sdkver.outputs.build_tools }}-${{ runner.os }}
 
+      # ============ Rust 图片解码库 live_image_codec ============
+      # 这个包靠 Native Assets 的 hook/build.dart 在构建期编 rust/，编成功才注册成
+      # code asset 打进 APK。CI 上它以前是「编不出来但照样绿灯」：没有 android
+      # target、也没给 cargo 指 NDK 的 linker，hook 只往 stderr 打一行 skipped 就
+      # 注册 0 个资产，包里自然没有 liblive_image_codec.so。这里补齐前置条件，
+      # 并把 cargo 的输出缓存起来（jxl/avif 那套依赖冷编一次要几分钟）。
+      - name: 恢复 Rust 依赖下载缓存
+        id: cargo-cache
+        if: hashFiles('packages/live_image_codec/rust/Cargo.lock') != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/.package-cache
+          key: cargo-home-${{ runner.os }}-${{ hashFiles('packages/live_image_codec/rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-home-${{ runner.os }}-
+
+      - name: 恢复 Rust 解码库构建缓存
+        id: rust-cache
+        if: hashFiles('packages/live_image_codec/rust/Cargo.lock') != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: packages/live_image_codec/rust/target
+          key: rust-codec-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('packages/live_image_codec/rust/Cargo.lock') }}
+          restore-keys: |
+            rust-codec-${{ runner.os }}-${{ matrix.abi }}-
+
+      - name: 准备 Rust 交叉编译环境
+        id: rustenv
+        # 仓库里没有这个包（只 checkout 了别的分支）时整段跳过。
+        if: hashFiles('packages/live_image_codec/rust/Cargo.toml') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          abi="${{ matrix.abi }}"
+          case "$abi" in
+            armeabi-v7a) triple=armv7-linux-androideabi; cprefix=armv7a-linux-androideabi ;;
+            arm64-v8a)   triple=aarch64-linux-android;   cprefix=aarch64-linux-android ;;
+            x86_64)      triple=x86_64-linux-android;    cprefix=x86_64-linux-android ;;
+            *) echo "::error::未知 ABI $abi"; exit 1 ;;
+          esac
+          # 与 apps/pure_live 的 minSdk 对齐：NDK 里的 clang 包装器按 API 命名。
+          api=26
+          ndk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/ndk/${{ steps.sdkver.outputs.ndk }}"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [ ! -x "$bin/${cprefix}${api}-clang" ]; then
+            echo "::error::NDK 里找不到 $bin/${cprefix}${api}-clang"
+            exit 1
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            echo "::error::runner 上没有 rustup，无法交叉编译 live_image_codec"
+            exit 1
+          fi
+          # runner 自带 rust，但版本可能比 Cargo.toml 的 rust-version 旧。
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add "$triple"
+          # cargo 用这个变量给最终链接挑 linker；cc-rs 的 C 依赖会按下面两个 NDK
+          # 环境变量自己找同一套 clang，不用再逐个写 CC_<triple>。
+          upper=$(echo "$triple" | tr 'a-z-' 'A-Z_')
+          {
+            echo "CARGO_TARGET_${upper}_LINKER=$bin/${cprefix}${api}-clang"
+            echo "ANDROID_NDK_HOME=$ndk"
+            echo "ANDROID_NDK_ROOT=$ndk"
+          } >> "$GITHUB_ENV"
+          rustc --version
+          echo "Rust $triple，NDK $ndk"
+
       # ============ 依赖缓存：ffmpeg_kit 素材 + sqlite3 预编译库 ============
       - name: 恢复 ffmpeg_kit 素材
         id: ffmpeg-cache
@@ -899,6 +970,16 @@ jobs:
                 exit 1
               fi
             done
+            # Rust 解码库有自己的 hook，编不出来时构建仍然会绿、包却少一个 .so，
+            # 所以这里把「树上明明有这个包、包里却没有它的库」判成失败。
+            if [ -d "$GITHUB_WORKSPACE/packages/live_image_codec/rust" ]; then
+              if unzip -l "$apk" | grep -q "lib/$abi/liblive_image_codec.so"; then
+                echo "  liblive_image_codec.so 在包里"
+              else
+                echo "::error::$(basename "$apk") 缺少 lib/$abi/liblive_image_codec.so（Rust 解码库没进包）"
+                exit 1
+              fi
+            fi
           done
 
       # 打出来的包统一改名：应用名-版本号-架构.apk，三份 split 和通用包一眼能分出
@@ -999,6 +1080,26 @@ jobs:
         with:
           path: .dart_tool/hooks_runner/shared/sqlite3
           key: sqlite3-v3-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('pubspec.lock') }}
+
+      # rust/target 里是每个 ABI 自己的交叉编译产物，内容互不相干，所以三个 ABI
+      # 各写一份（key 带 abi，不会抢同一个 key）；而 cargo 的下载缓存与 ABI 无关，
+      # 只由 arm64 写一份，别的 ABI 用 restore-keys 前缀读。
+      - name: 保存 Rust 依赖下载缓存
+        if: success() && matrix.abi == 'arm64-v8a' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/.package-cache
+          key: cargo-home-${{ runner.os }}-${{ hashFiles('packages/live_image_codec/rust/Cargo.lock') }}
+
+      - name: 保存 Rust 解码库构建缓存
+        if: success() && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/live_image_codec/rust/target
+          key: rust-codec-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('packages/live_image_codec/rust/Cargo.lock') }}
 
       - name: 保存 libmpv 预编译包
         if: success() && matrix.abi == 'arm64-v8a' && steps.libmpv-cache.outputs.cache-hit != 'true'
