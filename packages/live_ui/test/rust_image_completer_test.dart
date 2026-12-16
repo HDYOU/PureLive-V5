@@ -5,6 +5,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live_image_codec/live_image_codec.dart';
 import 'package:live_ui/live_ui.dart';
+import 'package:live_ui/src/widgets/animation_clock.dart';
 
 /// One 2x2 frame of one colour.
 AnimationFrame _frame(int red, int green, int blue, int delayMs) => AnimationFrame(
@@ -18,12 +19,47 @@ AnimationFrame _frame(int red, int green, int blue, int delayMs) => AnimationFra
   delay: Duration(milliseconds: delayMs),
 );
 
+/// Two frames: red for 40 ms, then blue for 90 ms.
+RustAnimation _blink() => RustAnimation(width: 2, height: 2, frames: [_frame(255, 0, 0, 40), _frame(0, 0, 255, 90)]);
+
 /// The production uploader needs the native library; the widget tests only
-/// care about the schedule, so they upload a stub picture instead.
+/// care about the schedule, so they upload a stub picture instead — one painted
+/// in the frame's own colour, so a published frame can be told apart.
 Future<ui.Image> _stubUpload(RgbaImage pixels) {
+  final r = pixels.pixels[0];
+  final g = pixels.pixels[1];
+  final b = pixels.pixels[2];
+  final a = pixels.pixels[3];
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawRect(ui.Rect.fromLTWH(0, 0, pixels.width.toDouble(), pixels.height.toDouble()), ui.Paint());
+  ui.Canvas(recorder).drawRect(
+    ui.Rect.fromLTWH(0, 0, pixels.width.toDouble(), pixels.height.toDouble()),
+    ui.Paint()..color = ui.Color.fromARGB(a, r, g, b),
+  );
   return recorder.endRecording().toImage(pixels.width, pixels.height);
+}
+
+/// Counts uploads and how many were in flight at once.
+final class _Uploads {
+  new(this.clock);
+
+  final AnimationClock clock;
+  int total = 0;
+  int peak = 0;
+  final List<List<int>> colours = <List<int>>[];
+
+  Future<ui.Image> call(RgbaImage pixels) {
+    total++;
+    peak = peak < clock.uploadsInFlight ? clock.uploadsInFlight : peak;
+    colours.add(<int>[pixels.pixels[0], pixels.pixels[1], pixels.pixels[2], pixels.pixels[3]]);
+    return _stubUpload(pixels);
+  }
+}
+
+/// Lets the decode future, the frame callback and the engine upload land.
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 1));
+  }
 }
 
 void main() {
@@ -31,7 +67,7 @@ void main() {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint());
     final image = await recorder.endRecording().toImage(2, 2);
-    final completer = RustImageCompleter(Future<Object>.value(image), scale: 2);
+    final completer = RustImageCompleter(Future<Object>.value(image), scale: 2, clock: AnimationClock());
 
     final seen = <ImageInfo>[];
     completer.addListener(ImageStreamListener((info, _) => seen.add(info)));
@@ -44,26 +80,28 @@ void main() {
   });
 
   testWidgets('an animation advances with the container delays', (tester) async {
-    final animation = RustAnimation(width: 2, height: 2, frames: [_frame(255, 0, 0, 40), _frame(0, 0, 255, 90)]);
+    final clock = AnimationClock();
+    final uploads = _Uploads(clock);
     final completer = RustImageCompleter(
-      Future<Object>.value(DecodedAnimation(animation)),
+      Future<Object>.value(DecodedAnimation(_blink())),
       scale: 1,
-      upload: _stubUpload,
+      upload: uploads.call,
+      clock: clock,
     );
 
     final seen = <ImageInfo>[];
     final listener = ImageStreamListener((info, _) => seen.add(info));
     completer.addListener(listener);
-    // The first pump drains the decode future, the second lets the upload's
-    // engine callback land.
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 1));
+    await _settle(tester);
     expect(seen, hasLength(1));
+    expect(uploads.colours.first, [255, 0, 0, 255]);
 
     await tester.pump(const Duration(milliseconds: 40));
+    await _settle(tester);
     expect(seen, hasLength(2), reason: 'the second frame follows 40 ms later');
 
     await tester.pump(const Duration(milliseconds: 90));
+    await _settle(tester);
     expect(seen, hasLength(3), reason: 'and loops back to the first after 90 ms');
 
     // Drop the listener: the loop stops, and the fake clock has no timer left
@@ -72,25 +110,86 @@ void main() {
   });
 
   testWidgets('no listener, no uploads', (tester) async {
-    final animation = RustAnimation(width: 2, height: 2, frames: [_frame(0, 255, 0, 40), _frame(255, 255, 255, 40)]);
+    final clock = AnimationClock();
+    final uploads = _Uploads(clock);
     final completer = RustImageCompleter(
-      Future<Object>.value(DecodedAnimation(animation)),
+      Future<Object>.value(DecodedAnimation(_blink())),
       scale: 1,
-      upload: _stubUpload,
+      upload: uploads.call,
+      clock: clock,
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 1));
+    await _settle(tester);
     // Nothing was listening while the decode resolved: nothing was uploaded,
-    // and the timer is not running yet either.
+    // and no clock is running either.
     final seen = <ImageInfo>[];
     final listener = ImageStreamListener((info, _) => seen.add(info));
     completer.addListener(listener);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 1));
+    await _settle(tester);
     expect(seen, hasLength(1), reason: 'the first frame arrives with the listener');
 
     completer.removeListener(listener);
+    final atPause = uploads.total;
     await tester.pump(const Duration(milliseconds: 200));
     expect(seen, hasLength(1), reason: 'a hidden animation stops ticking');
+    expect(uploads.total, atPause, reason: 'and it uploads nothing while hidden');
+  });
+
+  testWidgets('the next frame is uploaded before its deadline', (tester) async {
+    final clock = AnimationClock();
+    final uploads = _Uploads(clock);
+    final completer = RustImageCompleter(
+      Future<Object>.value(DecodedAnimation(_blink())),
+      scale: 1,
+      upload: uploads.call,
+      clock: clock,
+    );
+
+    final seen = <ImageInfo>[];
+    final listener = ImageStreamListener((info, _) => seen.add(info));
+    completer.addListener(listener);
+    await _settle(tester);
+
+    // Frame 0 is on screen and frame 1 is already uploaded: the 40 ms deadline
+    // only has to publish it.
+    expect(seen, hasLength(1));
+    expect(uploads.total, 2, reason: 'the frame after the visible one is prefetched');
+    expect(uploads.colours.last, [0, 0, 255, 255]);
+
+    await tester.pump(const Duration(milliseconds: 40));
+    await _settle(tester);
+    expect(seen, hasLength(2));
+    expect(uploads.total, 3, reason: 'publishing the prefetched frame uploads nothing');
+
+    completer.removeListener(listener);
+  });
+
+  testWidgets('a burst of animations uploads at most four frames at once', (tester) async {
+    final clock = AnimationClock();
+    final uploads = _Uploads(clock);
+    final completers = <RustImageCompleter>[];
+    final listeners = <ImageStreamListener>[];
+    final seen = <int>[];
+
+    for (var i = 0; i < 6; i++) {
+      final completer = RustImageCompleter(
+        Future<Object>.value(DecodedAnimation(_blink())),
+        scale: 1,
+        upload: uploads.call,
+        clock: clock,
+      );
+      completers.add(completer);
+      final listener = ImageStreamListener((info, _) => seen.add(i));
+      listeners.add(listener);
+      completer.addListener(listener);
+    }
+    await _settle(tester);
+
+    expect(seen, hasLength(6), reason: 'every picture gets its first frame');
+    expect(uploads.peak, lessThanOrEqualTo(AnimationClock.maxUploads));
+    expect(uploads.peak, AnimationClock.maxUploads, reason: 'the cap is actually reached');
+
+    for (var i = 0; i < completers.length; i++) {
+      completers[i].removeListener(listeners[i]);
+    }
   });
 }

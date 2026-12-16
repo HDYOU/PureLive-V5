@@ -2,6 +2,7 @@
 /// `common/styles`, `common/widgets`).
 library;
 
+export 'package:octo_image/octo_image.dart' show OctoImage;
 export 'package:remixicon/remixicon.dart';
 
 export 'src/icons/app_icons.dart';
@@ -50,7 +51,6 @@ export 'src/widgets/listenable_selector.dart';
 export 'src/widgets/live_room_card.dart';
 export 'src/widgets/loading_styles.dart';
 export 'src/widgets/network_image.dart';
-export 'package:octo_image/octo_image.dart' show OctoImage;
 export 'src/widgets/overflow_marquee_text.dart';
 export 'src/widgets/page_title.dart';
 export 'src/widgets/pip_danmaku_preview.dart';
