@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -306,10 +307,70 @@ void main() {
     expect(closedWhileOpen, 2);
     // Disposal goes through ImageStreamCompleter's own lifecycle; calling it
     // twice must not close the handle twice either.
-    completer.onDisposed();
-    completer.onDisposed();
+    completer
+      ..onDisposed()
+      ..onDisposed();
     // Reading a closed handle throws instead of touching freed memory.
     expect(() => handle.frame(0), throwsA(isA<ImageCodecException>()));
+  });
+
+  testWidgets('a stream disposed while its decode is in flight still gives the '
+      'handle back', (tester) async {
+    if (!RustImageDecoder.load(path: '../live_image_codec/native/linux-x64/liblive_image_codec.so')) {
+      markTestSkipped('native library not built: ${RustImageDecoder.loadError}');
+      return;
+    }
+    final bytes = File('../live_image_codec/rust/testdata/anim_4x4.gif').readAsBytesSync();
+    final handle = RustAnimationHandle.open(bytes)!;
+    final openedBefore = RustImageCompleter.debugSourcesOpened;
+    final closedBefore = RustImageCompleter.debugSourcesClosed;
+
+    // A tile that scrolls off releases its listener before the bytes arrive:
+    // the stream is disposed first, the decode lands afterwards. The frames
+    // must be handed back, not attached to a stream that will never close them.
+    final gate = Completer<Object>();
+    final completer = RustImageCompleter(
+      gate.future,
+      scale: 1,
+      upload: _stubUpload,
+      clock: AnimationClock(),
+      phases: AnimationPhaseRegistry(),
+    );
+    final listener = ImageStreamListener((_, _) {});
+    completer
+      ..addListener(listener)
+      ..removeListener(listener);
+    gate.complete(handle);
+    await _settle(tester);
+
+    expect(RustImageCompleter.debugSourcesOpened - openedBefore, 1);
+    expect(
+      RustImageCompleter.debugSourcesClosed - closedBefore,
+      1,
+      reason: 'the handle arrived after disposal and was never closed',
+    );
+    expect(() => handle.frame(0), throwsA(isA<ImageCodecException>()));
+  });
+
+  testWidgets('a one-frame animation whose upload throws still gives its '
+      'frames back', (tester) async {
+    final openedBefore = RustImageCompleter.debugSourcesOpened;
+    final closedBefore = RustImageCompleter.debugSourcesClosed;
+    final still = RustAnimation(width: 2, height: 2, frames: <AnimationFrame>[_frame(255, 0, 0, 40)]);
+    final completer = RustImageCompleter(
+      Future<Object>.value(DecodedAnimation(still)),
+      scale: 1,
+      upload: (_) => throw StateError('upload refused'),
+      clock: AnimationClock(),
+      phases: AnimationPhaseRegistry(),
+    );
+    Object? reported;
+    completer.addListener(ImageStreamListener((_, _) {}, onError: (error, _) => reported = error));
+    await _settle(tester);
+
+    expect(reported, isA<StateError>());
+    expect(RustImageCompleter.debugSourcesOpened - openedBefore, 1);
+    expect(RustImageCompleter.debugSourcesClosed - closedBefore, 1, reason: 'the frames were dropped by the throw');
   });
 
   testWidgets('a stale phase restarts from the first frame', (tester) async {

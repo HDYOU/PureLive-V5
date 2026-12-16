@@ -118,8 +118,14 @@ final class RustImageProvider extends ImageProvider<RustImageProvider> {
         maxWidth: key.maxWidth,
         maxHeight: key.maxHeight,
       );
-      if (decoded is RustAnimationHandle) return decoded;
-      return await RustImageDecoder.image(decoded as RgbaImage);
+      // A handle when the decoder had room, a whole sequence when it was at its
+      // ceiling: the completer plays either, so both are passed straight on.
+      // Uploading a still here is the only case that needs the engine.
+      return switch (decoded) {
+        RustAnimationHandle() || DecodedAnimation() => decoded,
+        RgbaImage() => await RustImageDecoder.image(decoded),
+        _ => throw StateError('unexpected decode result: $decoded'),
+      };
     } on ImageCodecException {
       // A format this build does not read: let the engine try, as before.
       return await RustImageDecoder.decodeWithFlutter(bytes, targetWidth: key.maxWidth, targetHeight: key.maxHeight);

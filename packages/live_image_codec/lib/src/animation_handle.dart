@@ -173,12 +173,16 @@ final class RustAnimationHandle {
   }
 
   /// Drops the frames. Idempotent, so a [Finalizer] and an explicit call can
-  /// both happen.
+  /// both happen, and so can two callers that each believe they own it.
   void close() {
+    if (_closed) return;
+    _closed = true;
     _finalizer.detach(this);
     _releaseScratch();
     _native.animClose(_handle);
   }
+
+  bool _closed = false;
 }
 
 /// Opens an animation without wrapping it, for a worker that only forwards the

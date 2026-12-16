@@ -114,6 +114,18 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
   /// Set once the stream itself is gone: nothing may publish afterwards.
   bool _closed = false;
 
+  /// Test-only: animation sources taken over and given back.
+  ///
+  /// A handle whose source is never disposed is 12 MiB of native memory held
+  /// until the library's ceiling is full, which is exactly the leak this pair
+  /// is meant to catch: every path that takes a source must give it back.
+  @visibleForTesting
+  static int debugSourcesOpened = 0;
+
+  /// Test-only counterpart of [debugSourcesOpened].
+  @visibleForTesting
+  static int debugSourcesClosed = 0;
+
   Future<void> _load() async {
     try {
       final decoded = await _decoded;
@@ -125,16 +137,25 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
         setImage(ImageInfo(image: decoded, scale: scale));
         return;
       }
-      final source = switch (decoded) {
-        DecodedAnimation(:final animation) => _HeapSource(animation),
-        RustAnimationHandle() => _HandleSource(decoded),
-        _ => throw StateError('not an animation: $decoded'),
-      };
+      final source = _sourceFor(decoded);
+      // The stream may have gone away while this decode was still in flight — a
+      // tile that scrolled off releases its listener before the bytes arrive.
+      // Frames attached after that are never closed: `onDisposed` already ran,
+      // so the handle would hold its native frames for the whole session.
+      if (_closed) {
+        _disposeSource(source);
+        return;
+      }
       if (!source.isAnimated) {
         // A one-frame GIF: upload it like a still rather than arming a timer
         // that would only ever show the same pixels again.
-        final image = await _upload(source.rgbaAt(0));
-        source.dispose();
+        final ui.Image image;
+        try {
+          image = await _upload(source.rgbaAt(0));
+        } finally {
+          // Also when the upload throws: the frames are of no use afterwards.
+          _disposeSource(source);
+        }
         if (_closed) {
           image.dispose();
           return;
@@ -260,6 +281,23 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
 
   RgbaImage _pixelsOf(int index) => _frames!.rgbaAt(index);
 
+  /// Wraps what the decoder handed over, and counts it for the leak test.
+  static _AnimationSource _sourceFor(Object decoded) {
+    final source = switch (decoded) {
+      DecodedAnimation(:final animation) => _HeapSource(animation),
+      RustAnimationHandle() => _HandleSource(decoded),
+      _ => throw StateError('not an animation: $decoded'),
+    };
+    debugSourcesOpened++;
+    return source;
+  }
+
+  /// Gives a source back exactly once, whatever route it leaves by.
+  static void _disposeSource(_AnimationSource source) {
+    source.dispose();
+    debugSourcesClosed++;
+  }
+
   void _rememberPhase() {
     final key = phaseKey;
     if (key == null || _frames == null) return;
@@ -303,8 +341,9 @@ final class RustImageCompleter extends ImageStreamCompleter implements Animation
     _pause();
     // The handle's frames are 12 MiB a picture for a 24-frame emote: give them
     // back with the stream, not when the GC gets round to a `ui.Image`.
-    _frames?.dispose();
+    final frames = _frames;
     _frames = null;
+    if (frames != null) _disposeSource(frames);
     super.onDisposed();
   }
 }
@@ -353,6 +392,11 @@ final class _HandleSource implements _AnimationSource {
   Duration delay(int index) => _handle.delay(index);
 
   /// Copies just this frame out of the native sequence.
+  ///
+  /// A fresh list each time, not one reused buffer: the engine's
+  /// `ImmutableBuffer.fromUint8List` copies through a completion callback, so a
+  /// prefetch and the frame on screen can be copying at the same time and a
+  /// shared buffer would let one overwrite the other's pixels.
   @override
   RgbaImage rgbaAt(int index) => RgbaImage(pixels: _handle.frame(index), width: _handle.width, height: _handle.height);
 

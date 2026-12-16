@@ -605,10 +605,21 @@ abstract final class RustImageDecoder {
       height: height,
       pixelFormat: ui.PixelFormat.rgba8888,
     );
-    final codec = await descriptor.instantiateCodec();
-    final frame = await codec.getNextFrame();
-    descriptor.dispose();
-    return frame.image;
+    // The descriptor owns the buffer, and the codec owns a reference to the
+    // descriptor's data rather than to the descriptor: both are handed back
+    // here. Without the codec dispose, playing a 24-frame emote left 24 codecs
+    // (and their native copies) waiting for a GC pass, every loop.
+    try {
+      final codec = await descriptor.instantiateCodec();
+      try {
+        final frame = await codec.getNextFrame();
+        return frame.image;
+      } finally {
+        codec.dispose();
+      }
+    } finally {
+      descriptor.dispose();
+    }
   }
 
   static PliNative _require() {
