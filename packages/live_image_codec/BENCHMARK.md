@@ -105,15 +105,16 @@ GIF、APNG 与动画 WebP 交给 Rust 逐帧解，一帧不丢：
 - 延迟来自容器并夹在 10–1000 ms，`0` 按 100 ms（浏览器也这么理解"越快越好"）。
 - 上限 `256` 帧 / `64 MiB`（按输出尺寸算）：表情是 5–40 帧，256 帧的"动图"其实是视频，
   拒绝它比让它占满堆更合适。
-- **一次解完，不再回 FFI**：`DecodeWorkers.decodeAny` 在 worker 里判定"还是不是动图"，
-  是就把所有帧用 `TransferableTypedData` 搬回 UI isolate，之后每一帧只是本地一次
-  `ui.ImageDescriptor.raw` 上传，解码时长完全不占 UI。
+- **一次解完**：`DecodeWorkers.decodeAnyToHandle` 在 worker 里判定"还是不是动图"，
+  是就在 worker 里开句柄（帧留在 Rust，见下一节），之后每帧只是把一帧拷回 UI isolate
+  再上传一次，解码时长完全不占 UI，帧也不进 Dart 堆。
 - 播放由 `live_ui` 的 `RustImageCompleter` 驱动：`Timer` 按容器延迟推进，没有监听者
   （滚出屏幕）就停表，回来从同一帧继续。`MultiFrameImageStreamCompleter` 用不了——它
   驱动的是 `ui.Codec`，而 `ui.Codec` 只能从编码字节或**单帧** raw buffer 造出来。
-- 单帧 GIF / 单帧 WebP 走同一条路，但只上传一次、不装表（`isAnimated` 为假就按静图发）。
-- 内存代价：整段帧驻留在 Dart 堆上（24 帧 480×270 ≈ 12 MiB，压缩文件只有 1.5 MiB）。
-  `64 MiB` 上限就是为了这个；真正按需解帧要 Rust 侧持有句柄，等有更大的动图再谈。
+- 单帧 GIF / 单帧 WebP 走同一条路，但只上传一次、不装表（`isAnimated` 为假就按静图发），
+  句柄随即关闭。
+- 内存代价：整段帧由句柄持有在 Rust（24 帧 480×270 ≈ 12 MiB），Dart 侧同时只有一帧
+  的拷贝；句柄总量由 `MAX_HELD_BYTES = 96 MiB` 兜住，超了就退回整段帧的老路。
 - 循环次数目前不读：容器说"播一次"的也会一直循环。聊天里的表情几乎都是无限循环，
   真需要时 `wpd` 的 `info().loop_count` 和 `image` 的 `AnimationDecoder::loop_count`
   都已经在手边。
@@ -132,9 +133,34 @@ GIF、APNG 与动画 WebP 交给 Rust 逐帧解，一帧不丢：
   重建 completer（`ImageProvider` 的等值含解码框，改列宽就会重建）时接着播，
   10 秒内有效、最多 64 条。
 - **看不见就不占**：最后一个监听者离开时停表并释放预取帧的 `ui.Image`；帧数据
-  留在 Dart 堆里（上限 64 MiB），回来重传一帧即可。
+  交给句柄（见下）留在 Rust 里，回来取一帧即可。
 
 帧的时间戳仍来自容器：90 ms 的 GIF 帧不是整数个 VSync，硬对齐会漂移。
+
+#### 帧留在 Rust：句柄
+
+`RustImageDecoder.decodeAnimation` 会把每一帧作为 `Uint8List` 交到 Dart 堆上：一个
+24 帧 480×270 的表情包就是 12 MiB。这对 `ImageCache` 是隐形的 —— 它按第一个
+`ui.Image` 记一次 `sizeBytes`，之后 `setImage` 不更新（`_CachedImage.sizeBytes` 在首次
+`ImageInfo` 到达时捕获），所以一屏动图能把堆涨到没有任何东西负责回收。
+
+`pli_anim_open` 把整段解码结果留在 Rust，Dart 拿到一个句柄：
+
+| 入口 | 作用 |
+| --- | --- |
+| `pli_anim_open` | 解码整段，返回句柄（`0` = 不是动图 / 超上限） |
+| `pli_anim_info` | 帧数、宽高、stride |
+| `pli_anim_delay_ms` | 第 N 帧的延迟 |
+| `pli_anim_frame_into` | **只**把第 N 帧拷进调用方缓冲 |
+| `pli_anim_close` | 释放，重复调用是空操作 |
+
+Dart 侧是 `RustAnimationHandle`（`frameInto` 复用同一个 native scratch，不每帧分配），
+`RustImageDecoder.decodeAnyHandleAsync` 一次后台任务里判定并开句柄，`RustImageCompleter`
+每帧只 `frame(index)` 拷一份出来上传。驻留像素因此由解码器自己的
+`MAX_HELD_BYTES = 96 MiB` 兜住，而不是由用户滚了多久决定；超过上限时
+`pli_anim_open` 返回 `0`，Dart 退回整段帧的老路（功能不变，只是这一次占堆）。
+
+句柄由 completer 持有，`onDisposed` 时关闭 —— 和 `ui.Image` 一起还回去，不等 GC。
 
 同一进程实测（2 核，`pli_bench`）：
 
