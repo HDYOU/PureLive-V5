@@ -176,11 +176,9 @@ extension _RoomPlaybackOps on LiveRoomController {
     RoomPlaybackPreferenceToken? preferenceToken,
   }) async {
     final requested = _qualities[index];
-    final LivePlayUrlResolution resolution;
+    LivePlayUrlResolution resolution;
     try {
-      resolution = site is LivePlayRecoveryResolver && userChoice
-          ? await site.resolvePlayUrlsForRecovery(detail: _room, quality: requested)
-          : await site.resolvePlayUrls(detail: _room, quality: requested);
+      resolution = await _resolveQuality(requested, userChoice: userChoice);
     } on Object catch (error) {
       if (!_current(epoch)) return false;
       _logSiteFailure('urls', error);
@@ -215,12 +213,36 @@ extension _RoomPlaybackOps on LiveRoomController {
     // C01.4: a confirmed tier the list does not have (a Bilibili guest in a
     // room listed as 原画 only, served 250) is named by the platform, as the
     // recorder names it, and takes the requested entry's place.
-    final applied = resolveServedPlayQuality(
+    var applied = resolveServedPlayQuality(
       platform: site.id,
       qualities: _qualities,
       requested: requested,
       resolution: resolution,
     );
+    // Douyu answers a login that is running out with a lower tier than the
+    // one asked for, which is the "平台实际返回 xx，已按真实画质播放" notice.
+    // Renewing the login and signing once more is what the cookie page does
+    // by hand; done here, the asked tier comes back and the notice never
+    // shows. A guest, a renewal that changes nothing, or a second answer
+    // that is still limited keeps today's behaviour (the notice below).
+    if (applied.selectionId != requested.selectionId &&
+        (userChoice || !_servedToastShown) &&
+        await _renewLoginForQuality()) {
+      if (!_current(epoch)) return false;
+      final again = await _resolveQualityAgain(requested, userChoice: userChoice);
+      if (!_current(epoch)) return false;
+      if (again != null && again.hasSources) {
+        await ensureLocalNetworkFor(again.lines.map((line) => line.url), toast: toast);
+        if (!_current(epoch)) return false;
+        resolution = again;
+        applied = resolveServedPlayQuality(
+          platform: site.id,
+          qualities: _qualities,
+          requested: requested,
+          resolution: resolution,
+        );
+      }
+    }
     final appliedIndex = _qualities.indexWhere((q) => q.selectionId == applied.selectionId);
     final playing = appliedIndex >= 0 ? appliedIndex : index;
     if (applied.selectionId != requested.selectionId && (userChoice || !_servedToastShown)) {
@@ -264,6 +286,39 @@ extension _RoomPlaybackOps on LiveRoomController {
     );
     _preferenceCapture.observeCurrent();
     return _current(epoch);
+  }
+
+  /// Signs [quality]: recovery (fresh tokens, fresh room fields) for a user's
+  /// own choice on a platform that needs it, the plain answer otherwise.
+  Future<LivePlayUrlResolution> _resolveQuality(LivePlayQuality quality, {required bool userChoice}) =>
+      site is LivePlayRecoveryResolver && userChoice
+      ? site.resolvePlayUrlsForRecovery(detail: _room, quality: quality)
+      : site.resolvePlayUrls(detail: _room, quality: quality);
+
+  /// A second answer after the login was renewed; null when it fails, so the
+  /// first answer still opens the stream.
+  Future<LivePlayUrlResolution?> _resolveQualityAgain(LivePlayQuality quality, {required bool userChoice}) async {
+    try {
+      return await _resolveQuality(quality, userChoice: userChoice);
+    } on Object catch (error) {
+      _logSiteFailure('urls', error);
+      return null;
+    }
+  }
+
+  /// Renews the login of a site that asks for it, for a limited tier; false
+  /// when the site cannot renew or the renewal changed nothing
+  /// ([LiveLoginRenewer]).
+  Future<bool> _renewLoginForQuality() async {
+    final site = this.site;
+    if (site is! LiveLoginRenewer) return false;
+    final renewer = site as LiveLoginRenewer;
+    try {
+      return await renewer.renewLogin();
+    } on Object catch (error) {
+      _logSiteFailure('renew', error);
+      return false;
+    }
   }
 
   /// The plan of [resolution]; a carousel video starts where the platform's

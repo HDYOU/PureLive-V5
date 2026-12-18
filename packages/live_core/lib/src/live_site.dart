@@ -410,6 +410,19 @@ abstract interface class LivePlayRecoveryResolver {
   });
 }
 
+/// A platform whose answer depends on the freshness of its login: Douyu
+/// hands a login that is within its last day (or otherwise stale) a lower
+/// tier than the one asked for, which the player answers with
+/// "平台实际返回 xx，已按真实画质播放". Renewing the login before asking
+/// again is what gets the requested tier back.
+abstract interface class LiveLoginRenewer {
+  /// Renews the login now, even with days left on it, and reports whether the
+  /// stored login changed. False means there is nothing to renew with (a
+  /// guest, or no renewal credentials), and asking again cannot get another
+  /// tier.
+  Future<bool> renewLogin();
+}
+
 /// Lease times of short-lived signed URLs, so the player can renew before
 /// the server rejects a reconnect. Null keeps a source on the error path.
 abstract interface class LivePlayLeaseMetadata {

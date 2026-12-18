@@ -1020,6 +1020,45 @@ void main() {
       }
     });
 
+    test('renewLogin renews a login with days left and reports the change (the limited tier)', () async {
+      final fresh = 'dy_did=d0; acf_jwt_token=${_jwt(_captured.add(const Duration(days: 3)))}; LTP0=l0';
+      final vault = MemoryCookieVault()..set('douyu', fresh);
+      addTearDown(vault.dispose);
+      final store = _Store(vault);
+      final setup = _setup(
+        ['S06-encryption', 'S09-24422-r0-hw-h5'],
+        cookies: vault,
+        login: store,
+        script: {
+          _passport: [
+            _passportAnswer(['acf_jwt_token=$renewedToken']),
+          ],
+        },
+      );
+      expect(await setup.site.renewLogin(), isTrue, reason: 'days left are renewed on request, not only near the end');
+      expect(_paths(setup.http).last, _passport);
+      expect(store.saved.single.cookie, contains('acf_jwt_token=$renewedToken'));
+      final play = await setup.site.resolvePlayUrls(detail: _room('24422'), quality: _quality(0, ['hw-h5']));
+      expect(play.hasSources, isTrue);
+      expect(setup.http.requests.last.headers['cookie'], contains('acf_jwt_token=$renewedToken'));
+    });
+
+    test('renewLogin reports no change for a guest, no store, or an answer without Set-Cookie', () async {
+      for (final (cookie, withStore) in [('dy_did=d0', true), ('$expiredLogin; LTP0=l0', false)]) {
+        final vault = MemoryCookieVault()..set('douyu', cookie);
+        addTearDown(vault.dispose);
+        final setup = _setup([], cookies: vault, login: withStore ? _Store(vault) : null);
+        expect(await setup.site.renewLogin(), isFalse, reason: cookie);
+        expect(_count(setup.http, _passport), 0, reason: 'nothing to renew with, so no request ($cookie)');
+      }
+      final vault = MemoryCookieVault()..set('douyu', '$expiredLogin; LTP0=l0');
+      addTearDown(vault.dispose);
+      final store = _Store(vault);
+      final setup = _setup([], cookies: vault, login: store, extra: [_passportAnswer(const [])]);
+      expect(await setup.site.renewLogin(), isFalse);
+      expect(store.saved, isEmpty);
+    });
+
     test('renewSession: the merged cookie, null without Set-Cookie, NetworkFailure on the wire', () async {
       final setup = _setup(
         [],

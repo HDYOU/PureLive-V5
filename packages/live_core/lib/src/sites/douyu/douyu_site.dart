@@ -64,6 +64,7 @@ abstract interface class DouyuLoginStore {
 final class DouyuSite extends LiveSite
     with LiveSiteLinks
     implements
+        LiveLoginRenewer,
         LiveSiteRoomRefresher,
         LiveSiteFollowBatchRefresher,
         LiveSiteRecordRoomResolver,
@@ -729,6 +730,18 @@ final class DouyuSite extends LiveSite
         _renewal = null;
       }
     }());
+  }
+
+  /// Renews the login at once, even with days left, because a play answer
+  /// confirmed another rate than the one asked for — the player then says
+  /// "平台实际返回 xx，已按真实画质播放" (see [LiveLoginRenewer]). True when
+  /// the stored cookie changed, so asking again can get the asked rate.
+  @override
+  Future<bool> renewLogin() async {
+    final cookie = _account();
+    if (_login == null || cookie.isEmpty) return false;
+    await _renew(force: true);
+    return _account() != cookie;
   }
 
   /// Renews login [cookie] at the passport with [ltp0] and [did]: that
