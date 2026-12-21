@@ -562,12 +562,22 @@ extension _LivePlayPageLayouts on _LivePlayPageState {
                 decoration: BoxDecoration(
                   border: Border(left: BorderSide(color: tokens.borderSubtle)),
                 ),
-                child: _chatColumn(
-                  controller,
-                  showReplayEntry: false,
-                  // Folded to nothing (width 0): the list keeps its place and
-                  // its lines, and stops rebuilding until it is unfolded.
-                  onScreen: !collapsed,
+                // Folded away, the column is not built at all: it would
+                // otherwise lay out its info bar, tabs, list and composer at
+                // full width under a box of none, every frame (U.2d change 7).
+                // The fold's own 200 ms keep it so the column is seen sliding
+                // shut; its place and lines come back from the page's memory
+                // when it unfolds.
+                child: _FoldAway(
+                  folded: collapsed,
+                  duration: still ? Duration.zero : const Duration(milliseconds: 200),
+                  builder: () => _chatColumn(
+                    controller,
+                    showReplayEntry: false,
+                    // Folded to nothing (width 0): the list keeps its place
+                    // and its lines, and stops rebuilding until it unfolds.
+                    onScreen: !collapsed,
+                  ),
                 ),
               ),
             ),
@@ -603,6 +613,53 @@ extension _LivePlayPageLayouts on _LivePlayPageState {
           : row,
     );
   }
+}
+
+/// Builds [builder]'s widget unless [folded], and keeps it for [duration]
+/// after it folds so a column that slides shut is still seen doing it; not
+/// built at all while it stays folded.
+class _FoldAway extends StatefulWidget {
+  const new({required this.folded, required this.duration, required this.builder});
+
+  final bool folded;
+  final Duration duration;
+  final Widget Function() builder;
+
+  @override
+  State<_FoldAway> createState() => _FoldAwayState();
+}
+
+class _FoldAwayState extends State<_FoldAway> {
+  Timer? _timer;
+  late bool _gone = widget.folded;
+
+  @override
+  void didUpdateWidget(_FoldAway oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.folded == oldWidget.folded) return;
+    _timer?.cancel();
+    _timer = null;
+    if (!widget.folded) {
+      _gone = false;
+      return;
+    }
+    if (widget.duration == Duration.zero) {
+      _gone = true;
+      return;
+    }
+    _timer = Timer(widget.duration, () {
+      if (mounted) setState(() => _gone = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _gone ? const SizedBox.shrink() : widget.builder();
 }
 
 /// Minimal translucent edge handle revealed only when the right column is

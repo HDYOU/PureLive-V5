@@ -21,6 +21,7 @@ import 'package:pure_live/app/desktop/desktop_window.dart';
 import 'package:pure_live/app/services.dart';
 import 'package:pure_live/features/live_play/buttons/room_menu_button.dart';
 import 'package:pure_live/features/live_play/buttons/stream_menu.dart';
+import 'package:pure_live/features/live_play/danmaku/chat_panel.dart';
 import 'package:pure_live/features/live_play/layout/room_info_bar.dart';
 import 'package:pure_live/features/live_play/live_play_page.dart';
 import 'package:pure_live/features/live_play/logic/background_playback.dart';
@@ -722,6 +723,22 @@ void main() {
       );
       expect(tester.getSize(_key('live-play-chat-box')).width, 0, reason: 'remembered');
       await _close(tester, next);
+    });
+
+    testWidgets('U.2d change 7: a folded chat column is not built at all, and is built again when it unfolds', (
+      tester,
+    ) async {
+      final room = await _pump(tester, width: 1280, height: 800, platform: TargetPlatform.windows);
+      expect(find.byType(ChatPanel), findsOneWidget);
+      await _tap(tester, 'live-play-chat-column');
+      await tester.pump(const Duration(milliseconds: 300));
+      await _settle(tester);
+      expect(find.byType(ChatPanel), findsNothing, reason: 'folded to nothing: no panel, no list, no composer');
+      await _tap(tester, 'live-play-chat-handle');
+      await tester.pump(const Duration(milliseconds: 300));
+      await _settle(tester);
+      expect(find.byType(ChatPanel), findsOneWidget);
+      await _close(tester, room);
     });
 
     testWidgets('B09 c5: collapsed edge expand handle shows and hides with the controls at the right edge', (
