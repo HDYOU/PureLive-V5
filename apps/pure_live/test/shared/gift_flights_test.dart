@@ -194,7 +194,8 @@ void main() {
     final picture = _Picture();
     picture.flights
       ..add(_gift('甲', '告白气球', value: 52000, comboKey: 'c'))
-      ..add(_gift('甲', '告白气球', value: 52000, comboKey: 'c', count: 4));
+      // v6.1: a message's totalValue is for its own count (4 pieces), so 4 x 52 yuan.
+      ..add(_gift('甲', '告白气球', value: 208000, comboKey: 'c', count: 4));
     expect(picture.words, ['甲 送出 告白气球 ×1 52 元']);
     for (var i = 0; i < 5; i++) {
       picture.wait(1);
