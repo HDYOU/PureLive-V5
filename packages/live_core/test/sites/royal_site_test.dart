@@ -144,8 +144,15 @@ void main() {
       expect(profile.flag, '🇬🇧');
       // The site states neither for some rooms: both are left out.
       expect(RoyalApi.profile(jsonDecode('{"status":"success","result":{}}')), isNull);
-      expect(RoyalApi.profile(jsonDecode('{"status":"success","result":{"miniProfile":'
-          '{"profileDetails":{"age":{"value":{"text":""}},"languages":{"items":[]}}}}}')), isNull);
+      expect(
+        RoyalApi.profile(
+          jsonDecode(
+            '{"status":"success","result":{"miniProfile":'
+            '{"profileDetails":{"age":{"value":{"text":""}},"languages":{"items":[]}}}}}',
+          ),
+        ),
+        isNull,
+      );
       expect(RoyalApi.flagEmoji('cn'), '🇨🇳');
       expect(RoyalApi.flagEmoji(''), isEmpty);
     });
@@ -228,12 +235,7 @@ void main() {
       const area = LiveArea(platform: 'royal', areaType: 'catalog', areaId: 'asian', areaName: '亚洲');
       final page = await RoyalSite(http).getDirectoryPage(page: 2, category: area);
       final url = http.requests.single;
-      expect(url.queryParameters, {
-        'livetab': 'female',
-        'category': 'asian',
-        'offset': '72',
-        'limit': '72',
-      });
+      expect(url.queryParameters, {'livetab': 'female', 'category': 'asian', 'offset': '72', 'limit': '72'});
       expect(page.page, 2);
       expect(page.rooms.first.areaId, 'asian');
       expect(page.rooms.first.area, '亚洲');
@@ -269,11 +271,10 @@ void main() {
     test('a live room: the master from its video server, the stream as its card', () async {
       final http = _FakeHttp({'/tools/amf.php': _liveRoomData, '/get-member-chat-data': _chatData});
       final room = await RoyalSite(http).getRoomDetail(roomId: 'anna-1');
-      expect(
-        http.requests.map((url) => url.path),
-        ['/tools/amf.php', '/get-member-chat-data'],
-        reason: 'no page is read',
-      );
+      expect(http.requests.map((url) => url.path), [
+        '/tools/amf.php',
+        '/get-member-chat-data',
+      ], reason: 'no page is read');
       expect(room.nick, 'Anna');
       expect(room.isLiveNow, isTrue);
       final data = room.data! as RoyalRoomData;
@@ -297,7 +298,10 @@ void main() {
       expect(area.areaName, '跳舞');
       // The tag carries the site's icon template, and [RoyalApi.tag] fills
       // its size and extension in; a room's own area keeps no picture.
-      expect(RoyalApi.tag(jsonDecode(_chatData))?.icon, 'https://i.bgicdn.com/images/tags/default/dancing/16/2x/img.webp');
+      expect(
+        RoyalApi.tag(jsonDecode(_chatData))?.icon,
+        'https://i.bgicdn.com/images/tags/default/dancing/16/2x/img.webp',
+      );
     });
 
     test("a tag lists its own rooms from the site's listing", () async {
@@ -335,10 +339,7 @@ void main() {
     test('a tag answer that is not a listing is a NotFound', () async {
       final http = _FakeHttp({'/tools/listing_v3.php': 'null'});
       const area = LiveArea(platform: 'royal', areaType: 'tag', areaId: 'female/dancing', areaName: 'dancing');
-      await expectLater(
-        RoyalSite(http).getDirectoryPage(category: area),
-        throwsA(isA<NotFound>()),
-      );
+      await expectLater(RoyalSite(http).getDirectoryPage(category: area), throwsA(isA<NotFound>()));
     });
 
     test('a follow batch is one request for ten rooms, and it says who is live', () async {
@@ -485,7 +486,12 @@ void main() {
 
       final http = _FakeHttp({'/tools/listing_v3.php': _tagListing});
       await RoyalSite(http).getDirectoryPage(category: anal);
-      expect(http.requests.single.queryParameters, {'livetab': 'female', 'tag': 'anal-play', 'offset': '0', 'limit': '72'});
+      expect(http.requests.single.queryParameters, {
+        'livetab': 'female',
+        'tag': 'anal-play',
+        'offset': '0',
+        'limit': '72',
+      });
     });
 
     test('a catalogue entry shows the icon the site gives its interest', () async {
@@ -500,9 +506,8 @@ void main() {
 
       // An interest the site does give an icon gets it, its size and
       // extension filled in (the site spells the code with underscores).
-      final icons = await RoyalSite(
-        _FakeHttp({'https://i.bgicdn.com/images/tags/default/big_tits/16/2x/img.webp': ''}),
-      ).getCategories(1, 30);
+      final icons = await RoyalSite(_FakeHttp({'https://i.bgicdn.com/images/tags/default/big_tits/16/2x/img.webp': ''}))
+          .getCategories(1, 30);
       expect(
         icons.first.children.firstWhere((area) => area.areaId == 'big-tits').areaPic,
         'https://i.bgicdn.com/images/tags/default/big_tits/16/2x/img.webp',

@@ -280,8 +280,7 @@ final class EmoteLibrary {
       // ROYAL's emoticons are the site's own table, not a bundled list, and
       // its codes are words: `:hi`, `:0`, `:big_130`.
       return _tables[platform] = EmoteTable.of({
-        for (final entry in royalEmotes.entries)
-          entry.key: (asset: '', url: '$royalSmilesBase${entry.value}'),
+        for (final entry in royalEmotes.entries) entry.key: (asset: '', url: '$royalSmilesBase${entry.value}'),
       }, boundary: true);
     }
     try {

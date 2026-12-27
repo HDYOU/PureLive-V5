@@ -85,15 +85,20 @@ String _tipPush({int amount = 38, String username = 'patron', String displayName
     });
 
 /// One pushed notice; [message] is what the site puts in `body.message`.
-String _noticePush({
-  String message = 'Welcome to the room, be nice!',
-  String user = _slug,
-  int ts = 1797257820000,
-}) => jsonEncode({
-  'type': 'ServerMessageEvent:INCOMING_NOTICE',
-  'body': {'message': message, 'type': 'notice', 'style': <String, Object?>{}, 'u': user, 'r': _slug, 'lang': 'enc:', 'cyr': false},
-  'ts': ts,
-});
+String _noticePush({String message = 'Welcome to the room, be nice!', String user = _slug, int ts = 1797257820000}) =>
+    jsonEncode({
+      'type': 'ServerMessageEvent:INCOMING_NOTICE',
+      'body': {
+        'message': message,
+        'type': 'notice',
+        'style': <String, Object?>{},
+        'u': user,
+        'r': _slug,
+        'lang': 'enc:',
+        'cyr': false,
+      },
+      'ts': ts,
+    });
 
 final class _Http implements LiveHttp {
   new(this.script);
@@ -151,7 +156,6 @@ final class _Channel implements SocketChannel {
 final class _Connector {
   new();
 
-
   final List<Uri> endpoints = [];
   final List<Map<String, String>> headers = [];
   final List<_Channel> channels = [];
@@ -195,8 +199,10 @@ void main() {
     test('the room data request repeats args[] (a map would collapse them)', () {
       final body = RoyalDanmakuProtocol.roomDataBody(_slug);
       expect(body, 'method=getRoomData&args[]=$_slug&args[]=1&args[]=');
-      expect(RoyalDanmakuProtocol.roomDataUrl(DateTime.fromMillisecondsSinceEpoch(1797257800000)).toString(),
-          'https://cn.royalcams.com/tools/amf.php?t=1797257800000');
+      expect(
+        RoyalDanmakuProtocol.roomDataUrl(DateTime.fromMillisecondsSinceEpoch(1797257800000)).toString(),
+        'https://cn.royalcams.com/tools/amf.php?t=1797257800000',
+      );
       expect(RoyalDanmakuProtocol.roomDataHeaders(_slug), {
         'user-agent': lc.RoyalApi.userAgent,
         'x-requested-with': 'XMLHttpRequest',
@@ -245,14 +251,11 @@ void main() {
 
     test('join frames and the keep-alive', () {
       final session = RoyalDanmakuProtocol.session(jsonDecode(_roomData()))!;
-      expect(
-        jsonDecode(RoyalDanmakuProtocol.joinRoom(1, _slug, session)),
-        {
-          'id': 1,
-          'name': 'joinRoom',
-          'args': [_slug, session.guest, session.dataKey],
-        },
-      );
+      expect(jsonDecode(RoyalDanmakuProtocol.joinRoom(1, _slug, session)), {
+        'id': 1,
+        'name': 'joinRoom',
+        'args': [_slug, session.guest, session.dataKey],
+      });
       expect(jsonDecode(RoyalDanmakuProtocol.connect(2)), {
         'id': 2,
         'name': 'ChatModule.connect',
@@ -287,7 +290,12 @@ void main() {
       final private = RoyalDanmakuProtocol.decode(
         jsonEncode({
           'type': 'ServerMessageEvent:CHAT_INCOMING_MESSAGE',
-          'body': {'id': '9', 'type': 'private-chat', 'message': 'hi', 'author': {'username': 'x'}},
+          'body': {
+            'id': '9',
+            'type': 'private-chat',
+            'message': 'hi',
+            'author': {'username': 'x'},
+          },
         }),
       );
       expect(private.messages, isEmpty);
@@ -361,10 +369,10 @@ void main() {
           'ts': 1797274800420,
         }),
       ).messages;
-      expect([for (final message in goal) message.message], [
-        '目标「squirt」已达成，共 3000 元',
-        '代币目标「gift for Alice」 4207 / 51700 元，还差 47493 元',
-      ]);
+      expect(
+        [for (final message in goal) message.message],
+        ['目标「squirt」已达成，共 3000 元', '代币目标「gift for Alice」 4207 / 51700 元，还差 47493 元'],
+      );
       expect(goal.first.type, lc.LiveMessageType.notice);
       expect(goal.first.data, lc.LiveNoticeKind.system);
     });
@@ -449,10 +457,10 @@ void main() {
         resolved: {':neznost': 'https://i.bgicdn.com$picture'},
       );
       expect(read.codes, isEmpty);
-      expect([for (final emote in read.messages.single.emotes) '${emote.code} ${emote.url}'], [
-        ':hi https://i.bgicdn.com/images/chat/smiles/v3/hi.gif',
-        ':neznost https://i.bgicdn.com$picture',
-      ]);
+      expect(
+        [for (final emote in read.messages.single.emotes) '${emote.code} ${emote.url}'],
+        [':hi https://i.bgicdn.com/images/chat/smiles/v3/hi.gif', ':neznost https://i.bgicdn.com$picture'],
+      );
       // Read once more, the line keeps the picture even though the answer is old.
       expect(read.messages.single.message, text);
     });
@@ -506,20 +514,35 @@ void main() {
       expect(connection.isConnected, isFalse, reason: 'the open socket is not a joined room');
 
       await channel.receive(
-        jsonEncode({'id': 1, 'result': {'status': 'public', 'clientId': 'c-1', 'trackList': <Object>[]}}),
+        jsonEncode({
+          'id': 1,
+          'result': {'status': 'public', 'clientId': 'c-1', 'trackList': <Object>[]},
+        }),
       );
       expect(events.whereType<DanmakuReady>(), hasLength(1));
       expect(
         channel.sent.map((frame) => jsonDecode(frame as String)),
         containsAllInOrder([
-          {'id': 2, 'name': 'ChatModule.connect', 'args': ['public-chat']},
+          {
+            'id': 2,
+            'name': 'ChatModule.connect',
+            'args': ['public-chat'],
+          },
           // The viewer count comes from the user list, not from a push.
-          {'id': 3, 'name': 'ChatModule.syncUserList', 'args': ['public-chat']},
+          {
+            'id': 3,
+            'name': 'ChatModule.syncUserList',
+            'args': ['public-chat'],
+          },
         ]),
       );
       // The user list answer is the room's viewers: members plus guests.
       await channel.receive(
-        jsonEncode({'id': 3, 'result': {'totalUsers': 20, 'totalGuests': 61, 'userListLimit': -1}, 'error': null}),
+        jsonEncode({
+          'id': 3,
+          'result': {'totalUsers': 20, 'totalGuests': 61, 'userListLimit': -1},
+          'error': null,
+        }),
       );
       final audience = _messages(events).last;
       expect(audience.type, lc.LiveMessageType.online);
@@ -531,22 +554,32 @@ void main() {
       await channel.receive(
         jsonEncode({
           'id': 2,
-          'result': {'type': 'public-chat', 'history': [(jsonDecode(_chatPush(id: '48', message: 'earlier')) as Map)['body']]},
+          'result': {
+            'type': 'public-chat',
+            'history': [(jsonDecode(_chatPush(id: '48', message: 'earlier')) as Map)['body']],
+          },
         }),
       );
       await channel.receive(_chatPush(id: '51', message: 'now'));
       await channel.receive(_tipPush());
-      expect([
-        for (final message in _messages(events))
-          if (message.type != lc.LiveMessageType.online) message.message,
-      ], ['earlier', 'now', '代币 ×38']);
+      expect(
+        [
+          for (final message in _messages(events))
+            if (message.type != lc.LiveMessageType.online) message.message,
+        ],
+        ['earlier', 'now', '代币 ×38'],
+      );
 
       channel.sent.clear();
       connection.heartbeat();
       // The keep-alive also refreshes the count: the server pushes none.
       expect(channel.sent.map((frame) => jsonDecode(frame as String)), [
         {'id': 4, 'name': 'ping', 'args': <Object>[]},
-        {'id': 5, 'name': 'ChatModule.syncUserList', 'args': ['public-chat']},
+        {
+          'id': 5,
+          'name': 'ChatModule.syncUserList',
+          'args': ['public-chat'],
+        },
       ]);
       await connection.close();
     });
@@ -579,15 +612,19 @@ void main() {
       await connection.connect(_args);
       final channel = connector.channels.single;
       await channel.receive(
-        jsonEncode({'id': 1, 'result': {'status': 'public', 'clientId': 'c-1', 'trackList': <Object>[]}}),
+        jsonEncode({
+          'id': 1,
+          'result': {'status': 'public', 'clientId': 'c-1', 'trackList': <Object>[]},
+        }),
       );
       await channel.receive(_chatPush(message: 'look :neznost'));
       await _until(() => _messages(events).any((message) => message.message.contains('neznost')));
       final line = _messages(events).last;
       expect(line.message, 'look :neznost');
-      expect([for (final emote in line.emotes) '${emote.code} ${emote.url}'], [
-        ':neznost https://i.bgicdn.com/smiley/07/55/neznost.gif',
-      ]);
+      expect(
+        [for (final emote in line.emotes) '${emote.code} ${emote.url}'],
+        [':neznost https://i.bgicdn.com/smiley/07/55/neznost.gif'],
+      );
       final ask = http.requests.last;
       expect(ask.method, 'GET');
       expect(ask.url.path, '/smile-autocompleter');
@@ -602,7 +639,9 @@ void main() {
     });
 
     test('a key refused three times ends without a socket', () async {
-      final http = _Http([LiveResponse(status: 500, bytes: const [], url: RoyalDanmakuProtocol.roomDataUrl(DateTime.now()))]);
+      final http = _Http([
+        LiveResponse(status: 500, bytes: const [], url: RoyalDanmakuProtocol.roomDataUrl(DateTime.now())),
+      ]);
       final connector = _Connector();
       final connection = RoyalDanmakuConnection(http: http, connector: connector.call);
       final events = _record(connection);

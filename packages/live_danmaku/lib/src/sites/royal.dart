@@ -168,11 +168,18 @@ abstract final class RoyalDanmakuProtocol {
   }
 
   /// The join frame: the room, the guest of [session] and its key.
-  static String joinRoom(int id, String slug, RoyalChatSession session) =>
-      jsonEncode({'id': id, 'name': 'joinRoom', 'args': [slug, session.guest, session.dataKey]});
+  static String joinRoom(int id, String slug, RoyalChatSession session) => jsonEncode({
+    'id': id,
+    'name': 'joinRoom',
+    'args': [slug, session.guest, session.dataKey],
+  });
 
   /// The subscription to the room's public chat.
-  static String connect(int id) => jsonEncode({'id': id, 'name': 'ChatModule.connect', 'args': ['public-chat']});
+  static String connect(int id) => jsonEncode({
+    'id': id,
+    'name': 'ChatModule.connect',
+    'args': ['public-chat'],
+  });
 
   /// The keep-alive: the backend's own `ping` command.
   static String heartbeat(int id) => jsonEncode({'id': id, 'name': 'ping', 'args': <Object>[]});
@@ -180,8 +187,11 @@ abstract final class RoyalDanmakuProtocol {
   /// The viewer count: the chat's own user list, whose answer totals the
   /// members and the guests in the room. Read after the chat is joined and
   /// again on every keep-alive, because the server pushes no count of its own.
-  static String userList(int id) =>
-      jsonEncode({'id': id, 'name': 'ChatModule.syncUserList', 'args': ['public-chat']});
+  static String userList(int id) => jsonEncode({
+    'id': id,
+    'name': 'ChatModule.syncUserList',
+    'args': ['public-chat'],
+  });
 
   /// The concurrent viewers of a user list answer (`totalUsers` + `totalGuests`).
   static int? viewers(Map<Object?, Object?> reply) {
@@ -222,8 +232,7 @@ abstract final class RoyalDanmakuProtocol {
   }
 
   /// Whether [text] writes [code] on a word boundary.
-  static bool _codeIn(String text, String code) =>
-      RegExp('${RegExp.escape(code)}(?![A-Za-z0-9_])').hasMatch(text);
+  static bool _codeIn(String text, String code) => RegExp('${RegExp.escape(code)}(?![A-Za-z0-9_])').hasMatch(text);
 
   /// The emoticon codes of [text] that the site's table does not cover, so
   /// they are asked for by name (`:neznost`, `:open_dk`). A code ends on a
@@ -246,8 +255,7 @@ abstract final class RoyalDanmakuProtocol {
 
   static final RegExp _emotePattern = RegExp(
     [
-      for (final code in royalEmotes.keys.toList()
-        ..sort((a, b) => b.length.compareTo(a.length)))
+      for (final code in royalEmotes.keys.toList()..sort((a, b) => b.length.compareTo(a.length)))
         '${RegExp.escape(code)}\\b',
     ].join('|'),
   );

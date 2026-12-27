@@ -213,7 +213,8 @@ abstract final class RoyalApi {
   /// uploaded ("User Submitted GIFs": `:neznost`, `:open_dk`), which are in
   /// no built-in table.
   static Uri emoteUrl(String code) =>
-      Uri.parse('$cn/smile-autocompleter').replace(queryParameters: {'q': code.startsWith(':') ? code.substring(1) : code, 'onlyGraphics': '1'});
+      Uri.parse('$cn/smile-autocompleter')
+          .replace(queryParameters: {'q': code.startsWith(':') ? code.substring(1) : code, 'onlyGraphics': '1'});
 
   /// Headers of the smile search: an XHR of a desktop browser (the site
   /// answers the panel's JSON only to one).
@@ -248,7 +249,8 @@ abstract final class RoyalApi {
   /// The site's chat data of [slug]: its mini profile lists the tags the chat
   /// header shows (`Interests:`), which `getRoomData` leaves out.
   static Uri chatDataUrl(String slug) =>
-      Uri.parse('$cn/get-member-chat-data').replace(queryParameters: {'username': slug, 'withMiniProfile': '1', 'liveTab': 'all'});
+      Uri.parse('$cn/get-member-chat-data')
+          .replace(queryParameters: {'username': slug, 'withMiniProfile': '1', 'liveTab': 'all'});
 
   /// A desktop browser's identity for the chat data request: the mobile pages
   /// answer without the mini profile, so a mobile user agent would get no
@@ -273,23 +275,22 @@ abstract final class RoyalApi {
   /// and [tag] is an interest of the chat header (`dancing`). A value the
   /// site does not know is dropped and the whole tab comes back, so neither
   /// is ever guessed.
-  static Uri listingUrl({required String tab, required int offset, required int limit, String? category, String? tag}) =>
-      Uri.parse('$cn/tools/listing_v3.php').replace(
-        queryParameters: {
-          'livetab': tab,
-          'category': ?category,
-          'tag': ?tag,
-          'offset': '$offset',
-          'limit': '$limit',
-        },
-      );
+  static Uri listingUrl({
+    required String tab,
+    required int offset,
+    required int limit,
+    String? category,
+    String? tag,
+  }) => Uri.parse('$cn/tools/listing_v3.php').replace(
+    queryParameters: {'livetab': tab, 'category': ?category, 'tag': ?tag, 'offset': '$offset', 'limit': '$limit'},
+  );
 
   /// The rooms of [slugs] in one answer (`h=`): the batch a follow list is
   /// refreshed with. The site caps it at ten rooms per request
   /// ([batchLimit]); a longer list is answered with the first ten only.
-  static Uri batchUrl(List<String> slugs) => Uri.parse('$cn/tools/listing_v3.php').replace(
-    queryParameters: {'offset': '0', 'limit': '$batchLimit', 'h': slugs.join(',')},
-  );
+  static Uri batchUrl(List<String> slugs) =>
+      Uri.parse('$cn/tools/listing_v3.php')
+          .replace(queryParameters: {'offset': '0', 'limit': '$batchLimit', 'h': slugs.join(',')});
 
   /// The most rooms one batch request answers.
   static const int batchLimit = 10;
@@ -415,16 +416,13 @@ abstract final class RoyalApi {
   /// The icon of a tag by [code] (`https://…/images/tags/default/dancing/16/
   /// 2x/img.webp`): the site serves one size only, for the tags that have a
   /// picture at all ([RoyalTag.icon] names the same template per room).
-  static String tagIconUrl(String code) =>
-      '$mediaBase/images/tags/default/$code/$tagIconSize/2x/img.webp';
+  static String tagIconUrl(String code) => '$mediaBase/images/tags/default/$code/$tagIconSize/2x/img.webp';
 
   /// A tag icon URL out of the site's template ([RoyalTag.icon]), or empty
   /// when the template names no picture.
   static String _icon(String template) {
     if (template.isEmpty) return '';
-    return _absolute(
-      template.replaceAll('{size}', tagIconSize).replaceAll('{ext}', 'webp'),
-    );
+    return _absolute(template.replaceAll('{size}', tagIconSize).replaceAll('{ext}', 'webp'));
   }
 
   /// The icon template of one tag entry (`icon.src`), or empty.

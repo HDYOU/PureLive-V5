@@ -161,8 +161,7 @@ final class RoyalSite extends LiveSite
 
   /// The name of tag [code] in Chinese: its own, or the site's text as it
   /// came (a tag nobody translated yet still names a room).
-  static String tagName(String code, {String fallback = ''}) =>
-      tagNames[code] ?? (fallback.isEmpty ? code : fallback);
+  static String tagName(String code, {String fallback = ''}) => tagNames[code] ?? (fallback.isEmpty ? code : fallback);
 
   /// The site's interests (its `tags`) that carry a picture of their own, and
   /// so can stand as an area with artwork: `anal-play`, `dancing`, `squirt`.
@@ -403,10 +402,7 @@ final class RoyalSite extends LiveSite
     final slugs = [for (final room in bySlug.values) room.roomId.trim()];
     for (var start = 0; start < slugs.length; start += RoyalApi.batchLimit) {
       final chunk = slugs.sublist(start, (start + RoyalApi.batchLimit).clamp(0, slugs.length));
-      final response = await _get(
-        RoyalApi.batchUrl(chunk),
-        headers: RoyalApi.listingHeaders(tab: 'female'),
-      );
+      final response = await _get(RoyalApi.batchUrl(chunk), headers: RoyalApi.listingHeaders(tab: 'female'));
       if (response.status < 200 || response.status >= 300) continue;
       final listing = RoyalApi.listing(response.json);
       if (listing == null) continue;
@@ -557,11 +553,7 @@ final class RoyalSite extends LiveSite
   static String _title(String name, RoyalProfile? profile) {
     final flag = profile?.flag ?? '';
     final age = profile?.age;
-    return [
-      if (flag.isNotEmpty) flag,
-      name,
-      if (age != null) '$age岁',
-    ].join(' ');
+    return [if (flag.isNotEmpty) flag, name, if (age != null) '$age岁'].join(' ');
   }
 
   // Streams -------------------------------------------------------------------
