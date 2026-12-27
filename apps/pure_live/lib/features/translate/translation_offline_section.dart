@@ -86,6 +86,10 @@ class _TranslationOfflineSectionState extends State<TranslationOfflineSection> {
               if (message != null) _notice(context, message, error: _operationError != null || offline.statusIsError),
               if (!offline.nativeSupported) _notice(context, 'Android 支持本机神经翻译；桌面端请使用本机 llama-server / Ollama 或局域网主机。'),
               for (final pack in OfflineTranslateBridge.supportedPacks.take(4)) _languageRow(context, pack),
+              // The pack itself is fetched by Play services; the download is
+              // pointed at the app's relay first, so 设置 → 代理 applies to it
+              // exactly as it does to the open-source packs below.
+              _notice(context, '语言包下载会先切到应用内代理中继（设置 → 代理 的同一路由），完成后恢复直连；中继不可用时仍按系统路由下载。'),
               ExpansionTile(
                 title: const Text('更多语种（西/法/德/俄/泰/越/印尼）'),
                 children: [

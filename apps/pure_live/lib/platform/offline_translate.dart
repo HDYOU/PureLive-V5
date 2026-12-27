@@ -5,6 +5,26 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:live_translate/live_translate.dart';
 
+/// The HTTP proxy in a `HttpClient.findProxy` directive (`PROXY host:port;
+/// DIRECT`), or null when the directive is `DIRECT`/unusable.
+///
+/// The app writes its proxy as that string for the open-source pack manager;
+/// the ML Kit pack download reads the same string, so both follow one setting.
+({String host, int port})? proxyEndpointOf(String directive) {
+  for (final part in directive.split(';')) {
+    final entry = part.trim();
+    if (entry.length <= 6 || entry.substring(0, 6).toUpperCase() != 'PROXY ') continue;
+    final address = entry.substring(6).trim();
+    final colon = address.lastIndexOf(':');
+    if (colon <= 0) continue;
+    final port = int.tryParse(address.substring(colon + 1));
+    final host = address.substring(0, colon).replaceAll(RegExp(r'^\[|\]$'), '');
+    if (host.isEmpty || port == null || port <= 0 || port > 65535) continue;
+    return (host: host, port: port);
+  }
+  return null;
+}
+
 /// Compact descriptor of an on-device offline neural translation language pack.
 @immutable
 final class OfflineLanguagePack {
@@ -121,6 +141,25 @@ final class OfflineTranslateBridge {
       return raw == null ? const {} : raw.toSet();
     } on PlatformException {
       return const {};
+    }
+  }
+
+  /// Routes the next ML Kit pack downloads through the app's own relay.
+  ///
+  /// ML Kit downloads a pack through Play services, which reads the system
+  /// route and knows nothing about 设置 → 代理. Pointing the process at the
+  /// relay ([host]:[port], the app's local one) puts that download on the same
+  /// route the open-source packs take; null for either field restores the
+  /// system route. Returns whether the native side accepted it; an old build
+  /// without the method leaves the download on the system route.
+  Future<bool> setDownloadProxy({String? host, int? port}) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      return await _channel.invokeMethod<bool>('setDownloadProxy', {'host': host, 'port': port}) ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 

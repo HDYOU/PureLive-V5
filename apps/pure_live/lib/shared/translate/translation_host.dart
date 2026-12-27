@@ -41,6 +41,8 @@ final class TranslationHost extends ChangeNotifier with WidgetsBindingObserver {
     offline = TranslationOfflineController(
       modelRootDir: modelRootDir ?? Directory('${Directory.systemTemp.path}${Platform.pathSeparator}purelive_models'),
       bridge: offlineBridge,
+      // One setting for both kinds of download: the open-source packs fetch
+      // through it themselves, the ML Kit pack has it handed to Play services.
       proxyResolver: modelDownloadProxyResolver,
       onChanged: () {
         if (_disposed) return;

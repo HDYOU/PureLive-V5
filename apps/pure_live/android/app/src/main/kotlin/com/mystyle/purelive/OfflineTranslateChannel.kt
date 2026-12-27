@@ -12,6 +12,12 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -22,18 +28,32 @@ import java.util.concurrent.ConcurrentHashMap
  * - In-memory cached installed model set (eliminates 10-25ms Play Services IPC per translate call).
  * - Explicit `warmUp(from, to)` on room entry to keep SentencePiece/NMT weights resident in RAM.
  * - Reusable thread-safe `Translator` cache keyed by `from->to`.
+ *
+ * The model download is the one thing this class cannot do itself: ML Kit asks
+ * Play services for the pack. `setDownloadProxy` points that request at the
+ * app's own local relay (the same one the open-source packs use), so the pack
+ * download obeys 设置 → 代理 instead of the system route; everything else the
+ * process sends stays direct.
  */
 internal class OfflineTranslateChannel {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val modelManager by lazy { RemoteModelManager.getInstance() }
     private val translators = ConcurrentHashMap<String, Translator>()
     private val installedCache = ConcurrentHashMap.newKeySet<String>()
+    private var previousProxySelector: ProxySelector? = null
+    private var previousProxyProperties: Map<String, String?> = emptyMap()
+    private var proxyInstalled = false
     @Volatile
     private var cacheInitialized = false
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "isSupported" -> result.success(true)
+            "setDownloadProxy" -> {
+                val host = call.argument<String>("host")
+                val port = call.argument<Int>("port") ?: 0
+                result.success(applyDownloadProxy(host, port))
+            }
             "listInstalled" -> listInstalled(result)
             "downloadModel" -> {
                 val lang = call.argument<String>("lang").orEmpty()
@@ -116,6 +136,89 @@ internal class OfflineTranslateChannel {
                 .setTargetLanguage(toLang)
                 .build()
             Translation.getClient(options)
+        }
+    }
+
+    /**
+     * Routes pack downloads through `host:port`, or back to the system route
+     * when either is missing.
+     *
+     * Only the market hosts ML Kit fetches from are sent to the proxy: installing
+     * a process-wide [ProxySelector] would otherwise reroute unrelated Java HTTP
+     * clients (other plugins' `HttpURLConnection`/OkHttp traffic).
+     */
+    private fun applyDownloadProxy(host: String?, port: Int): Boolean {
+        if (host.isNullOrBlank() || port !in 1..65535) {
+            restoreDownloadProxy()
+            return false
+        }
+        try {
+            if (!proxyInstalled) {
+                previousProxySelector = ProxySelector.getDefault()
+                previousProxyProperties = PROXY_KEYS.associateWith { System.getProperty(it) }
+                ProxySelector.setDefault(MarketProxySelector(host, port))
+                proxyInstalled = true
+            } else {
+                (ProxySelector.getDefault() as? MarketProxySelector)?.update(host, port)
+            }
+            // Some downloaders read the classic Java properties instead of the
+            // selector; keep both in step.
+            System.setProperty("http.proxyHost", host)
+            System.setProperty("http.proxyPort", port.toString())
+            System.setProperty("https.proxyHost", host)
+            System.setProperty("https.proxyPort", port.toString())
+            return true
+        } catch (e: Throwable) {
+            // A runtime that refuses a selector keeps downloading on the system
+            // route; the Dart side reports the pack as still missing.
+            restoreDownloadProxy()
+            return false
+        }
+    }
+
+    private fun restoreDownloadProxy() {
+        if (!proxyInstalled) return
+        try {
+            ProxySelector.setDefault(previousProxySelector ?: ProxySelector.getDefault())
+        } catch (_: Throwable) {
+        }
+        proxyInstalled = false
+        previousProxySelector = null
+        // Whatever the process had before us, not just "nothing".
+        val previous = previousProxyProperties
+        previousProxyProperties = emptyMap()
+        for (key in PROXY_KEYS) {
+            val value = previous[key]
+            if (value == null) System.clearProperty(key) else System.setProperty(key, value)
+        }
+    }
+
+    /**
+     * The HTTP proxy for the hosts a pack comes from, direct for everything else.
+     */
+    private class MarketProxySelector(host: String, port: Int) : ProxySelector() {
+        private var proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port))
+
+        fun update(host: String, port: Int) {
+            proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port))
+        }
+
+        override fun select(uri: URI): List<Proxy> {
+            val host = uri.host?.lowercase() ?: return DIRECT
+            return if (HOSTS.any { host == it || host.endsWith(".$it") }) listOf(proxy) else DIRECT
+        }
+
+        override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) {}
+
+        companion object {
+            private val DIRECT = listOf(Proxy.NO_PROXY)
+            private val HOSTS = listOf(
+                "dl.google.com",
+                "redirector.gvt1.com",
+                "googleapis.com",
+                "gstatic.com",
+                "googleusercontent.com",
+            )
         }
     }
 
@@ -312,7 +415,12 @@ internal class OfflineTranslateChannel {
         mainHandler.post { result.error(code, message, null) }
     }
 
+    private companion object {
+        val PROXY_KEYS = listOf("http.proxyHost", "http.proxyPort", "https.proxyHost", "https.proxyPort")
+    }
+
     fun dispose() {
+        restoreDownloadProxy()
         translators.values.forEach { it.close() }
         translators.clear()
         installedCache.clear()

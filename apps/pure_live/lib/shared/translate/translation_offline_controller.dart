@@ -14,13 +14,18 @@ final class TranslationOfflineController {
     required this.onChanged,
     this.bridge = const OfflineTranslateBridge(),
     String Function(Uri uri)? proxyResolver,
-  }) : packManager = OfflineModelPackManager(modelRootDir, proxyResolver: proxyResolver);
+  }) : packManager = OfflineModelPackManager(modelRootDir, proxyResolver: proxyResolver),
+       _proxyResolver = proxyResolver;
 
   /// Android ML Kit native bridge.
   final OfflineTranslateBridge bridge;
 
   /// Pure-Dart HTTP open-source model pack manager.
   final OfflineModelPackManager packManager;
+
+  /// How a Google host is reached (`PROXY host:port; DIRECT`), from the app's
+  /// proxy settings; null leaves every download on the system route.
+  final String Function(Uri uri)? _proxyResolver;
 
   /// Notifies the owning translation host to trigger UI rebuilds.
   final void Function() onChanged;
@@ -86,6 +91,11 @@ final class TranslationOfflineController {
     _statusMessage = '正在下载离线神经翻译语言包（$langCode，约 30 MB）…';
     onChanged();
     try {
+      // The pack itself comes from Google, which Play services fetches on the
+      // system route; pointing it at the app's relay first is what makes this
+      // download obey 设置 → 代理 (see [OfflineTranslateBridge.setDownloadProxy]).
+      final endpoint = proxyEndpointOf(_proxyResolver?.call(_packHost) ?? 'DIRECT');
+      await bridge.setDownloadProxy(host: endpoint?.host, port: endpoint?.port);
       await bridge.downloadModel(langCode);
       _installedLangs = await bridge.listInstalled();
       _statusIsError = false;
@@ -94,10 +104,15 @@ final class TranslationOfflineController {
       _statusIsError = true;
       _statusMessage = '离线语言包（$langCode）下载失败：$e';
     } finally {
+      // Back to the system route for everything else the process sends.
+      unawaited(bridge.setDownloadProxy());
       _downloadingLangs.remove(langCode);
       onChanged();
     }
   }
+
+  /// A host every ML Kit pack download goes to: only its route matters here.
+  static final Uri _packHost = Uri.parse('https://dl.google.com/mlkit/translate/');
 
   /// Deletes an Android ML Kit offline neural translation language pack.
   Future<void> deleteLanguage(String langCode) async {
