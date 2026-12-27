@@ -850,16 +850,16 @@ abstract final class Settings {
   /// Image CDN proxy master switch: when on, the app rewrites image URLs
   /// through a CDN front so covers, avatars and emoticons load even when the
   /// platform's own CDN is unreachable. Off by default (D-040).
-  static const enableImageProxy = _SourcesWindowSettings.enableImageProxy;
+  static const BoolSetting enableImageProxy = _SourcesWindowSettings.enableImageProxy;
 
   /// Per-site image proxy provider; a site not listed uses [imageProxyGlobal]
   /// (`{"bilibili": "wsrv", "douyu": "wp"}`; values are CDN front ids:
   /// `none`, `baidu`, `sougou`, `wsrv`, `wp`).
-  static const imageProxySites = _SourcesWindowSettings.imageProxySites;
+  static const JsonSetting imageProxySites = _SourcesWindowSettings.imageProxySites;
 
   /// The image proxy provider used for sites without a per-site choice
   /// (a CDN front id: `none` keeps the original URL).
-  static const imageProxyGlobal = _SourcesWindowSettings.imageProxyGlobal;
+  static const StringSetting imageProxyGlobal = _SourcesWindowSettings.imageProxyGlobal;
 
   /// API requests for the listed platforms are sent through a forward proxy
   /// (3.x `networkApiProxy`): the URL host is replaced by [apiProxyHost] and
