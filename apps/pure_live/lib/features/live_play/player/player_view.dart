@@ -1038,6 +1038,8 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
           session: _room.session,
           mirrored: watchSetting(ref, Settings.videoMirror),
           fit: fit,
+          // A phone-sized box no longer holds a 4K texture (perf: output cap).
+          outputSize: textureSizeCapSupported,
           keepScreenOn: keepOn,
           alignment: widget.alignment,
         ),
@@ -1052,6 +1054,7 @@ class _RoomPlayerState extends ConsumerState<RoomPlayer> {
         session: _room.session,
         mirrored: watchSetting(ref, Settings.videoMirror),
         fit: mode == PortraitDisplayMode.cover ? BoxFit.cover : BoxFit.contain,
+        outputSize: textureSizeCapSupported,
         // The ambient background shows around the picture.
         fill: OnVideoColors.clear,
         keepScreenOn: keepOn,

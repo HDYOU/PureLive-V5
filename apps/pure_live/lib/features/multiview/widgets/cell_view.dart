@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:live_core/live_core.dart';
 import 'package:live_player/live_player.dart';
 import 'package:live_ui/live_ui.dart';
@@ -133,7 +132,7 @@ class MultiviewCellView extends StatelessWidget {
                         session: session,
                         fit: fit,
                         mirrored: mirrored,
-                        outputSize: defaultTargetPlatform == TargetPlatform.windows,
+                        outputSize: textureSizeCapSupported,
                         keepScreenOn: keepScreenOn,
                       ),
                       if (danmaku case final layer?) Positioned.fill(child: IgnorePointer(child: layer)),

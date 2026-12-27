@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -254,13 +255,8 @@ class AndroidVideoController extends PlatformVideoController {
       // Keeping this vendor MethodChannel await inside [lock] meant one delayed
       // Android reply could prevent the headphone action from ever acquiring
       // the video-output lock. Only WID and track selection share [lock].
-      final handle = await player.handle;
-      if (_videoParamsDisposed) return;
-      await _channel.invokeMethod('VideoOutputManager.SetSurfaceSize', {
-        'handle': handle.toString(),
-        'width': width.toString(),
-        'height': height.toString(),
-      });
+      final capped = _capped(width, height);
+      await _resizeSurface(capped.$1, capped.$2);
       if (_videoParamsDisposed) return;
 
       rect.value = Rect.fromLTWH(0.0, 0.0, width.toDouble(), height.toDouble());
@@ -374,17 +370,59 @@ class AndroidVideoController extends PlatformVideoController {
     return controller;
   }
 
+  /// Ceiling for the texture buffers, set by [setSize]; null while the source
+  /// size is wanted.
+  ///
+  /// Kept across decoder announcements: [_applyVideoDisplaySize] fits every
+  /// later size into it, so a quality switch or a rotation cannot undo it.
+  Size? _surfaceSizeCap;
+
   /// Sets the required size of the video output.
   /// This may yield substantial performance improvements if a small [width] & [height] is specified.
+  ///
+  /// Pure Live: upstream throws here, but the plugin already ships
+  /// `VideoOutputManager.SetSurfaceSize`, which resizes the `SurfaceProducer`
+  /// (or the legacy `SurfaceTexture`). A texture is therefore capped at what
+  /// the view draws, instead of holding every pixel of a 4K live stream.
   ///
   /// Remember:
   /// * “Premature optimization is the root of all evil”
   /// * “With great power comes great responsibility”
   @override
-  Future<void> setSize({int? width, int? height, bool force = false}) {
-    throw UnsupportedError(
-      '[AndroidVideoController.setSize] is not available on Android',
+  Future<void> setSize({int? width, int? height, bool force = false}) async {
+    if (width == null || height == null || width <= 0 || height <= 0) return;
+    _surfaceSizeCap = Size(width.toDouble(), height.toDouble());
+    // A SurfaceView is drawn by MediaCodec itself: its buffers are not ours.
+    if (_retiring || _videoParamsDisposed || _usingSurfaceView) return;
+    final decoded = rect.value;
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) return;
+    final size = _capped(decoded.width.round(), decoded.height.round());
+    await _resizeSurface(size.$1, size.$2);
+  }
+
+  /// [width]×[height] fitted into [_surfaceSizeCap], keeping the aspect ratio.
+  (int, int) _capped(int width, int height) {
+    final cap = _surfaceSizeCap;
+    if (cap == null) return (width, height);
+    final scale = math.min(
+      1.0,
+      math.min(cap.width / width, cap.height / height),
     );
+    if (scale >= 1.0) return (width, height);
+    return (
+      math.max(1, (width * scale).round()),
+      math.max(1, (height * scale).round()),
+    );
+  }
+
+  Future<void> _resizeSurface(int width, int height) async {
+    final handle = await player.handle;
+    if (_retiring || _videoParamsDisposed) return;
+    await _channel.invokeMethod('VideoOutputManager.SetSurfaceSize', {
+      'handle': handle.toString(),
+      'width': width.toString(),
+      'height': height.toString(),
+    });
   }
 
   /// Disposes the instance. Releases allocated resources back to the system.

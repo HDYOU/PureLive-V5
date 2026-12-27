@@ -187,6 +187,21 @@ Native retirement has no inner timeout that pretends to cancel queued mpv work: 
 - Fixed S/W dimension clamping (`windows/sw_dimensions.h`) so portrait and ultrawide streams preserve aspect ratio instead of collapsing to `0px` from integer division.
 - Added structured single-line DXGI adapter/LUID/multi-GPU/VDD diagnostics (`D3D11AdapterDiagnostics`, hardware identifiers only, no URLs/secrets/paths) on D3D11 initialization and fallback, covered by `windows/tests/d3d11_diagnostics_and_fallback_test.cc`.
 
+## 2026-12-27: Android 纹理按显示区封顶（`setSize`）
+
+上游的 `AndroidVideoController.setSize` 直接 `throw UnsupportedError`，但插件本身
+已经有 `VideoOutputManager.SetSurfaceSize`（Java 侧 `VideoOutput.setSurfaceSize`
+会 `SurfaceProducer.setSize` 或 `SurfaceTexture.setDefaultBufferSize`）。这里把它接上：
+
+- `setSize` 记下 cap，按当前解码尺寸等比缩到 cap 内再发给原生面；`SurfaceView`
+  底板（MediaCodec 自己持有 buffer）原样忽略。
+- `_applyVideoDisplaySize` 发尺寸前统一过 `_capped`，所以换画质、旋转、退后台回来
+  之后解码器重新宣告的源码尺寸不会把 cap 冲掉；`rect` 仍是解码尺寸，`BoxFit` 几何
+  不受影响。
+- 调用方是 `live_player` 的 `LiveVideoView.outputSize`（配合
+  `textureSizeCapSupported`），上限策略（按 fit 后的显示像素、设备像素比、64 步进、
+  1.25 余量、缩小时 600ms 稳定）在 Dart 侧。
+
 ## 2026-12-29: Upstream Predidit/media-kit sync (733f5d6b)
 
 Synced onto Predidit/media-kit `733f5d6b87fdec8773bd13b89225cbd54df2ccc3`:
