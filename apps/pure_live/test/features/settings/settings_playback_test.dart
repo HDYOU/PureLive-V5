@@ -210,54 +210,55 @@ void main() {
   });
 
   group('D3 Tab 2: player decoder kernel (ST-135..ST-148)', () {
-    testWidgets('kernel switch above the decoder; redundant player_proxy_link removed; MT9655 gated to TV; MPV drivers in Advanced', (
-      tester,
-    ) async {
-      final h = await pumpSettings(tester, height: 4200, arguments: 'playerKernel');
-      // The engine row is back: fvp (libmdk) is what plays the streams mpv cannot.
-      expect(settingsRow('kernel'), findsOneWidget);
-      expect(settingsRow('player_proxy_link'), findsNothing, reason: 'redundant proxy redirect removed (ST-146)');
-      expect(settingsRow('tv_native_surface_view'), findsNothing, reason: 'MT9655 gated strictly to TV (ST-144)');
+    testWidgets(
+      'kernel switch above the decoder; redundant player_proxy_link removed; MT9655 gated to TV; MPV drivers in Advanced',
+      (tester) async {
+        final h = await pumpSettings(tester, height: 4200, arguments: 'playerKernel');
+        // The engine row is back: fvp (libmdk) is what plays the streams mpv cannot.
+        expect(settingsRow('kernel'), findsOneWidget);
+        expect(settingsRow('player_proxy_link'), findsNothing, reason: 'redundant proxy redirect removed (ST-146)');
+        expect(settingsRow('tv_native_surface_view'), findsNothing, reason: 'MT9655 gated strictly to TV (ST-144)');
 
-      // Basic decoder controls, then the kernel group holding the engine pick.
-      expectInOrder(tester, [
-        settingsRow('hardware_decoding'),
-        settingsRow('compat_mode'),
-        settingsRow('kernel'),
-        settingsRow('hard_stop'),
-      ]);
-      // MPV low-level drivers collapsed in Advanced.
-      expect(settingsRow('custom_output'), findsNothing);
-      await expandSettingsAdvanced(tester, 'settings-advanced-playback');
-      expectInOrder(tester, [
-        settingsRow('custom_output'),
-        settingsRow('video_output'),
-        settingsRow('audio_output'),
-        settingsRow('hardware_decoder'),
-        settingsRow('kernel_reset'),
-      ]);
-      expect(find.byKey(const ValueKey('settings-mpv-docs')), findsOneWidget);
-      // Picking fvp stores the engine the next session is built with.
-      await tapSettings(tester, settingsRow('kernel'));
-      await tester.tap(find.text('Fvp播放器').last);
-      await tester.pumpAndSettle();
-      expect(find.text('Fvp播放器'), findsOneWidget);
-      expect(h.settings.get(Settings.playbackEngine), 'fvp');
-      await tapSettings(tester, settingsRow('kernel'));
-      await tester.tap(find.text('Mpv播放器').last);
-      await tester.pumpAndSettle();
-      expect(h.settings.get(Settings.playbackEngine), 'mpv');
+        // Basic decoder controls, then the kernel group holding the engine pick.
+        expectInOrder(tester, [
+          settingsRow('hardware_decoding'),
+          settingsRow('compat_mode'),
+          settingsRow('kernel'),
+          settingsRow('hard_stop'),
+        ]);
+        // MPV low-level drivers collapsed in Advanced.
+        expect(settingsRow('custom_output'), findsNothing);
+        await expandSettingsAdvanced(tester, 'settings-advanced-playback');
+        expectInOrder(tester, [
+          settingsRow('custom_output'),
+          settingsRow('video_output'),
+          settingsRow('audio_output'),
+          settingsRow('hardware_decoder'),
+          settingsRow('kernel_reset'),
+        ]);
+        expect(find.byKey(const ValueKey('settings-mpv-docs')), findsOneWidget);
+        // Picking fvp stores the engine the next session is built with.
+        await tapSettings(tester, settingsRow('kernel'));
+        await tester.tap(find.text('Fvp播放器').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Fvp播放器'), findsOneWidget);
+        expect(h.settings.get(Settings.playbackEngine), 'fvp');
+        await tapSettings(tester, settingsRow('kernel'));
+        await tester.tap(find.text('Mpv播放器').last);
+        await tester.pumpAndSettle();
+        expect(h.settings.get(Settings.playbackEngine), 'mpv');
 
-      // Takeover rules intact.
-      expect(_rowWidget(tester, 'hardware_decoder').enabled, isFalse);
-      await tapSettings(tester, settingsRow('custom_output'));
-      expect(h.settings.get(Settings.customPlayerOutput), isTrue);
-      expect(_rowWidget(tester, 'hardware_decoder').enabled, isTrue);
-      expect(_rowWidget(tester, 'hardware_decoding').enabled, isFalse);
+        // Takeover rules intact.
+        expect(_rowWidget(tester, 'hardware_decoder').enabled, isFalse);
+        await tapSettings(tester, settingsRow('custom_output'));
+        expect(h.settings.get(Settings.customPlayerOutput), isTrue);
+        expect(_rowWidget(tester, 'hardware_decoder').enabled, isTrue);
+        expect(_rowWidget(tester, 'hardware_decoding').enabled, isFalse);
 
-      await tapSettings(tester, settingsRow('compat_mode'));
-      expect(_rowWidget(tester, 'hardware_decoder').enabled, isFalse);
-    });
+        await tapSettings(tester, settingsRow('compat_mode'));
+        expect(_rowWidget(tester, 'hardware_decoder').enabled, isFalse);
+      },
+    );
 
     test('tv_native_surface_view is shown only when isTelevision == true', () {
       final entry = settingsCatalog.singleWhere((e) => e.id == 'tv_native_surface_view');

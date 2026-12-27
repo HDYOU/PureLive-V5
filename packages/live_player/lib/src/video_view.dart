@@ -231,11 +231,7 @@ class _LiveVideoViewState extends State<LiveVideoView> {
   Widget _frozenPicture(ui.Image picture) => ColoredBox(
     color: widget.fill,
     child: SizedBox.expand(
-      child: RawImage(
-        image: picture,
-        fit: widget.fit,
-        alignment: widget.alignment,
-      ),
+      child: RawImage(image: picture, fit: widget.fit, alignment: widget.alignment),
     ),
   );
 
