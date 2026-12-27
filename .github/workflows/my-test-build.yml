@@ -316,7 +316,7 @@ jobs:
 
           # 发布说明同样以版本号为准：docs/.../releases/<版本>.md，
           # 找不到才回到 version.json 里打包好的 version_desc。
-          notes_path = f"docs/Y-发布和运营/Y03-发布说明和README/releases/{version}.md"
+          notes_path = f"docs/releases/{version}.md"
           description = ""
           notes_source = "version.json"
           if version and os.path.isfile(notes_path):
