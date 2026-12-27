@@ -64,7 +64,8 @@ final class OfflinePackStatus {
 /// offline VAD/ASR/MT model packs (`Silero VAD`, `sherpa-onnx` Zipformer, `MarianMT`).
 final class OfflineModelPackManager {
   /// Creates a manager storing verified model packs inside [rootDir].
-  new(this.rootDir, {this.useChinaMirror = true, this.proxyResolver});
+  new(this.rootDir, {this.useChinaMirror = true, this.proxyResolver, String? proxyPrefix})
+    : proxyPrefix = proxyPrefix ?? defaultProxyPrefix;
 
   /// App-private offline model storage directory (`<dataRoot>/offline_models`).
   final Directory rootDir;
@@ -74,6 +75,28 @@ final class OfflineModelPackManager {
 
   /// Optional proxy resolver (`PROXY host:port; DIRECT` or `DIRECT`) for downloads.
   final String Function(Uri uri)? proxyResolver;
+
+  /// Where model files are fetched from, as a URL prefix (`https://host/`) that
+  /// the real address is appended to; empty or null fetches the address itself.
+  ///
+  /// This is the default mirror in front of every model host: pointing it
+  /// somewhere else (or nowhere) needs no other change.
+  static const String defaultProxyPrefix = 'https://proxy.hyou.kdns.fr/';
+
+  /// Current URL prefix; see [defaultProxyPrefix].
+  String? proxyPrefix;
+
+  /// [uri] as fetched: [uri] itself, or [uri] appended to [proxyPrefix].
+  ///
+  /// A prefix that is already in [uri] is not applied twice, so a URL copied
+  /// out of the proxy's own logs still resolves to one fetch.
+  Uri throughProxyPrefix(Uri uri) {
+    final raw = proxyPrefix?.trim() ?? '';
+    if (raw.isEmpty) return uri;
+    final prefix = raw.endsWith('/') ? raw : '$raw/';
+    if (uri.toString().startsWith(prefix)) return uri;
+    return Uri.parse('$prefix$uri');
+  }
 
   static const _names = [
     'encoder-epoch-99-avg-1.int8.onnx',
@@ -102,7 +125,10 @@ final class OfflineModelPackManager {
   final _writing = <String>{};
 
   /// Single-file URL or first (encoder) URL for a Zipformer package.
-  Uri downloadUriFor(OfflineModelManifest spec) {
+  Uri downloadUriFor(OfflineModelManifest spec) => throughProxyPrefix(_originUriFor(spec));
+
+  /// The address at the model host itself, before [proxyPrefix].
+  Uri _originUriFor(OfflineModelManifest spec) {
     final host = useChinaMirror ? 'hf-mirror.com' : 'huggingface.co';
     if (_checksums.containsKey(spec.modelId)) {
       final repo = switch (spec.modelId) {

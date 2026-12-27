@@ -83,6 +83,17 @@ final class TranslationOfflineController {
     onChanged();
   }
 
+  /// Where open-source model packs are fetched from: a URL prefix such as
+  /// `https://proxy.hyou.kdns.fr/` that the real address is appended to; an
+  /// empty value fetches the address itself.
+  String get packProxyPrefix => packManager.proxyPrefix ?? '';
+
+  /// Changes [packProxyPrefix] for every later download.
+  void setPackProxyPrefix(String prefix) {
+    packManager.proxyPrefix = prefix;
+    onChanged();
+  }
+
   /// Downloads an Android ML Kit offline neural translation language pack (~30 MB).
   Future<void> downloadLanguage(String langCode) async {
     if (_downloadingLangs.contains(langCode)) return;

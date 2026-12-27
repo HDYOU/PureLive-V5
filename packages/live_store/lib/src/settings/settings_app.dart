@@ -67,6 +67,15 @@ abstract final class _AppSettings {
     scope: SettingScope.internal,
   );
 
+  /// Where offline model files are fetched from: a URL prefix (default
+  /// `https://proxy.hyou.kdns.fr/`) that the real address is appended to, so
+  /// the download survives a blocked host. Empty: fetch the address itself.
+  static const translatePackProxyPrefix = StringSetting(
+    'translatePackProxyPrefix',
+    section: 'app',
+    defaultValue: 'https://proxy.hyou.kdns.fr/',
+  );
+
   /// Enter full screen when a room opens.
   static const enableFullScreenDefault = BoolSetting('enableFullScreenDefault', section: 'app', defaultValue: false);
 

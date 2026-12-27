@@ -57,6 +57,9 @@ abstract final class Settings {
   /// Legacy preference retained for backup compatibility; updates now always use GitHub.
   static const BoolSetting useGitHubOriginForUpdates = _AppSettings.useGitHubOriginForUpdates;
 
+  /// Where offline model files are fetched from (a URL prefix; empty = direct).
+  static const StringSetting translatePackProxyPrefix = _AppSettings.translatePackProxyPrefix;
+
   /// New: the version the user asked not to be reminded of ("不再提醒这个版本").
   static const StringSetting skippedUpdateVersion = _AppSettings.skippedUpdateVersion;
 

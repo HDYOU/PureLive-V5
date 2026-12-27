@@ -36,6 +36,7 @@ final class TranslationHost extends ChangeNotifier with WidgetsBindingObserver {
     Directory? modelRootDir,
     OfflineTranslateBridge offlineBridge = const OfflineTranslateBridge(),
     String Function(Uri uri)? modelDownloadProxyResolver,
+    String? modelProxyPrefix,
     this.observeLifecycle = true,
   }) : _injectedHttp = httpClient {
     offline = TranslationOfflineController(
@@ -57,6 +58,7 @@ final class TranslationHost extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
       },
     );
+    if (modelProxyPrefix != null) offline.setPackProxyPrefix(modelProxyPrefix);
     ready = _hydrateInitialState();
     unawaited(ready);
   }
@@ -854,6 +856,7 @@ final Provider<TranslationHost> translationHostProvider = Provider<TranslationHo
     store: services.store,
     recorder: services.recorder,
     modelRootDir: Directory('${services.dataRoot.path}${Platform.pathSeparator}offline_models'),
+    modelProxyPrefix: services.store.settings.get(Settings.translatePackProxyPrefix),
     modelDownloadProxyResolver: (_) {
       if (proxyHost.routingMode != ProxyRoutingMode.manual || proxyHost.localRelayAlive) {
         return 'PROXY 127.0.0.1:${proxyHost.localRelayPort}; DIRECT';

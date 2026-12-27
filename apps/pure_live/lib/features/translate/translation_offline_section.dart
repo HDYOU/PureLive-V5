@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:live_store/live_store.dart';
 import 'package:live_translate/live_translate.dart';
 import 'package:live_ui/live_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pure_live/app/services.dart';
 import 'package:pure_live/platform/offline_translate.dart';
 import 'package:pure_live/shared/translate/translation_host.dart';
 
@@ -51,6 +54,48 @@ class _TranslationOfflineSectionState extends State<TranslationOfflineSection> {
     }
   }
 
+  Future<void> _editProxyPrefix(BuildContext context, WidgetRef ref) async {
+    final controller = TextEditingController(text: widget.host.offline.packProxyPrefix);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('下载地址前缀'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: OfflineModelPackManager.defaultProxyPrefix,
+            helperText: '模型文件按「前缀 + 原地址」下载；留空则直连原地址',
+            helperMaxLines: 2,
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.of(context).pop(controller.text), child: const Text('保存')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null || !mounted) return;
+    final cleaned = value.trim();
+    widget.host.offline.setPackProxyPrefix(cleaned);
+    await ref.read(storeProvider).settings.set(Settings.translatePackProxyPrefix, cleaned);
+  }
+
+  Widget _proxyPrefixRow(BuildContext context, WidgetRef ref) {
+    final prefix = widget.host.offline.packProxyPrefix.trim();
+    return ListTile(
+      leading: const Icon(AppIcons.link),
+      title: const Text('下载地址前缀'),
+      subtitle: Text(prefix.isEmpty ? '直连模型站点' : prefix, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: IconButton(
+        tooltip: '修改下载地址前缀',
+        onPressed: () => unawaited(_editProxyPrefix(context, ref)),
+        icon: const Icon(AppIcons.edit),
+      ),
+    );
+  }
+
   Future<void> _refresh() async {
     if (_refreshing) return;
     setState(() => _refreshing = true);
@@ -89,7 +134,11 @@ class _TranslationOfflineSectionState extends State<TranslationOfflineSection> {
               // The pack itself is fetched by Play services; the download is
               // pointed at the app's relay first, so 设置 → 代理 applies to it
               // exactly as it does to the open-source packs below.
-              _notice(context, '语言包下载会先切到应用内代理中继（设置 → 代理 的同一路由），完成后恢复直连；中继不可用时仍按系统路由下载。'),
+              _notice(
+                context,
+                '语言包由 Play 服务取包，地址前缀改不到它：下载前会先切到应用内代理中继（设置 → 代理 的同一路由），完成后恢复直连。 '
+                '下面的开源模型包则按「下载地址前缀 + 原地址」取文件。',
+              ),
               ExpansionTile(
                 title: const Text('更多语种（西/法/德/俄/泰/越/印尼）'),
                 children: [
@@ -101,6 +150,7 @@ class _TranslationOfflineSectionState extends State<TranslationOfflineSection> {
           SettingsGroup(
             title: '开源 VAD / ASR / MT 模型包',
             children: [
+              Consumer(builder: (context, ref, _) => _proxyPrefixRow(context, ref)),
               SwitchListTile(
                 title: const Text('使用国内加速镜像 (hf-mirror.com)'),
                 subtitle: const Text('用于后续下载；下载完成后校验文件完整性'),
