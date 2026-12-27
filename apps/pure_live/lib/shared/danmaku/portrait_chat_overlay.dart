@@ -232,7 +232,12 @@ class PortraitChatOverlayState extends State<PortraitChatOverlay>
       final box = row.key.currentContext?.findRenderObject();
       if (box is! RenderBox || !box.attached) continue;
       final origin = box.localToGlobal(Offset.zero, ancestor: root);
-      if ((origin & box.size).inflate(3).contains(position)) return row.message;
+      // Compared on plain numbers: `(origin & size).inflate(3).contains(..)`
+      // built two rects for every row of every pointer event.
+      const pad = 3.0;
+      final dx = position.dx - origin.dx;
+      final dy = position.dy - origin.dy;
+      if (dx >= -pad && dx <= box.size.width + pad && dy >= -pad && dy <= box.size.height + pad) return row.message;
     }
     return null;
   }

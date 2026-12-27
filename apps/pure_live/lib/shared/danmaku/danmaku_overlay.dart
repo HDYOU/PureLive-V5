@@ -295,7 +295,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   @override
   LiveMessage? messageAt(Offset position) {
     for (final item in _items.reversed) {
-      if (item.rect(_clockOf(item), _size.width).inflate(4).contains(position)) return item.message;
+      if (item.hits(_clockOf(item), _size.width, position)) return item.message;
     }
     return null;
   }
@@ -311,7 +311,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     unpin();
     for (final item in _items.reversed) {
       final now = _clockOf(item);
-      if (item.rect(now, _size.width).inflate(4).contains(position)) {
+      if (item.hits(now, _size.width, position)) {
         item.pin(now);
         _pinned = item;
         if (item.fixed == null) {

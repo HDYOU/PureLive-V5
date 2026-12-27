@@ -504,6 +504,20 @@ final class _Flying {
 
   Rect rect(Duration now, double width) => Rect.fromLTWH(left(now, width), y, picture.width, picture.height);
 
+  /// Whether [position] is on this one, [pad] pixels around it (D03.4 hit
+  /// testing).
+  ///
+  /// The row band is compared first: a finger outside this one's height never
+  /// reaches the clock arithmetic or [left], and no [Rect] is allocated for a
+  /// pointer that misses (a `rect(..).inflate(..)` per row per move event built
+  /// two rects per row).
+  bool hits(Duration now, double width, Offset position, {double pad = 4}) {
+    if (position.dy < y - pad || position.dy > y + picture.height + pad) return false;
+    final dx = position.dx;
+    final start = left(now, width) - pad;
+    return dx >= start && dx <= start + picture.width + pad * 2;
+  }
+
   bool gone(Duration now, double width) {
     if (fixed != null) return (_pinnedAt ?? now) - start > stay;
     return reverse ? left(now, width) > width : right(now, width) < 0;

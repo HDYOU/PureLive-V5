@@ -16,6 +16,9 @@ class _DanmakuPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     state._paints++;
+    // An empty overlay paints nothing: skipping here keeps the two walks and
+    // the `_standing` clear off every frame of an idle list.
+    if (state._items.isEmpty) return;
     final pinned = state._pinned;
     _standing.clear();
     // One walk: the flying ones now, the standing gifts (A08.12) kept for
@@ -36,10 +39,11 @@ class _DanmakuPainter extends CustomPainter {
   }
 
   void _draw(Canvas canvas, Size size, _Flying item) {
+    final width = size.width;
     final clock = state._clockOf(item);
-    final left = item.left(clock, size.width);
+    final left = item.left(clock, width);
     final picture = item.picture;
-    if (left >= size.width || left + picture.width <= 0) return;
+    if (left >= width || left + picture.width <= 0) return;
     canvas
       ..save()
       ..translate(left, item.y)
