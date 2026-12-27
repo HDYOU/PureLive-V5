@@ -14,6 +14,15 @@ abstract interface class TranslationRoomBinding {
   Object? get translationMediaInput;
 }
 
+/// A room that can open its stream again when captions start needing audio.
+///
+/// Captions read the audio off the relay; a room already playing a direct line
+/// only gains a relay by opening again with `PlaybackRequest.observeAudio`.
+abstract interface class CaptionAudioRoom {
+  /// Opens the current stream again through the relay.
+  void reloadForCaptions();
+}
+
 /// Lightweight MultiView cell snapshot passed to `TranslationHost` without
 /// cross-feature imports into `multiview/logic/`.
 final class TranslationMultiviewState {

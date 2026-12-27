@@ -119,6 +119,7 @@ enum MediaRoute {
     required bool canRenew,
     HlsSourceQueryPolicy? queryPolicy,
     HlsVariantSelector? variantSelector,
+    bool observeAudio = false,
   }) {
     // A local file (a recording, V01.8) goes to the engine as it is: the
     // relays fetch over HTTP.
@@ -129,10 +130,14 @@ enum MediaRoute {
     if (format == StreamFormat.flv) {
       if (canRenew && cuts) return flvSplice;
       if (engine.rewriteLegacyHevcFlv && engine.mayCarryLegacyHevc(line)) return flvRewrite;
-      return direct;
+      // Live captions read the audio off the relay's own copy of the stream
+      // ([ObservableMediaInput]); a direct FLV gives them nothing to read, so
+      // a room that wants captions is played through the relay unchanged.
+      return observeAudio ? flvRewrite : direct;
     }
-    if (format == StreamFormat.hls && (queryPolicy != null || variantSelector != null || (canRenew && cuts))) {
-      return hlsRelay;
+    if (format == StreamFormat.hls) {
+      if (queryPolicy != null || variantSelector != null || (canRenew && cuts)) return hlsRelay;
+      return observeAudio ? hlsRelay : direct;
     }
     return direct;
   }

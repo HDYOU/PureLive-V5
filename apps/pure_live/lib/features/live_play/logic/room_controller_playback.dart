@@ -255,6 +255,7 @@ extension _RoomPlaybackOps on LiveRoomController {
         site: site.id,
         plan: plan,
         refresh: () => _refreshPlan(opened, quality),
+        observeAudio: captionsWantAudio?.call() ?? false,
         audioOnly: _audioOnly,
         volume: _volume(),
         volumeGainDb: RoomGain.effective(store.settings, _room),

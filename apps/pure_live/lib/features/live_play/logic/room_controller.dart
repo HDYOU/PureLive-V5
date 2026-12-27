@@ -110,7 +110,7 @@ enum ChatNameHint {
 /// playback, danmaku, super chats, audience and the periodic refresh.
 ///
 /// Everything it needs is passed in, so tests drive it with fakes.
-class LiveRoomController extends ChangeNotifier implements TranslationRoomBinding {
+class LiveRoomController extends ChangeNotifier implements TranslationRoomBinding, CaptionAudioRoom {
   /// Creates the controller for [room] on [site]; call [start].
   new({
     required this._room,
@@ -134,6 +134,7 @@ class LiveRoomController extends ChangeNotifier implements TranslationRoomBindin
     DateTime Function()? now,
     this.refreshInterval = const Duration(seconds: 60),
     this.danmakuStartTimeout = const Duration(seconds: 30),
+    this.captionsWantAudio,
     bool initialAudioOnly = false,
   }) : _liveSite = site,
        _now = now ?? DateTime.now {
@@ -153,6 +154,17 @@ class LiveRoomController extends ChangeNotifier implements TranslationRoomBindin
       current: () => !_disposed && !_interrupted && !isArchive && _stage == RoomStage.playing,
     );
     _unregisterInterruption = interruptions?.register(resource: session, owner: this, suspend: _suspendForInterruption);
+  }
+
+  /// Whether live captions currently need this room's audio (the translation
+  /// host's `captionsWantAudio`); the stream is then played through the relay
+  /// so the captions have a relay to read.
+  final bool Function()? captionsWantAudio;
+
+  @override
+  void reloadForCaptions() {
+    if (_disposed || _interrupted || _stage != RoomStage.playing) return;
+    unawaited(_load(preservePause: true));
   }
 
   /// Stronger than background audio preference: the original route must still
