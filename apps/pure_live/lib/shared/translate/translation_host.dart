@@ -273,6 +273,7 @@ final class TranslationHost extends ChangeNotifier with WidgetsBindingObserver {
     if (next.glossaryRevision != _prefs.glossaryRevision) {
       OnDeviceOfflineTextTranslator.clearCache();
     }
+    final wantedAudio = captionsWantAudio;
     final writeEpoch = ++_prefsWriteEpoch;
     final sanitized = buildFlavor == TranslationBuildFlavor.standard && next.mode == TranslationMode.localOffline
         ? next.copyWith(mode: TranslationMode.cloudByok)
@@ -280,6 +281,11 @@ final class TranslationHost extends ChangeNotifier with WidgetsBindingObserver {
     _prefs = sanitized;
     await store.translation.save(sanitized);
     if (_disposed || writeEpoch != _prefsWriteEpoch) return;
+    // Captions now need the audio: a stream already playing on a direct line
+    // has no relay to read, so it is opened again through one.
+    if (!wantedAudio && captionsWantAudio) {
+      (_attachedRoom as CaptionAudioRoom?)?.reloadForCaptions();
+    }
     if (!sanitized.enabled) {
       _positionEditing = false;
       await _teardownLiveRuntime();
@@ -328,6 +334,13 @@ final class TranslationHost extends ChangeNotifier with WidgetsBindingObserver {
     final saved = _prefs.captionAnchors[layoutKey];
     return saved == null ? const Offset(0.5, 1) : Offset(saved.anchorX, saved.anchorY);
   }
+
+  /// Whether live captions need the room's audio tapped.
+  ///
+  /// On while translation runs and the input source is not subtitle-only: the
+  /// room then plays through the relay (`PlaybackRequest.observeAudio`) so the
+  /// captions have audio to read, which direct lines otherwise never expose.
+  bool get captionsWantAudio => _prefs.enabled && _prefs.inputSource != TranslationInputSource.existingSubtitleOnly;
 
   /// Adjusts active subtitle or speech offset by [deltaMs] clamped to `[-3000, +3000]`.
   Future<void> adjustOffsetMs(int deltaMs) => updatePreferences(

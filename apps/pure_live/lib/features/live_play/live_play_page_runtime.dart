@@ -32,6 +32,7 @@ extension _LivePlayPageRuntime on _LivePlayPageState {
       danmakuSupported: danmaku.supports(site.id),
       store: store,
       interruptions: PlaybackInterruptionRegistry.instance,
+      captionsWantAudio: () => ref.read(translationHostProvider).captionsWantAudio,
       mayRestoreInterruption: () =>
           mounted && _rotationForeground && liveRouteObserver.isPageVisible(ModalRoute.of(context)),
       mobile: _platform.mobile,

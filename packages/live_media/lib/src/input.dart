@@ -143,7 +143,9 @@ final class MediaOpener {
   /// is the resolution's policy for the line ([PlaybackPlan.queryPolicyFor]);
   /// [variantSelector] its selector ([PlaybackPlan.variantSelectorFor]): the
   /// relay serves every copy of the line's master restricted to that variant
-  /// and its audio, and a copy without it fails (G01.4).
+  /// and its audio, and a copy without it fails (G01.4). With [observeAudio]
+  /// a line that would go direct is relayed anyway, so the audio tap of live
+  /// captions has a relay to read ([MediaRoute.of]).
   Future<MediaInput> open(
     PlaybackSource source, {
     required String site,
@@ -155,6 +157,7 @@ final class MediaOpener {
     bool onDemand = false,
     Duration? start,
     CancelToken? cancel,
+    bool observeAudio = false,
   }) async {
     if (cancel?.isCancelled ?? false) throw TransportFailure(site, TransportReason.cancelled);
     switch (source) {
@@ -186,6 +189,7 @@ final class MediaOpener {
                 canRenew: renew != null,
                 queryPolicy: queryPolicy,
                 variantSelector: variantSelector,
+                observeAudio: observeAudio,
               );
         switch (route) {
           case MediaRoute.direct || MediaRoute.owned:

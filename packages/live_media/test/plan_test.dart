@@ -165,6 +165,21 @@ void main() {
         MediaRoute.direct,
       );
     });
+
+    test('live captions relay a line that would otherwise go direct, so the tap has audio', () {
+      // Huya: ordinary H.264 FLV, lease never cuts, nothing to rewrite.
+      final huya = _flv('https://al.flv.huya.com/src/123.flv?wsSecret=x');
+      expect(MediaRoute.of(huya, engine: engine, canRenew: true), MediaRoute.direct);
+      expect(MediaRoute.of(huya, engine: engine, canRenew: true, observeAudio: true), MediaRoute.flvRewrite);
+
+      final hls = _hls('https://cdn.test/m.m3u8');
+      expect(MediaRoute.of(hls, engine: engine, canRenew: true), MediaRoute.direct);
+      expect(MediaRoute.of(hls, engine: engine, canRenew: true, observeAudio: true), MediaRoute.hlsRelay);
+
+      // Asking for the audio never downgrades a heavier route or a recipe.
+      final douyu = _flv('https://hw.test/live.flv', cuts: true);
+      expect(MediaRoute.of(douyu, engine: engine, canRenew: true, observeAudio: true), MediaRoute.flvSplice);
+    });
   });
 
   group('PlaybackPlan variant selectors (G01.4)', () {

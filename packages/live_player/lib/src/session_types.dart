@@ -19,6 +19,7 @@ final class PlaybackRequest {
     this.startup,
     this.onTiming,
     this.audio,
+    this.observeAudio = false,
   });
 
   /// The platform id: the proxy route key and the relay's site.
@@ -43,6 +44,11 @@ final class PlaybackRequest {
 
   /// G03.1: the room's marks before this open (T0 to T3), for [onTiming].
   final StartupMarks? startup;
+
+  /// Play through the relay even when the line would go direct, so live
+  /// captions can read the audio ([MediaRoute.of]). Off for anything that does
+  /// not caption.
+  final bool observeAudio;
 
   /// G03.1: receives this open's timing once it plays for the first time or
   /// fails; an open replaced before that (a new open, another line, a stop)

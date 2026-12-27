@@ -82,6 +82,7 @@ import 'package:pure_live/shared/rooms/auto_room_switch.dart';
 import 'package:pure_live/shared/rooms/playback_interruption.dart';
 import 'package:pure_live/shared/rooms/room_rotation_dialog.dart';
 import 'package:pure_live/shared/rooms/timed_room_rotation.dart';
+import 'package:pure_live/shared/translate/translation_host.dart';
 
 part 'live_play_page_runtime.dart';
 part 'live_play_page_display.dart';

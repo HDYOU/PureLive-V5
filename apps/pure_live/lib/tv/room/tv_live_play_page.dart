@@ -418,6 +418,7 @@ class TvLivePlayPageState extends ConsumerState<TvLivePlayPage> {
       danmakuSupported: danmaku.supports(site.id),
       store: store,
       interruptions: PlaybackInterruptionRegistry.instance,
+      captionsWantAudio: () => ref.read(translationHostProvider).captionsWantAudio,
       mayRestoreInterruption: () =>
           mounted && _rotationForeground && liveRouteObserver.isPageVisible(ModalRoute.of(context)),
       // A TV box plays at full volume; the TV's own volume governs.

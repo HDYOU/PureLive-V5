@@ -262,6 +262,7 @@ extension _SessionEngineLifecycle on PlaybackSession {
               onDemand: plan.onDemand,
               start: plan.start,
               cancel: cancel,
+              observeAudio: request.observeAudio,
             ),
             (input) async {
               if (!_current(session) || _fence.generation != generation) return;
