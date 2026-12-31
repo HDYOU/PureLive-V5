@@ -88,6 +88,18 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     return singbox;
   }
 
+  /// Replaces a core that failed to start with the other packaged one, so a broken concord build
+  /// degrades to sing-box instead of leaving every proxied request dialling a closed port.
+  /// Returns whether anything was swapped.
+  bool _fallBackToSingBox() {
+    final current = _embedded;
+    if (current is! EmbeddedConcordController) return false;
+    final singbox = EmbeddedSingBoxController();
+    if (!singbox.isSupported) return false;
+    _embedded = singbox;
+    return true;
+  }
+
   final LiveStore _store;
   final SubscriptionFetcher _fetcher;
   final DateTime Function() _clock;
@@ -121,7 +133,8 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   List<String> _clashGroups = const [];
   String _clashApiUrl = 'http://127.0.0.1:9090';
   String _clashGroup = 'PROXY';
-  final EmbeddedProxyCore? _embedded;
+  /// Concord unless it fails to come up, in which case [_fallBackToSingBox] swaps in sing-box.
+  EmbeddedProxyCore? _embedded;
   List<ProxyNode> _embeddedNodes = const [];
   Future<void>? _embeddedStartup;
   String? _embeddedCoreError;

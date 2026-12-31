@@ -117,6 +117,7 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
         },
       });
       await session.call('engine.start', {'systemProxy': null});
+      await _verifyListeners(session, ports, probePort);
     } on Object {
       await handle.shutdown();
       rethrow;
@@ -140,6 +141,55 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
       bucketSelectors: {for (final bucket in ports.keys) bucket: 'sel-${bucket.name}'},
       probeRoute: HttpProxyRoute('127.0.0.1', probePort),
     );
+  }
+
+  /// A core that cannot bind one of the profile's listeners still reports a started engine: the
+  /// port is simply absent from the listening set (`crates/inbound/src/listeners.rs`, "a port that
+  /// fails to bind is omitted … and retried on the next reload"). The app then dials a closed
+  /// loopback port and every proxied request ends in `Connection refused`, so check that what the
+  /// profile asked for is actually listening, and report the core's own faults when it is not.
+  static Future<void> _verifyListeners(
+    _ConcordSession session,
+    Map<SiteRoutingBucket, int> ports,
+    int probePort,
+  ) async {
+    final problems = <String>[];
+    try {
+      final status = await session.call('engine.status');
+      final state = status['state'];
+      if (state != 'running') {
+        final kind = status['kind'];
+        problems.add('engine is $state${kind == null ? '' : ' ($kind)'}');
+      }
+      for (final fault in status['faults'] as List<Object?>? ?? const <Object?>[]) {
+        if (fault is Map) {
+          problems.add('${fault['service']} ${fault['name'] ?? ''} ${fault['address'] ?? ''}: ${fault['message']}');
+        }
+      }
+    } on Object catch (error) {
+      problems.add('engine.status failed: $error');
+    }
+
+    Future<void> probe(String label, int port) async {
+      try {
+        final socket = await Socket.connect(
+          InternetAddress.loopbackIPv4,
+          port,
+          timeout: const Duration(seconds: 2),
+        );
+        socket.destroy();
+      } on Object {
+        problems.add('$label 127.0.0.1:$port refused');
+      }
+    }
+
+    await Future.wait([
+      for (final entry in ports.entries) probe('in-${entry.key.name}', entry.value),
+      probe('in-probe', probePort),
+    ]);
+    if (problems.isNotEmpty) {
+      throw StateError('concord listeners are not serving: ${problems.join('; ')}');
+    }
   }
 
   static int _androidSdkInt() {
@@ -286,8 +336,13 @@ final class _ConcordSession {
     if (completer == null) return;
     final error = decoded['error'];
     if (error != null) {
+      // The core puts the reason in `message`; dropping it leaves callers with a bare code.
       final code = error is Map ? error['code'] : null;
-      completer.completeError(StateError('concord rpc failure ($code)'));
+      final reason = error is Map ? error['message'] : null;
+      final data = error is Map ? error['data'] : null;
+      completer.completeError(
+        StateError('concord rpc $code: $reason${data == null ? '' : ' ($data)'}'),
+      );
     } else {
       final result = decoded['result'];
       completer.complete(result is Map<String, Object?> ? result : const <String, Object?>{});

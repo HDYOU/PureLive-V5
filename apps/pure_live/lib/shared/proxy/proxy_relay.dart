@@ -145,7 +145,10 @@ extension _ProxyRelay on ProxySubscriptionHost {
       await _selector.applyPinnedSelections();
     } on Object catch (error) {
       if (_disposed || !identical(nodes, _embeddedNodes)) return;
-      _embeddedCoreError = 'sing-box: ${error.runtimeType}';
+      // A core that cannot come up must not leave the app dialling its loopback ports.
+      final retried = _fallBackToSingBox();
+      _embeddedCoreError = '$error${retried ? ' → 已回退 sing-box' : ''}';
+      if (retried) unawaited(_ensureEmbeddedCore(nodes));
     }
     _safeNotify();
   }
