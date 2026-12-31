@@ -7,10 +7,14 @@
 # Requires: rustup/cargo on PATH (installed here if missing), the NDK named by toolchain.env, and a
 # CMake on PATH - concord links aws-lc-sys, whose build script runs the NDK's CMake toolchain.
 #
-# The NDK environment mirrors FlClash's `:core` module (android/core/build.gradle.kts): CC/CXX/AR/
-# RANLIB per triple, the triple's linker, a generated CMake toolchain file and the bindgen sysroot.
-# Without CC_<triple> aws-lc-sys probes for a bare `aarch64-linux-android-clang`, which does not
-# exist - the NDK only ships suffixed wrappers like `aarch64-linux-android26-clang`.
+# The NDK environment mirrors FlClash's `:core` module (android/core/build.gradle.kts). Its names
+# follow whichever tool reads them, and they disagree:
+#   * cc-rs / cmake-rs look up `<NAME>_<target>` with dashes turned into underscores and everything
+#     **lower-case** (`CC_aarch64_linux_android`, `CMAKE_TOOLCHAIN_FILE_aarch64_linux_android`);
+#   * cargo looks up `CARGO_TARGET_<TRIPLE>_<KEY>` with everything **upper-case**.
+# Getting this wrong is invisible: cc-rs silently falls back to a bare `aarch64-linux-android-clang`
+# that the NDK never ships (it only has suffixed wrappers like `aarch64-linux-android26-clang`), and
+# aws-lc-sys' build script then dies with ToolNotFound.
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -39,8 +43,9 @@ build_abi() {
   local abi="$1"
   local triple="$2"
   local clang_prefix="$3"
-  local env_triple="$4"
-  local extra_flags="${5:-}"
+  local extra_flags="${4:-}"
+  local lower="${triple//-/_}"
+  local upper="${lower^^}"
 
   if command -v rustup >/dev/null 2>&1; then
     rustup target add "$triple" >/dev/null
@@ -62,19 +67,19 @@ set(ANDROID_PLATFORM "android-$API")
 include("$NDK/build/cmake/android.toolchain.cmake")
 CMAKE
 
-  export "CC_$env_triple=$clang"
-  export "CXX_$env_triple=$clang++"
-  export "AR_$env_triple=$TOOLCHAIN/bin/llvm-ar"
-  export "RANLIB_$env_triple=$TOOLCHAIN/bin/llvm-ranlib"
-  export "CMAKE_TOOLCHAIN_FILE_$env_triple=$toolchain_file"
+  export "CC_$lower=$clang"
+  export "CXX_$lower=$clang++"
+  export "AR_$lower=$TOOLCHAIN/bin/llvm-ar"
+  export "RANLIB_$lower=$TOOLCHAIN/bin/llvm-ranlib"
+  export "CMAKE_TOOLCHAIN_FILE_$lower=$toolchain_file"
   # bindgen runs the host's libclang, which does not know the NDK sysroot.
-  export "BINDGEN_EXTRA_CLANG_ARGS_$env_triple=--sysroot=$TOOLCHAIN/sysroot --target=${clang_prefix}${API}"
+  export "BINDGEN_EXTRA_CLANG_ARGS_$lower=--sysroot=$TOOLCHAIN/sysroot --target=${clang_prefix}${API}"
   # The APK ships no libc++_shared.so for a C++ dependency to load.
   export BORING_BSSL_RUST_CPPLIB=c++_static
-  export "CARGO_TARGET_${env_triple}_LINKER=$clang"
-  export "CARGO_TARGET_${env_triple}_RUSTFLAGS=$extra_flags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384"
+  export "CARGO_TARGET_${upper}_LINKER=$clang"
+  export "CARGO_TARGET_${upper}_RUSTFLAGS=$extra_flags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384"
 
-  echo "[purelive_concord] Building Android $abi ($triple)..."
+  echo "[purelive_concord] Building Android $abi ($triple) with $clang"
   cargo build --manifest-path "$CRATE_DIR/Cargo.toml" \
     --release --features purelive-ffi --target "$triple"
 
@@ -94,10 +99,10 @@ CMAKE
 abis="${*:-${PURELIVE_CONCORD_ABIS:-arm64-v8a armeabi-v7a x86_64}}"
 for abi in $abis; do
   case "$abi" in
-    arm64-v8a) build_abi "arm64-v8a" "aarch64-linux-android" "aarch64-linux-android" "AARCH64_LINUX_ANDROID" "" ;;
+    arm64-v8a) build_abi "arm64-v8a" "aarch64-linux-android" "aarch64-linux-android" "" ;;
     # Rust and NDK disagree on the v7 spelling: rustc wants armv7-, the clang wrappers armv7a-.
-    armeabi-v7a) build_abi "armeabi-v7a" "armv7-linux-androideabi" "armv7a-linux-androideabi" "ARMV7_LINUX_ANDROIDEABI" "-C target-feature=+neon" ;;
-    x86_64) build_abi "x86_64" "x86_64-linux-android" "x86_64-linux-android" "X86_64_LINUX_ANDROID" "" ;;
+    armeabi-v7a) build_abi "armeabi-v7a" "armv7-linux-androideabi" "armv7a-linux-androideabi" "-C target-feature=+neon" ;;
+    x86_64) build_abi "x86_64" "x86_64-linux-android" "x86_64-linux-android" "" ;;
     *) echo "[purelive_concord] unknown ABI: $abi" >&2; exit 1 ;;
   esac
 done
