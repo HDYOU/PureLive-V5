@@ -22,7 +22,6 @@ import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 /**
  * `pure_live/share_intake` (3.x used the share_handler plugin with a local
@@ -104,7 +103,7 @@ internal class ShareIntakePlugin :
         channel = MethodChannel(binding.binaryMessenger, CHANNEL).also { it.setMethodCallHandler(this) }
         val staging = File(binding.applicationContext.cacheDir, STAGING)
         // Copies of an earlier run; this worker copies new shares after it.
-        worker = Executors.newSingleThreadExecutor().also { it.execute { staging.deleteRecursively() } }
+        worker = Threads.pool("plr-share").also { it.execute { staging.deleteRecursively() } }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {

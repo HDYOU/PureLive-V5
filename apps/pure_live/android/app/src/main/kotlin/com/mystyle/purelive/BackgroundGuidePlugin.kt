@@ -18,6 +18,8 @@ import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * `pure_live/background_guide` ("后台播放检查", docs/O-Android系统集成/O01-通知和前台服务/O01.3-后台播放增强):
@@ -68,8 +70,13 @@ internal class BackgroundGuidePlugin :
     private var activity: Activity? = null
     private val main = Handler(Looper.getMainLooper())
 
+    // One thread for `status`, kept across calls: it reads the properties once
+    // (the first call may fork `getprop`) and answers on the main thread.
+    private var worker: ExecutorService? = null
+
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
+        worker = Threads.pool("plr-bg-guide")
         channel = MethodChannel(binding.binaryMessenger, CHANNEL).also { it.setMethodCallHandler(this) }
     }
 
@@ -77,6 +84,8 @@ internal class BackgroundGuidePlugin :
         channel?.setMethodCallHandler(null)
         channel = null
         context = null
+        worker?.shutdown()
+        worker = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -96,10 +105,16 @@ internal class BackgroundGuidePlugin :
             "status" -> {
                 val context = context ?: return result.success(null)
                 // The properties may take a process (getprop) the first time.
-                Thread {
-                    val build = systemProps()
-                    main.post { result.success(status(context, build)) }
-                }.start()
+                val pool = worker
+                if (pool == null) return result.success(null)
+                try {
+                    pool.execute {
+                        val build = systemProps()
+                        main.post { result.success(status(context, build)) }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    result.success(null)
+                }
             }
 
             "open" -> {

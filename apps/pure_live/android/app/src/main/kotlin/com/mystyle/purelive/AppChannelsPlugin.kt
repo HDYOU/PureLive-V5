@@ -24,7 +24,6 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.security.KeyStore
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -55,11 +54,9 @@ internal class AppChannelsPlugin : FlutterPlugin, ActivityAware {
     private var activity: Activity? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        val pool = Executors.newFixedThreadPool(2)
+        val pool = Threads.pool("plr-channel", 2)
         executor = pool
-        val audioPool = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "purelive-aac-pcm").apply { isDaemon = true }
-        }
+        val audioPool = Threads.pool("plr-aac-pcm")
         aacExecutor = audioPool
         val context = binding.applicationContext
         val messenger = binding.binaryMessenger
