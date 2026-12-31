@@ -1610,4 +1610,22 @@ LiveMessage _flyingGift(String words, {LiveGiftTier tier = LiveGiftTier.valuable
     color: LiveMessageColor.white,
     data: gift,
   );
+
+  testWidgets('the layer covers the lanes, not the room it flies in', (tester) async {
+    final layer = _Layer(tester);
+    const boundary = Key('narrowed');
+    await layer.pump(look: const DanmakuLook(area: .4), boundaryKey: boundary);
+    final message = _chat('one');
+    layer.messages.add(message);
+    await layer.run(60, .2);
+    final rect = layer.rect(message);
+    final paint = find.descendant(of: find.byType(DanmakuOverlay), matching: find.byType(CustomPaint));
+    expect(paint, findsOneWidget);
+    // The lanes' share of the height and a lane on each side, not the 300.
+    expect(tester.getSize(paint).height, lessThan(300));
+    expect(tester.getSize(paint).height, greaterThan(rect.bottom));
+    // The short layer is offset, not the messages moved: the text is where
+    // rectOf says, and it is painted.
+    expect(await _colourAt(tester, boundary, rect.center), isNot(0));
+  });
 }

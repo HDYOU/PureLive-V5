@@ -797,9 +797,29 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
           WidgetsBinding.instance.addPostFrameCallback((_) => _wake());
         }
         // The layer paints at its own rate: a boundary keeps those frames out
-        // of the picture, the chat list and the controls around it.
+        // of the picture, the chat list and the controls around it. It covers
+        // the lanes and one of them on each side — a picture taller than its
+        // lane stands a little over — not the room it flies in: the share of
+        // the screen the text never reaches is not rasterised every frame.
+        final look = widget.look;
+        final lane = look.lane;
+        final top = math.max(look.topMargin, widget.topClearance).clamp(0, _size.height).toDouble();
+        final usable = (_size.height * look.area.clamp(0, 1))
+            .clamp(0, _size.height - top - look.bottomMargin)
+            .toDouble();
+        final origin = math.max(0, top - lane).toDouble();
+        final band = (math.min(_size.height, top + usable + lane + 4) - origin).clamp(0, _size.height).toDouble();
         return RepaintBoundary(
-          child: CustomPaint(size: Size.infinite, painter: _DanmakuPainter(this)),
+          child: Padding(
+            padding: EdgeInsets.only(top: origin),
+            child: SizedBox(
+              height: band,
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _DanmakuPainter(this, originY: origin),
+              ),
+            ),
+          ),
         );
       },
     ),

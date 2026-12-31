@@ -1,9 +1,13 @@
 part of 'danmaku_overlay.dart';
 
 class _DanmakuPainter extends CustomPainter {
-  new(this.state) : super(repaint: state._frame);
+  new(this.state, {this.originY = 0}) : super(repaint: state._frame);
 
   final DanmakuOverlayState state;
+
+  /// The top of the layer in the room's own coordinates: the danmaku stand at
+  /// absolute `y`, the layer starts a lane above the first lane.
+  final double originY;
 
   /// Reused across frames: a `Paint` standing up per animated emoticon
   /// per painted frame is garbage at 60 fps.
@@ -16,6 +20,7 @@ class _DanmakuPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     state._paints++;
+    if (originY != 0) canvas.translate(0, -originY);
     final pinned = state._pinned;
     _standing.clear();
     // One walk: the flying ones now, the standing gifts (A08.12) kept for
@@ -65,5 +70,6 @@ class _DanmakuPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DanmakuPainter oldDelegate) => !identical(oldDelegate.state, state);
+  bool shouldRepaint(_DanmakuPainter oldDelegate) =>
+      !identical(oldDelegate.state, state) || oldDelegate.originY != originY;
 }
