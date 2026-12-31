@@ -195,13 +195,14 @@ extension _DanmakuLanes on DanmakuOverlayState {
     final width = _size.width;
     final baseSpeed = look.speed;
     final minSafeTail = width - DanmakuOverlayState.laneGap;
-    // PR #346 + #355 + 3.x empty-lane preference: prefer the topmost empty lane
-    // before reusing an occupied lane, while keeping full per-frame vertical
-    // overlap, tail-gap, pinned-item, and anti-rear-end speed protection.
+    // PR #346 + #355 + D03.1: the highest lane that can take it now wins, top
+    // first, so a lane is reused as soon as its last message is its width plus
+    // [DanmakuOverlayState.laneGap] in and the stream packs from the top down
+    // instead of leaving a diagonal staircase. Full per-frame vertical
+    // overlap, tail-gap, pinned-item, and anti-rear-end speed protection are
+    // unchanged.
     int? chosen;
     var speed = baseSpeed;
-    int? reusableLane;
-    var reusableSpeed = baseSpeed;
     final isStackedBilingual = gift == null && waiting.stacked;
     final lanesNeeded = isStackedBilingual ? math.min(2, math.max(1, lastLane - firstLane + 1)) : 1;
     final lastStartLane = lastLane - (lanesNeeded - 1);
@@ -249,19 +250,13 @@ extension _DanmakuLanes on DanmakuOverlayState {
           }
         }
       }
-      if (!occupied) {
+      // D03.1: the topmost lane that has room takes it, occupied or not; only
+      // a lane that is still taken (or pinned) sends the message further down.
+      if (!blocked) {
         chosen = i;
-        speed = baseSpeed;
+        if (occupied) speed = laneSpeed;
         break;
       }
-      if (!blocked && reusableLane == null) {
-        reusableLane = i;
-        reusableSpeed = laneSpeed;
-      }
-    }
-    if (chosen == null && reusableLane != null) {
-      chosen = reusableLane;
-      speed = reusableSpeed;
     }
     if (chosen == null) return false;
     final _Rendered picture;
