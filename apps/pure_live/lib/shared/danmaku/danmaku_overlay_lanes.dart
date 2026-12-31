@@ -96,6 +96,16 @@ extension _DanmakuLanes on DanmakuOverlayState {
     return entered > 0;
   }
 
+  /// Tells the layer how many lanes it has to paint: [used] of them are
+  /// taken. Growth is immediate (a message in the next lane would be cut
+  /// off), a shrink waits for two lanes to be clear of it.
+  void _noteBand(int used) {
+    final current = _bandLanes.value;
+    if (used == current) return;
+    if (used < current && current - used < 2) return;
+    _bandLanes.value = used;
+  }
+
   /// The first time some lane may take its next scrolling message: an empty
   /// lane answers now, so a screen with any free lane returns zero.
   Duration _earliestFree() {

@@ -222,6 +222,15 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// or the look or the layout changes.
   List<_Flying?> _laneLast = const [];
   List<Duration> _laneFreeAt = const [];
+
+  /// The lanes the layer paints, told from what is on screen: a quiet screen
+  /// keeps a short layer, a busy one grows. [minBandLanes] is the floor and a
+  /// shrink waits until two lanes are clear, so the layer does not resize
+  /// with every message that leaves.
+  final ValueNotifier<int> _bandLanes = ValueNotifier<int>(0);
+
+  /// The shortest layer ever painted, in lanes: enough for the first ones.
+  static const int minBandLanes = 3;
   bool _lanesStale = true;
   int _laneBuilds = 0;
 
@@ -699,6 +708,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     // In place: a frame that removes nothing allocates nothing.
     var changed = false;
     var kept = 0;
+    // The lowest lane anything stands in, told in the walk that is here
+    // anyway: the layer it needs, plus one.
+    var band = 0;
     for (var i = 0; i < _items.length; i++) {
       final item = _items[i];
       if (item.gone(_clockOf(item), _size.width)) {
@@ -720,8 +732,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         continue;
       }
       _items[kept++] = item;
+      if (item.lane + 1 > band) band = item.lane + 1;
     }
     if (kept != _items.length) _items.length = kept;
+    _noteBand(band);
     // A layout transition may leave no lanes for several seconds. Expiry is
     // independent of lane placement, so invisible stale work cannot keep the
     // ticker running forever. The held clock remains frozen as before.
@@ -779,6 +793,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     }
     _pictures.dispose();
     _images.dispose();
+    _bandLanes.dispose();
     _frame.dispose();
     super.dispose();
   }
@@ -808,16 +823,28 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
             .clamp(0, _size.height - top - look.bottomMargin)
             .toDouble();
         final origin = math.max(0, top - lane).toDouble();
-        final band = (math.min(_size.height, top + usable + lane + 4) - origin).clamp(0, _size.height).toDouble();
+        final lanes = (usable / lane).floor();
         return RepaintBoundary(
           child: Padding(
             padding: EdgeInsets.only(top: origin),
-            child: SizedBox(
-              height: band,
-              child: CustomPaint(
-                size: Size.infinite,
-                painter: _DanmakuPainter(this, originY: origin),
-              ),
+            // The height follows the lanes in use (one more for the next
+            // message, [minBandLanes] at the least), so a quiet room is not
+            // rasterised down its whole share of the screen every frame.
+            child: ValueListenableBuilder<int>(
+              valueListenable: _bandLanes,
+              builder: (context, used, _) {
+                final shown = math.min(lanes, math.max(minBandLanes, used + 1));
+                final height = (math.min(_size.height, top + shown * lane + 4) - origin)
+                    .clamp(0, _size.height)
+                    .toDouble();
+                return SizedBox(
+                  height: height,
+                  child: CustomPaint(
+                    size: Size.infinite,
+                    painter: _DanmakuPainter(this, originY: origin),
+                  ),
+                );
+              },
             ),
           ),
         );

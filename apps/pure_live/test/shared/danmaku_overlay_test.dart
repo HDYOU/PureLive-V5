@@ -1627,5 +1627,18 @@ LiveMessage _flyingGift(String words, {LiveGiftTier tier = LiveGiftTier.valuable
     // The short layer is offset, not the messages moved: the text is where
     // rectOf says, and it is painted.
     expect(await _colourAt(tester, boundary, rect.center), isNot(0));
+    // It grows with the lanes in use: a screen filling them takes a taller
+    // layer, and its last lane is still inside.
+    final short = tester.getSize(paint).height;
+    final filled = <LiveMessage>[for (var i = 0; i < 8; i++) _chat('row $i')];
+    for (final message in filled) {
+      layer.messages.add(message);
+    }
+    await layer.run(60, 1);
+    final tall = tester.getSize(paint).height;
+    expect(tall, greaterThan(short));
+    expect(tall, lessThan(300));
+    final lowest = filled.map(layer.rect).reduce((a, b) => a.top >= b.top ? a : b);
+    expect(lowest.top + lowest.height, lessThan(tall));
   });
 }
