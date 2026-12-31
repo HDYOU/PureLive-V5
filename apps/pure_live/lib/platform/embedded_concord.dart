@@ -11,16 +11,17 @@ import 'package:live_net/live_net.dart';
 import 'package:live_proxy/live_proxy.dart';
 import 'package:pure_live/platform/embedded_proxy_core.dart';
 
-/// Owns the single process-wide concord core (`libconcord.so`) and its loopback listeners.
+/// Owns the single process-wide concord core (`libpurelive_concord.so`) and its loopback listeners.
 ///
 /// concord is driven over JSON-RPC 2.0 sessions instead of a start-with-config call:
 /// `core.hello` → `core.init` → `config.apply` (a Clash profile written into the core's
 /// home) → `engine.start`. The profile carries `external-controller` + `secret`, so once
 /// the engine runs the app keeps using [ClashApiBridgeDriver] unchanged.
 ///
-/// Session plumbing follows concord's `crates/ffi` ABI: `concord_start` builds the core
-/// once per process, `concord_init_dart_api` enables Dart-port delivery, `concord_open`
-/// returns a session whose frames arrive on a `ReceivePort` as `Uint8List`.
+/// Session plumbing goes through purelive_concord's `pl_concord_*` ABI (a rename of concord's
+/// `crates/ffi`: `pl_concord_start` builds the core once per process,
+/// `pl_concord_init_dart_api` enables Dart-port delivery, `pl_concord_open` returns a session
+/// whose frames arrive on a `ReceivePort` as `Uint8List`).
 final class EmbeddedConcordController implements EmbeddedProxyCore {
   static final _Bindings? _native = _Bindings.load();
   static final ProxyCoreLifecycle _lifecycle = ProxyCoreLifecycle();
@@ -334,21 +335,22 @@ final class _ConcordSession {
   }
 }
 
+/// Checked ABI-v1 bindings for `libpurelive_concord.so` (native/purelive_concord, whose
+/// `include/purelive_concord.h` is the contract these lookups must match).
 final class _Bindings {
   new(DynamicLibrary lib)
-    : _start = lib
-          .lookupFunction<Void Function(Pointer<Void>, Pointer<Void>), void Function(Pointer<Void>, Pointer<Void>)>(
-            'concord_start',
-          ),
-      _initDartApi = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
-        'concord_init_dart_api',
+    : _start = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Void>), int Function(Pointer<Void>, Pointer<Void>)>(
+        'pl_concord_start',
       ),
-      _open = lib.lookupFunction<Uint64 Function(Int64), int Function(int)>('concord_open'),
+      _initDartApi = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
+        'pl_concord_init_dart_api',
+      ),
+      _open = lib.lookupFunction<Uint64 Function(Int64), int Function(int)>('pl_concord_open'),
       _send = lib
           .lookupFunction<Int32 Function(Uint64, Pointer<Uint8>, IntPtr), int Function(int, Pointer<Uint8>, int)>(
-            'concord_send',
+            'pl_concord_send',
           ),
-      _close = lib.lookupFunction<Void Function(Uint64), void Function(int)>('concord_close');
+      _close = lib.lookupFunction<Void Function(Uint64), void Function(int)>('pl_concord_close');
 
   static _Bindings? load() {
     if ((!Platform.isAndroid && !Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) ||
@@ -358,12 +360,15 @@ final class _Bindings {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final sep = Platform.pathSeparator;
     final candidates = Platform.isWindows
-        ? <String>['$exeDir${sep}concord.dll']
+        ? <String>['$exeDir${sep}purelive_concord.dll']
         : Platform.isLinux
-        ? <String>['$exeDir${sep}lib${sep}libconcord.so', '$exeDir${sep}libconcord.so']
+        ? <String>['$exeDir${sep}lib${sep}libpurelive_concord.so', '$exeDir${sep}libpurelive_concord.so']
         : Platform.isMacOS
-        ? <String>['$exeDir$sep..${sep}Frameworks${sep}libconcord.dylib', '$exeDir${sep}libconcord.dylib']
-        : const <String>['libconcord.so'];
+        ? <String>[
+            '$exeDir$sep..${sep}Frameworks${sep}libpurelive_concord.dylib',
+            '$exeDir${sep}libpurelive_concord.dylib',
+          ]
+        : const <String>['libpurelive_concord.so'];
     for (final path in candidates) {
       try {
         final bindings = _Bindings(DynamicLibrary.open(path));
@@ -377,7 +382,7 @@ final class _Bindings {
     return null;
   }
 
-  final void Function(Pointer<Void>, Pointer<Void>) _start;
+  final int Function(Pointer<Void>, Pointer<Void>) _start;
   final int Function(Pointer<Void>) _initDartApi;
   final int Function(int) _open;
   final int Function(int, Pointer<Uint8>, int) _send;
@@ -385,11 +390,11 @@ final class _Bindings {
 
   bool _built = false;
 
-  /// `concord_start` builds the core once per process; the thread hook stays null
-  /// because no JVM thread needs attaching on the Dart path.
+  /// `pl_concord_start` builds the core once per process and answers 0 once it runs;
+  /// the thread hook stays null because no JVM thread needs attaching on the Dart path.
   void build() {
     if (_built) return;
-    _start(nullptr, nullptr);
+    if (_start(nullptr, nullptr) != 0) throw StateError('concord core did not start');
     _built = true;
   }
 

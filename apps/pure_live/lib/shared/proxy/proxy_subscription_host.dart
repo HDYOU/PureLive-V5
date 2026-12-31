@@ -80,7 +80,7 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     _hydrateFromStore();
   }
 
-  /// Picks the packaged core: concord when `libconcord.so` is present, else sing-box.
+  /// Picks the packaged core: concord when `libpurelive_concord.so` is present, else sing-box.
   static EmbeddedProxyCore? _resolveEmbeddedCore() {
     final concord = EmbeddedConcordController();
     if (concord.isSupported) return concord;

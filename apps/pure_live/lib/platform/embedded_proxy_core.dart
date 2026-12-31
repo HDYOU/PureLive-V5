@@ -5,7 +5,7 @@ import 'package:live_proxy/live_proxy.dart';
 ///
 /// Two implementations exist: `EmbeddedSingBoxController` (`libpurelive_singbox.so`,
 /// the legacy Go `pl_box_*` ABI) and `EmbeddedConcordController`
-/// (`libconcord.so`, concord's JSON-RPC session ABI).
+/// (`libpurelive_concord.so`, the `pl_concord_*` rename of concord's JSON-RPC session ABI).
 abstract interface class EmbeddedProxyCore {
   /// True only when the packaged core and its complete ABI are available.
   bool get isSupported;

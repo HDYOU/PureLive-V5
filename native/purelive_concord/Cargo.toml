@@ -1,0 +1,36 @@
+[package]
+name = "purelive_concord"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "AGPL-3.0-or-later"
+description = "The Concord proxy core (concord-android + concord-ffi) packaged for PureLive as libpurelive_concord.so, so the host talks to one stable pl_concord_* ABI instead of Concord's own C symbols."
+keywords = ["proxy", "concord", "android", "ffi"]
+include = ["src/**", "include/**", "Cargo.toml", "README.md", "LICENSE", "THIRD_PARTY_NOTICE.md"]
+readme = "README.md"
+
+[lib]
+name = "purelive_concord"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[features]
+default = ["std", "purelive-ffi"]
+std = []
+c-api = []
+purelive-ffi = ["std"]
+
+# Pinned by tag, and by commit in Cargo.lock. `concord-android` is the upstream crate whose
+# `[lib] name = "concord"` builds the official `libconcord.so`; `concord-ffi` holds the session
+# functions (`concord_open`/`concord_send`/`concord_close`/`concord_init_dart_api`).
+[dependencies]
+concord = { package = "concord-android", git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
+concord-ffi = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
+
+# Concord's own workspace profile, repeated here because a dependency's profile does not apply.
+# `panic = "abort"` would defeat the `catch_unwind` every exported function relies on.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
