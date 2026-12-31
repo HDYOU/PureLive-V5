@@ -26,6 +26,28 @@ purelive-ffi = ["std"]
 concord = { package = "concord-android", git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
 concord-ffi = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
 
+# Concord ships patched forks of these crates in its own `vendor/` and points `[patch.crates-io]` at
+# them from its workspace root. A `[patch]` table only takes effect for the workspace being built, so
+# depending on the git tag alone silently resolves the stock crates.io releases instead - and then the
+# cores fail to compile against APIs only the forks have (`SslRef::key_block`,
+# `ClientConnection::dangerous_into_kernel_connection`, `quinn_proto::congestion::BbrTuning`, ...).
+# `build_android.sh` sparse-checks-out that `vendor/` tree into `third_party/concord/vendor`; the
+# versions below are the ones pinned by Concord's own `Cargo.lock`.
+[patch.crates-io]
+boring = { path = "third_party/concord/vendor/boring" }
+cpufeatures = { path = "third_party/concord/vendor/cpufeatures" }
+gotatun = { path = "third_party/concord/vendor/gotatun" }
+h2 = { path = "third_party/concord/vendor/h2" }
+h3 = { path = "third_party/concord/vendor/h3" }
+h3-quinn = { path = "third_party/concord/vendor/h3-quinn" }
+mio = { path = "third_party/concord/vendor/mio" }
+quinn = { path = "third_party/concord/vendor/quinn" }
+quinn-proto = { path = "third_party/concord/vendor/quinn-proto" }
+rustls = { path = "third_party/concord/vendor/rustls" }
+shadowsocks = { path = "third_party/concord/vendor/shadowsocks" }
+tokio = { path = "third_party/concord/vendor/tokio" }
+tun-rs = { path = "third_party/concord/vendor/tun-rs" }
+
 # Concord's own workspace profile, repeated here because a dependency's profile does not apply.
 # `panic = "abort"` would defeat the `catch_unwind` every exported function relies on.
 [profile.release]

@@ -96,6 +96,24 @@ CMAKE
   }
 }
 
+
+# `[patch.crates-io]` in Cargo.toml points at Concord's vendored forks, so the build needs that tree
+# on disk. It is git-ignored: a sparse checkout of Concord's `vendor/` at the same tag the dependency
+# pins is enough, and only runs when the tree is missing (locally once, once per CI job).
+ensure_patched_vendor() {
+  local dir="$CRATE_DIR/third_party/concord"
+  if [[ -f "$dir/vendor/rustls/Cargo.toml" ]]; then
+    return
+  fi
+  echo "[purelive_concord] fetching concord v0.1.1+3 vendor/ -> ${dir#"$ROOT"/}"
+  rm -rf "$dir"
+  git clone --depth 1 --filter=blob:none --sparse -b "v0.1.1+3" \
+    https://github.com/concord-net/concord "$dir" >/dev/null
+  git -C "$dir" sparse-checkout set vendor >/dev/null
+}
+
+ensure_patched_vendor
+
 abis="${*:-${PURELIVE_CONCORD_ABIS:-arm64-v8a armeabi-v7a x86_64}}"
 for abi in $abis; do
   case "$abi" in
