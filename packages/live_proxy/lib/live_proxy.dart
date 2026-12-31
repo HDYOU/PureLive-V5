@@ -4,6 +4,7 @@
 /// Keep them out of logs and persist only non-secret `ProxyNode.toJson` metadata.
 library;
 
+export 'src/drivers/concord_profile_builder.dart';
 export 'src/drivers/proxy_core_driver.dart';
 export 'src/drivers/singbox_config_builder.dart';
 export 'src/drivers/system_proxy_resolver.dart';

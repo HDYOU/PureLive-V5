@@ -9,6 +9,8 @@ import 'package:live_proxy/live_proxy.dart';
 import 'package:live_store/live_store.dart';
 import 'package:pure_live/app/platforms.dart';
 import 'package:pure_live/app/services.dart';
+import 'package:pure_live/platform/embedded_concord.dart';
+import 'package:pure_live/platform/embedded_proxy_core.dart';
 import 'package:pure_live/platform/embedded_singbox.dart';
 import 'package:pure_live/platform/system_proxy_probe.dart';
 
@@ -63,14 +65,27 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     this.liveProbeOverride,
     this.systemProxyProbe,
     this.outerVpnProbe,
-    EmbeddedSingBoxController? embeddedController,
+    EmbeddedProxyCore? embeddedController,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now,
-       _embedded = embeddedController ?? (_inFlutterTest ? null : EmbeddedSingBoxController()) {
+       _embedded =
+           embeddedController ??
+           (_inFlutterTest ? null : _resolveEmbeddedCore()) {
     _selector = LiveNodeSelector(onFailover: _handleFailover, clock: _clock);
-    proxyPolicy = SmartProxyPolicy(selector: _selector, isEnabled: () => _routingMode != ProxyRoutingMode.manual);
+    proxyPolicy = SmartProxyPolicy(
+      selector: _selector,
+      isEnabled: () => _routingMode != ProxyRoutingMode.manual,
+    );
     _playbackPolicy = PlaybackProxyPolicy(_store.settings, smart: proxyPolicy);
     _hydrateFromStore();
+  }
+
+  /// Picks the packaged core: concord when `libconcord.so` is present, else sing-box.
+  static EmbeddedProxyCore? _resolveEmbeddedCore() {
+    final concord = EmbeddedConcordController();
+    if (concord.isSupported) return concord;
+    final singbox = EmbeddedSingBoxController();
+    return singbox;
   }
 
   final LiveStore _store;
@@ -87,7 +102,8 @@ final class ProxySubscriptionHost extends ChangeNotifier {
 
   /// Optional deterministic probe override for unit/widget tests.
   /// Returns `httpStatus` (default 200 when ok) so tests can verify 4xx/5xx rejection cleanly.
-  final Future<({int? latencyMs, int? speedKbps, bool ok, int? httpStatus})> Function(
+  final Future<({int? latencyMs, int? speedKbps, bool ok, int? httpStatus})>
+  Function(
     String site, {
     required bool measureSpeed,
     required ProxyRoute route,
@@ -105,7 +121,7 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   List<String> _clashGroups = const [];
   String _clashApiUrl = 'http://127.0.0.1:9090';
   String _clashGroup = 'PROXY';
-  final EmbeddedSingBoxController? _embedded;
+  final EmbeddedProxyCore? _embedded;
   List<ProxyNode> _embeddedNodes = const [];
   Future<void>? _embeddedStartup;
   String? _embeddedCoreError;
@@ -174,7 +190,8 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   }
 
   /// Imported subscription profiles (non-secret metadata).
-  List<ProxySubscription> get subscriptions => List.unmodifiable(_subscriptions);
+  List<ProxySubscription> get subscriptions =>
+      List.unmodifiable(_subscriptions);
 
   /// Parsed proxy nodes across enabled subscriptions or bridged Clash controller.
   List<ProxyNode> get nodes => List.unmodifiable(_nodes);
@@ -183,7 +200,8 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   Map<String, SiteProxyRule> get siteRules => Map.unmodifiable(_siteRules);
 
   /// Last discovered running local VPN/proxy clients on `127.0.0.1`.
-  List<LocalClientCandidate> get discoveredClients => List.unmodifiable(_discoveredClients);
+  List<LocalClientCandidate> get discoveredClients =>
+      List.unmodifiable(_discoveredClients);
 
   /// Available Clash selector groups discovered from the External Controller.
   List<String> get clashGroups => List.unmodifiable(_clashGroups);
@@ -230,9 +248,11 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   }
 
   /// Whether [site] currently routes playback through a proxy (false = direct).
-  bool siteUsesProxy(String site, [Uri? uri]) => effectivePlaybackRouteFor(site, uri) is HttpProxyRoute;
+  bool siteUsesProxy(String site, [Uri? uri]) =>
+      effectivePlaybackRouteFor(site, uri) is HttpProxyRoute;
 
-  bool _isTimestampFresh(DateTime? at) => at != null && _clock().difference(at) <= _metricTtl;
+  bool _isTimestampFresh(DateTime? at) =>
+      at != null && _clock().difference(at) <= _metricTtl;
 
   String? _verifiedRouteIdFor(String key) {
     final route = effectivePlaybackRouteFor(key);
@@ -241,13 +261,19 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   }
 
   bool _isLatencyFresh(String key, _SiteLiveMetric? m) {
-    if (m == null || m.epoch != _routeEpoch || !_isTimestampFresh(m.latencyMeasuredAt)) return false;
+    if (m == null ||
+        m.epoch != _routeEpoch ||
+        !_isTimestampFresh(m.latencyMeasuredAt))
+      return false;
     final currentRouteId = _verifiedRouteIdFor(key);
     return currentRouteId != null && m.routeId == currentRouteId;
   }
 
   bool _isThroughputFresh(String key, _SiteLiveMetric? m) {
-    if (m == null || m.epoch != _routeEpoch || !_isTimestampFresh(m.throughputMeasuredAt)) return false;
+    if (m == null ||
+        m.epoch != _routeEpoch ||
+        !_isTimestampFresh(m.throughputMeasuredAt))
+      return false;
     final currentRouteId = _verifiedRouteIdFor(key);
     return currentRouteId != null && m.routeId == currentRouteId;
   }
@@ -256,7 +282,8 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   int? liveLatencyMsFor(String site) {
     final key = site.trim().toLowerCase();
     final live = _liveSiteMetrics[key];
-    if (_isLatencyFresh(key, live) && live!.latencyOk && live.latencyMs != null) return live.latencyMs;
+    if (_isLatencyFresh(key, live) && live!.latencyOk && live.latencyMs != null)
+      return live.latencyMs;
     if (!siteUsesProxy(key)) return null;
     final active = activeNodeFor(key);
     return active == null ? null : probeResultFor(active.id, site: key)?.ttfbMs;
@@ -267,14 +294,18 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   int? liveSpeedKbpsFor(String site) {
     final key = site.trim().toLowerCase();
     final live = _liveSiteMetrics[key];
-    return (_isThroughputFresh(key, live) && live!.throughputOk) ? live.throughputKiBps : null;
+    return (_isThroughputFresh(key, live) && live!.throughputOk)
+        ? live.throughputKiBps
+        : null;
   }
 
   /// Whether the latest active payload throughput test for [site] explicitly failed.
   bool liveSpeedProbeFailed(String site) {
     final key = site.trim().toLowerCase();
     final live = _liveSiteMetrics[key];
-    return _isThroughputFresh(key, live) && live!.throughputAttempted && !live.throughputOk;
+    return _isThroughputFresh(key, live) &&
+        live!.throughputAttempted &&
+        !live.throughputOk;
   }
 
   /// Latest HTTP status code observed on the live probe for [site], if fresh.
@@ -288,7 +319,9 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   bool isThroughputFromLiveStream(String site) {
     final key = site.trim().toLowerCase();
     final live = _liveSiteMetrics[key];
-    return _isThroughputFresh(key, live) && live!.throughputOk && live.throughputFromLiveStream;
+    return _isThroughputFresh(key, live) &&
+        live!.throughputOk &&
+        live.throughputFromLiveStream;
   }
 
   /// Whether the latest live check for [site] failed.
@@ -330,7 +363,8 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   ProxyNode? activeNodeFor(String site) => _selector.activeNodeFor(site);
 
   /// Latest probe measurement for [nodeId] (optional site-specific override).
-  NodeProbeResult? probeResultFor(String nodeId, {String? site}) => _selector.probeResultFor(nodeId, site: site);
+  NodeProbeResult? probeResultFor(String nodeId, {String? site}) =>
+      _selector.probeResultFor(nodeId, site: site);
 
   /// Effective per-platform rule for [site].
   SiteProxyRule ruleFor(String site) => _selector.ruleFor(site);
@@ -355,7 +389,8 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     if (expectedRouteEpoch != null) {
       if (expectedRouteEpoch != _routeEpoch) return;
     } else if (_lastRouteChangeAt != null) {
-      if (downloadStartedAt == null || !downloadStartedAt.isAfter(_lastRouteChangeAt!)) {
+      if (downloadStartedAt == null ||
+          !downloadStartedAt.isAfter(_lastRouteChangeAt!)) {
         return;
       }
     }
@@ -365,7 +400,10 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     final kiBps = ((bytes / 1024.0) / (elapsedMs / 1000.0)).round();
     if (kiBps <= 0) return;
     final now = _clock();
-    final measuredAt = (downloadCompletedAt != null && !downloadCompletedAt.isAfter(now)) ? downloadCompletedAt : now;
+    final measuredAt =
+        (downloadCompletedAt != null && !downloadCompletedAt.isAfter(now))
+        ? downloadCompletedAt
+        : now;
     if (!_isTimestampFresh(measuredAt)) return;
     final prev = _liveSiteMetrics[key];
     // Enforce monotonic completion timestamps under the same route & epoch so an out-of-order
@@ -389,7 +427,10 @@ final class ProxySubscriptionHost extends ChangeNotifier {
       }
     }
     final keepLatency =
-        prev != null && prev.epoch == _routeEpoch && prev.routeId == currentRouteId && prev.viaProxy == viaProxy;
+        prev != null &&
+        prev.epoch == _routeEpoch &&
+        prev.routeId == currentRouteId &&
+        prev.viaProxy == viaProxy;
     _liveSiteMetrics[key] = _SiteLiveMetric(
       epoch: _routeEpoch,
       routeId: currentRouteId,
@@ -425,7 +466,9 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     };
     final activeNodes = [
       for (final n in _nodes)
-        if (n.subscriptionId.isEmpty || enabledSubIds.contains(n.subscriptionId)) n,
+        if (n.subscriptionId.isEmpty ||
+            enabledSubIds.contains(n.subscriptionId))
+          n,
     ];
     _selector
       ..setNodes(activeNodes)
@@ -433,10 +476,13 @@ final class ProxySubscriptionHost extends ChangeNotifier {
         ..._siteRules.values,
         SiteProxyRule(
           site: SiteRoutingDefaults.translationSiteId,
-          mode: _routeTranslation ? SiteRouteMode.proxyAuto : SiteRouteMode.direct,
+          mode: _routeTranslation
+              ? SiteRouteMode.proxyAuto
+              : SiteRouteMode.direct,
         ),
       ]);
-    if (_routingMode == ProxyRoutingMode.subscription && !listEquals(activeNodes, _embeddedNodes)) {
+    if (_routingMode == ProxyRoutingMode.subscription &&
+        !listEquals(activeNodes, _embeddedNodes)) {
       if (_embeddedNodes.isNotEmpty) _rebuildDriver();
       if (activeNodes.isNotEmpty && (_embedded?.isSupported ?? false)) {
         _embeddedNodes = activeNodes;
@@ -534,12 +580,16 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   }
 
   static Uri _latencyProbeUri(String key) => switch (key) {
-    'twitch' => Uri.parse('https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0'),
+    'twitch' => Uri.parse(
+      'https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0',
+    ),
     'youtube' => Uri.parse('https://www.youtube.com/generate_204'),
     'kick' => Uri.parse('https://kick.com/'),
     'chzzk' => Uri.parse('https://chzzk.naver.com/'),
     'soop' => Uri.parse('https://www.sooplive.co.kr/'),
-    'bilibili' => Uri.parse('https://api.live.bilibili.com/room/v1/Area/getList'),
+    'bilibili' => Uri.parse(
+      'https://api.live.bilibili.com/room/v1/Area/getList',
+    ),
     'huya' => Uri.parse('https://www.huya.com/'),
     'douyu' => Uri.parse('https://www.douyu.com/'),
     'douyin' => Uri.parse('https://live.douyin.com/favicon.ico'),
@@ -550,18 +600,26 @@ final class ProxySubscriptionHost extends ChangeNotifier {
 
   static Uri _throughputProbeUri({required bool viaProxy}) => viaProxy
       ? Uri.parse('https://speed.cloudflare.com/__down?bytes=262144')
-      : Uri.parse('https://i0.hdslb.com/bfs/static/jinkela/long/images/512.png');
+      : Uri.parse(
+          'https://i0.hdslb.com/bfs/static/jinkela/long/images/512.png',
+        );
 
-  static bool _isHealthyProbeHttpStatus(int status) => status >= 200 && status < 400;
+  static bool _isHealthyProbeHttpStatus(int status) =>
+      status >= 200 && status < 400;
 
-  static String _routeIdentity(ProxyRoute route, ProxyNode? activeNode) => switch (route) {
-    HttpProxyRoute(:final host, :final port) => 'proxy:$host:$port:${activeNode?.id ?? ''}',
-    DirectRoute() => 'direct',
-  };
+  static String _routeIdentity(ProxyRoute route, ProxyNode? activeNode) =>
+      switch (route) {
+        HttpProxyRoute(:final host, :final port) =>
+          'proxy:$host:$port:${activeNode?.id ?? ''}',
+        DirectRoute() => 'direct',
+      };
 
   static bool get _inFlutterTest =>
       Platform.environment.containsKey('FLUTTER_TEST') ||
-      (HttpOverrides.current != null && HttpOverrides.current.runtimeType.toString().contains('TestHttpOverrides'));
+      (HttpOverrides.current != null &&
+          HttpOverrides.current.runtimeType.toString().contains(
+            'TestHttpOverrides',
+          ));
 
   /// Performs a real end-to-end TTFB probe (and optional 256 KiB payload throughput benchmark)
   /// using the EXACT same [PlaybackProxyPolicy] route that live playback uses.
@@ -713,8 +771,14 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     if (liveProbeOverride != null) {
       try {
         final runSpeed = measureSpeed && !hasFreshLiveCdn;
-        final res = await liveProbeOverride!(key, measureSpeed: runSpeed, route: route);
-        final status = res.httpStatus ?? (res.ok ? HttpStatus.ok : HttpStatus.serviceUnavailable);
+        final res = await liveProbeOverride!(
+          key,
+          measureSpeed: runSpeed,
+          route: route,
+        );
+        final status =
+            res.httpStatus ??
+            (res.ok ? HttpStatus.ok : HttpStatus.serviceUnavailable);
         final effectiveOk = res.ok && _isHealthyProbeHttpStatus(status);
         _recordLatencyProbeResult(
           key: key,
@@ -725,9 +789,15 @@ final class ProxySubscriptionHost extends ChangeNotifier {
           latencyOk: effectiveOk,
           httpStatus: status,
           speedProbeAttempted: effectiveOk && runSpeed,
-          measuredThroughputKiBps: (effectiveOk && runSpeed) ? res.speedKbps : null,
+          measuredThroughputKiBps: (effectiveOk && runSpeed)
+              ? res.speedKbps
+              : null,
         );
-        return (startEpoch == _routeEpoch && effectiveOk && _verifiedRouteIdFor(key) == routeId) ? res.latencyMs : null;
+        return (startEpoch == _routeEpoch &&
+                effectiveOk &&
+                _verifiedRouteIdFor(key) == routeId)
+            ? res.latencyMs
+            : null;
       } finally {
         if (identical(_inFlightProbes[flightKey], selfRef())) {
           unawaited(_inFlightProbes.remove(flightKey));
@@ -747,7 +817,9 @@ final class ProxySubscriptionHost extends ChangeNotifier {
 
       // Phase 1: Pure TTFB measurement over HEAD; reject 4xx (400/403/404/407/429) and 5xx.
       final ttfbSw = Stopwatch()..start();
-      final req = await client.headUrl(latencyUri).timeout(const Duration(seconds: 4));
+      final req = await client
+          .headUrl(latencyUri)
+          .timeout(const Duration(seconds: 4));
       req.followRedirects = false;
       req.headers.set(HttpHeaders.userAgentHeader, 'PureLive/6.1');
       final res = await req.close().timeout(const Duration(seconds: 4));
@@ -775,10 +847,16 @@ final class ProxySubscriptionHost extends ChangeNotifier {
       final runSpeed = measureSpeed && !isThroughputFromLiveStream(key);
       int? measuredKiBps;
       if (runSpeed && !_disposed && startEpoch == _routeEpoch) {
-        measuredKiBps = await _measurePayloadThroughputKiBps(client, viaProxy: viaProxy);
+        measuredKiBps = await _measurePayloadThroughputKiBps(
+          client,
+          viaProxy: viaProxy,
+        );
       }
 
-      final routeStillValid = !_disposed && startEpoch == _routeEpoch && _verifiedRouteIdFor(key) == routeId;
+      final routeStillValid =
+          !_disposed &&
+          startEpoch == _routeEpoch &&
+          _verifiedRouteIdFor(key) == routeId;
       if (viaProxy && routeStillValid) _localRelayAlive = true;
       _recordLatencyProbeResult(
         key: key,
@@ -813,14 +891,20 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     }
   }
 
-  Future<int?> _measurePayloadThroughputKiBps(HttpClient client, {required bool viaProxy}) async {
+  Future<int?> _measurePayloadThroughputKiBps(
+    HttpClient client, {
+    required bool viaProxy,
+  }) async {
     try {
       final speedUri = _throughputProbeUri(viaProxy: viaProxy);
-      final req = await client.getUrl(speedUri).timeout(const Duration(seconds: 4));
+      final req = await client
+          .getUrl(speedUri)
+          .timeout(const Duration(seconds: 4));
       req.headers.set(HttpHeaders.userAgentHeader, 'PureLive/6.1');
       req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       final res = await req.close().timeout(const Duration(seconds: 4));
-      if (res.statusCode != HttpStatus.ok && res.statusCode != HttpStatus.partialContent) {
+      if (res.statusCode != HttpStatus.ok &&
+          res.statusCode != HttpStatus.partialContent) {
         try {
           await res.drain<void>().timeout(const Duration(seconds: 1));
         } on Object {
@@ -868,8 +952,10 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> _persistRules() =>
-      _persistSetting(Settings.proxySiteRulesJson, jsonEncode([for (final r in _siteRules.values) r.toJson()]));
+  Future<void> _persistRules() => _persistSetting(
+    Settings.proxySiteRulesJson,
+    jsonEncode([for (final r in _siteRules.values) r.toJson()]),
+  );
 
   void _begin(String message) {
     _busyOps++;
@@ -884,30 +970,43 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   }
 
   /// Parses a clipboard payload, including single remote subscription links.
-  Future<SubscriptionParseResult> importFromText(String rawText, {String? name}) =>
-      _importFromText(rawText, name: name);
+  Future<SubscriptionParseResult> importFromText(
+    String rawText, {
+    String? name,
+  }) => _importFromText(rawText, name: name);
 
   /// Downloads a subscription, retaining its URL only in the secret store.
-  Future<FetchedSubscription> importFromUrl(String rawUrl, {String? name, bool viaLocalRelay = false}) =>
-      _importFromUrl(rawUrl, name: name, viaLocalRelay: viaLocalRelay);
+  Future<FetchedSubscription> importFromUrl(
+    String rawUrl, {
+    String? name,
+    bool viaLocalRelay = false,
+  }) => _importFromUrl(rawUrl, name: name, viaLocalRelay: viaLocalRelay);
 
   /// Refreshes a URL-backed profile in place.
-  Future<void> refreshSubscription(String subId, {bool viaLocalRelay = false}) =>
-      _refreshSubscription(subId, viaLocalRelay: viaLocalRelay);
+  Future<void> refreshSubscription(
+    String subId, {
+    bool viaLocalRelay = false,
+  }) => _refreshSubscription(subId, viaLocalRelay: viaLocalRelay);
 
   /// Removes the subscription, its nodes and any saved URL.
   Future<void> removeSubscription(String subId) => _removeSubscription(subId);
 
   /// Scans known local clients and independently checks the configured relay port.
-  Future<List<LocalClientCandidate>> discoverLocalClients({List<LocalClientPreset>? presets}) async {
+  Future<List<LocalClientCandidate>> discoverLocalClients({
+    List<LocalClientPreset>? presets,
+  }) async {
     _begin('正在探测本机 v2ray / Clash / sing-box…');
     try {
-      _discoveredClients = await LocalClientDiscovery.probe(presets: presets ?? LocalClientDiscovery.defaultPresets);
+      _discoveredClients = await LocalClientDiscovery.probe(
+        presets: presets ?? LocalClientDiscovery.defaultPresets,
+      );
       await _checkRelay();
       _statusIsError = _discoveredClients.isEmpty && !_localRelayAlive;
       _statusMessage = _discoveredClients.isNotEmpty
           ? '检测到 ${_discoveredClients.length} 个本机代理客户端'
-          : (_localRelayAlive ? '本机端口 :$_localRelayPort 正在监听' : '未检测到本机代理，请先开启客户端的本地监听');
+          : (_localRelayAlive
+                ? '本机端口 :$_localRelayPort 正在监听'
+                : '未检测到本机代理，请先开启客户端的本地监听');
       return _discoveredClients;
     } finally {
       _finish();
@@ -931,19 +1030,27 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     String clashApiUrl = '',
     String clashSecret = '',
     String selectorGroup = 'PROXY',
+<<<<<<< HEAD
     bool? allowClashControl,
+=======
+>>>>>>> 2ff1eae2a (feat(proxy): 内嵌代理内核换成 concord，契约改为 Clash profile + JSON-RPC 会话)
   }) => _applyBridge(
     relayPort: relayPort,
     api: clashApiUrl,
     secret: clashSecret,
     group: selectorGroup,
+<<<<<<< HEAD
     allowClashControl: allowClashControl,
+=======
+>>>>>>> 2ff1eae2a (feat(proxy): 内嵌代理内核换成 concord，契约改为 Clash profile + JSON-RPC 会话)
   );
 
   /// Sorts healthy nodes by strategy, followed by untested and then failed nodes.
   List<ProxyNode> sortedNodes({String region = 'ALL'}) {
     final code = region.trim().toUpperCase();
-    final pool = _selector.nodes.where((n) => code == 'ALL' || n.regionCode.toUpperCase() == code);
+    final pool = _selector.nodes.where(
+      (n) => code == 'ALL' || n.regionCode.toUpperCase() == code,
+    );
     final ranked =
         pool.map((node) {
           final probe = probeResultFor(node.id);
@@ -954,12 +1061,14 @@ final class ProxySubscriptionHost extends ChangeNotifier {
             NodeSelectionStrategy.lowestLatency => 0.0,
             NodeSelectionStrategy.highestSpeed => speed ?? -1.0,
             NodeSelectionStrategy.balanced =>
-              (1 - (ms - 40) / 960).clamp(0.0, 1.0) + (speed == null ? 0.65 : (speed / 25).clamp(0.0, 1.0)),
+              (1 - (ms - 40) / 960).clamp(0.0, 1.0) +
+                  (speed == null ? 0.65 : (speed / 25).clamp(0.0, 1.0)),
           };
           return (node: node, tier: tier, ms: ms, score: score);
         }).toList()..sort((a, b) {
           if (a.tier != b.tier) return a.tier.compareTo(b.tier);
-          if (a.tier == 0 && a.score != b.score) return b.score.compareTo(a.score);
+          if (a.tier == 0 && a.score != b.score)
+            return b.score.compareTo(a.score);
           if (a.ms != b.ms) return a.ms.compareTo(b.ms);
           final byName = a.node.name.compareTo(b.node.name);
           return byName != 0 ? byName : a.node.id.compareTo(b.node.id);
@@ -971,9 +1080,13 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   Future<NodeProbeResult> probeSingleNode(ProxyNode node) async {
     _begin('正在测速 · ${node.name}');
     try {
-      final result = await _withProbeDriver((driver) => _selector.probeSingleNode(node, probeDriver: driver));
+      final result = await _withProbeDriver(
+        (driver) => _selector.probeSingleNode(node, probeDriver: driver),
+      );
       _statusIsError = !result.isHealthy;
-      final label = result.isHealthy ? '${result.ttfbMs} ms' : (result.error ?? '连接失败');
+      final label = result.isHealthy
+          ? '${result.ttfbMs} ms'
+          : (result.error ?? '连接失败');
       _statusMessage = '${node.name} · $label';
       return result;
     } finally {
@@ -986,26 +1099,35 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     _selector.invalidateSelection();
     _begin('正在设置优选节点…');
     try {
-      if (_routingMode == ProxyRoutingMode.manual) await setRoutingMode(ProxyRoutingMode.subscription);
+      if (_routingMode == ProxyRoutingMode.manual)
+        await setRoutingMode(ProxyRoutingMode.subscription);
       await _embeddedStartup;
       final clash = _selector.driver is ClashApiBridgeDriver;
       if (!await _selector.activateOverseasNode(node)) {
         _statusIsError = true;
-        _statusMessage = clash ? 'Clash 切换失败，请检查 API 与策略组「$_clashGroup」中的节点名称' : '节点已失效，请刷新订阅';
+        _statusMessage = clash
+            ? 'Clash 切换失败，请检查 API 与策略组「$_clashGroup」中的节点名称'
+            : '节点已失效，请刷新订阅';
         return;
       }
       final nextRules = Map<String, SiteProxyRule>.of(_siteRules);
       for (final site in SiteRoutingDefaults.overseasSites) {
         nextRules
           ..remove(site)
-          ..[site] = SiteProxyRule(site: site, mode: SiteRouteMode.pinnedNode, pinnedNodeId: node.id);
+          ..[site] = SiteProxyRule(
+            site: site,
+            mode: SiteRouteMode.pinnedNode,
+            pinnedNodeId: node.id,
+          );
       }
       _siteRules = nextRules;
       _syncSelectorState();
       _invalidateRouteMetrics();
       await _persistRules();
       if (clash) _apiLinked = true;
-      _statusMessage = clash ? 'Clash 已切换到「${node.name}」，并设为海外平台优选' : '已将「${node.name}」设为海外平台优选，请在本机代理客户端选中同一节点';
+      _statusMessage = clash
+          ? 'Clash 已切换到「${node.name}」，并设为海外平台优选'
+          : '已将「${node.name}」设为海外平台优选，请在本机代理客户端选中同一节点';
     } finally {
       _finish();
     }
@@ -1016,10 +1138,14 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     _begin('正在并发测速…');
     try {
       await _checkRelay();
-      final results = await _withProbeDriver((driver) => _selector.sweepAllNodes(probeDriver: driver));
+      final results = await _withProbeDriver(
+        (driver) => _selector.sweepAllNodes(probeDriver: driver),
+      );
       final healthy = results.values.where((r) => r.isHealthy).length;
       _statusIsError = results.isNotEmpty && healthy == 0;
-      _statusMessage = results.isEmpty ? '请先导入订阅或接管本机客户端' : '测速完成 · $healthy / ${results.length} 个节点可用';
+      _statusMessage = results.isEmpty
+          ? '请先导入订阅或接管本机客户端'
+          : '测速完成 · $healthy / ${results.length} 个节点可用';
       return results;
     } finally {
       _finish();
@@ -1029,7 +1155,10 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   /// Shares concurrent room-entry requests without blocking playback startup.
   Future<void> ensureBestNodeForSite(String site) {
     final key = site.trim().toLowerCase();
-    if (_disposed || !_autoSelectBest || _routingMode == ProxyRoutingMode.manual || !siteUsesProxy(key)) {
+    if (_disposed ||
+        !_autoSelectBest ||
+        _routingMode == ProxyRoutingMode.manual ||
+        !siteUsesProxy(key)) {
       return Future.value();
     }
     return _selecting.putIfAbsent(
@@ -1045,12 +1174,21 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     try {
       await _embeddedStartup;
       if (epoch != _selector.selectionEpoch) return;
-      if (_disposed || !_autoSelectBest || _routingMode == ProxyRoutingMode.manual || !siteUsesProxy(key)) return;
+      if (_disposed ||
+          !_autoSelectBest ||
+          _routingMode == ProxyRoutingMode.manual ||
+          !siteUsesProxy(key))
+        return;
       final active = activeNodeFor(key);
-      final probe = active == null ? null : probeResultFor(active.id, site: key);
+      final probe = active == null
+          ? null
+          : probeResultFor(active.id, site: key);
       final pin = _selector.ruleFor(key);
-      final matchesRule = pin.mode != SiteRouteMode.pinnedNode || pin.pinnedNodeId == active?.id;
-      if (matchesRule && probe != null && probe.site == key && probe.isHealthy) return;
+      final matchesRule =
+          pin.mode != SiteRouteMode.pinnedNode ||
+          pin.pinnedNodeId == active?.id;
+      if (matchesRule && probe != null && probe.site == key && probe.isHealthy)
+        return;
       // External single-group controllers must never be borrowed for background downloads.
       await _selector.selectBestNodeForSite(key, strategy: _selectionStrategy);
       if (!_disposed && activeNodeFor(key) != active) _invalidateRouteMetrics();
@@ -1061,7 +1199,10 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   }
 
   /// Runs Stage 2+3 platform unlock + speed race for [site] and activates the best node.
-  Future<List<ScoredProxyNode>> selectBestForSite(String site, {bool forceReprobe = false}) async {
+  Future<List<ScoredProxyNode>> selectBestForSite(
+    String site, {
+    bool forceReprobe = false,
+  }) async {
     final key = site.trim().toLowerCase();
     if (forceReprobe && _siteRules[key]?.mode == SiteRouteMode.pinnedNode) {
       final nextRules = Map<String, SiteProxyRule>.of(_siteRules)..remove(key);
@@ -1079,15 +1220,20 @@ final class ProxySubscriptionHost extends ChangeNotifier {
         key,
         forceReprobe: forceReprobe,
         strategy: _selectionStrategy,
-        measureSpeed: _selectionStrategy != NodeSelectionStrategy.lowestLatency || forceReprobe,
+        measureSpeed:
+            _selectionStrategy != NodeSelectionStrategy.lowestLatency ||
+            forceReprobe,
       );
       if (_disposed || epoch != _selector.selectionEpoch) return const [];
       _invalidateRouteMetrics();
       if (ranked.isNotEmpty) {
         final top = ranked.first;
         final speed = top.throughputMbps;
-        final speedPart = speed != null && speed > 0 ? ' · ${(speed / 8).toStringAsFixed(1)} MB/s' : '';
-        _statusMessage = '$site 最优节点：${top.node.name} (${top.ttfbMs} ms$speedPart)';
+        final speedPart = speed != null && speed > 0
+            ? ' · ${(speed / 8).toStringAsFixed(1)} MB/s'
+            : '';
+        _statusMessage =
+            '$site 最优节点：${top.node.name} (${top.ttfbMs} ms$speedPart)';
       } else {
         _statusIsError = true;
         _statusMessage = '$site 暂无可用节点';
@@ -1099,7 +1245,10 @@ final class ProxySubscriptionHost extends ChangeNotifier {
   }
 
   /// Feeds playback stall / connect failure to trigger automatic failover for [site].
-  Future<ProxyFailoverEvent?> reportPlaybackStall(String site, {String reason = 'playback_stall'}) async {
+  Future<ProxyFailoverEvent?> reportPlaybackStall(
+    String site, {
+    String reason = 'playback_stall',
+  }) async {
     await _embeddedStartup;
     if (_disposed ||
         _routingMode == ProxyRoutingMode.manual ||
@@ -1129,10 +1278,11 @@ final class ProxySubscriptionHost extends ChangeNotifier {
 
 /// Application-wide [ProxySubscriptionHost] provider sharing the exact singleton wired
 /// into `SettingsProxyPolicy` and `PlaybackProxyPolicy`.
-final Provider<ProxySubscriptionHost> proxySubscriptionHostProvider = Provider<ProxySubscriptionHost>((ref) {
-  final services = ref.watch(appServicesProvider);
-  if (services.proxyHost != null) return services.proxyHost!;
-  final fallback = ProxySubscriptionHost(store: services.store);
-  ref.onDispose(fallback.dispose);
-  return fallback;
-});
+final Provider<ProxySubscriptionHost> proxySubscriptionHostProvider =
+    Provider<ProxySubscriptionHost>((ref) {
+      final services = ref.watch(appServicesProvider);
+      if (services.proxyHost != null) return services.proxyHost!;
+      final fallback = ProxySubscriptionHost(store: services.store);
+      ref.onDispose(fallback.dispose);
+      return fallback;
+    });

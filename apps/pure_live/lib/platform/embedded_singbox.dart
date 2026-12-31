@@ -7,28 +7,35 @@ import 'dart:math';
 import 'package:ffi/ffi.dart';
 import 'package:live_net/live_net.dart';
 import 'package:live_proxy/live_proxy.dart';
+import 'package:pure_live/platform/embedded_proxy_core.dart';
 
 typedef _Start = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Int32);
 
 /// Owns the single process-wide sing-box instance and its loopback listeners.
-class EmbeddedSingBoxController {
+class EmbeddedSingBoxController implements EmbeddedProxyCore {
   static final _Bindings? _native = _Bindings.load();
   static final _lifecycle = ProxyCoreLifecycle();
 
   /// True only when the packaged core and its complete ABI are available.
+  @override
   bool get isSupported => _native != null;
 
   /// Starts a new session and returns its authenticated, bucket-aware bridge.
+  @override
   Future<ClashApiBridgeDriver> start(
     List<ProxyNode> nodes, {
     Map<SiteRoutingBucket, String> initialSelections = const {},
   }) async {
     final native = _native;
     if (native == null) throw UnsupportedError('sing-box');
-    return await _lifecycle.start((session) => _open(native, session, nodes, initialSelections), native.stop);
+    return await _lifecycle.start(
+      (session) => _open(native, session, nodes, initialSelections),
+      native.stop,
+    );
   }
 
   /// Stops the active core after any pending startup or readiness check.
+  @override
   Future<void> stop() => _lifecycle.stop();
 
   Future<ClashApiBridgeDriver> _open(
@@ -49,7 +56,8 @@ class EmbeddedSingBoxController {
     final int apiPort;
     try {
       for (final bucket in SiteRoutingBucket.values) {
-        if (bucket != SiteRoutingBucket.domesticDirect) ports[bucket] = await reserve();
+        if (bucket != SiteRoutingBucket.domesticDirect)
+          ports[bucket] = await reserve();
       }
       probePort = await reserve();
       apiPort = await reserve();
@@ -58,7 +66,9 @@ class EmbeddedSingBoxController {
     }
 
     final random = Random.secure();
-    final secret = base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
+    final secret = base64Url.encode(
+      List.generate(24, (_) => random.nextInt(256)),
+    );
     final config = SingBoxConfigBuilder.buildLoopbackConfig(
       nodes: nodes,
       bucketPorts: ports,
@@ -68,7 +78,10 @@ class EmbeddedSingBoxController {
       clashApiSecret: secret,
     );
     native.start(jsonEncode(config));
-    final routes = {for (final e in ports.entries) e.key: HttpProxyRoute('127.0.0.1', e.value)};
+    final routes = {
+      for (final e in ports.entries)
+        e.key: HttpProxyRoute('127.0.0.1', e.value),
+    };
     final apiBaseUrl = 'http://127.0.0.1:$apiPort';
     await _waitUntilReady(apiBaseUrl, secret);
     return _EmbeddedDriver(
@@ -77,7 +90,9 @@ class EmbeddedSingBoxController {
       secret: secret,
       proxyRoute: routes[SiteRoutingBucket.overseasGlobal]!,
       bucketRoutes: routes,
-      bucketSelectors: {for (final bucket in ports.keys) bucket: 'sel-${bucket.name}'},
+      bucketSelectors: {
+        for (final bucket in ports.keys) bucket: 'sel-${bucket.name}',
+      },
       probeRoute: HttpProxyRoute('127.0.0.1', probePort),
     );
   }
@@ -146,12 +161,23 @@ final class _EmbeddedDriver extends ClashApiBridgeDriver {
 
 final class _Bindings {
   new(DynamicLibrary lib)
-    : _start = lib.lookupFunction<_Start, int Function(Pointer<Utf8>, Pointer<Utf8>, int)>('pl_box_start'),
-      stop = lib.lookupFunction<Void Function(), void Function()>('pl_box_stop'),
-      running = lib.lookupFunction<Int32 Function(), int Function()>('pl_box_is_running');
+    : _start = lib
+          .lookupFunction<
+            _Start,
+            int Function(Pointer<Utf8>, Pointer<Utf8>, int)
+          >('pl_box_start'),
+      stop = lib.lookupFunction<Void Function(), void Function()>(
+        'pl_box_stop',
+      ),
+      running = lib.lookupFunction<Int32 Function(), int Function()>(
+        'pl_box_is_running',
+      );
 
   static _Bindings? load() {
-    if ((!Platform.isAndroid && !Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) ||
+    if ((!Platform.isAndroid &&
+            !Platform.isLinux &&
+            !Platform.isWindows &&
+            !Platform.isMacOS) ||
         Platform.environment.containsKey('FLUTTER_TEST')) {
       return null;
     }
@@ -161,7 +187,10 @@ final class _Bindings {
     final candidates = Platform.isWindows
         ? <String>['$exeDir${sep}purelive_singbox.dll']
         : Platform.isLinux
-        ? <String>['$exeDir${sep}lib${sep}libpurelive_singbox.so', '$exeDir${sep}libpurelive_singbox.so']
+        ? <String>[
+            '$exeDir${sep}lib${sep}libpurelive_singbox.so',
+            '$exeDir${sep}libpurelive_singbox.so',
+          ]
         : Platform.isMacOS
         ? <String>[
             '$exeDir$sep..${sep}Frameworks${sep}libpurelive_singbox.dylib',
@@ -186,7 +215,11 @@ final class _Bindings {
     using((arena) {
       const capacity = 1024;
       final error = arena<Uint8>(capacity).cast<Utf8>();
-      final result = _start(config.toNativeUtf8(allocator: arena), error, capacity);
+      final result = _start(
+        config.toNativeUtf8(allocator: arena),
+        error,
+        capacity,
+      );
       // Native parse errors may include credentials. Only expose the stage code.
       if (result != 0) throw StateError('sing-box startup failed ($result)');
     });

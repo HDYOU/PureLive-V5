@@ -88,6 +88,9 @@ enum ProxyDriverKind {
 
   /// HTTP proxy supplied by the operating system.
   systemProxy,
+
+  /// Embedded loopback-only concord core (`libpurelive_concord.so`, JSON-RPC sessions).
+  concordLoopback,
 }
 
 /// Detected wire format of a subscription payload.
@@ -115,7 +118,12 @@ enum SubscriptionFormat {
 @immutable
 final class SubscriptionUserInfo {
   /// Creates subscription usage metadata.
-  const new({this.uploadBytes = 0, this.downloadBytes = 0, this.totalBytes = 0, this.expireEpochSeconds});
+  const new({
+    this.uploadBytes = 0,
+    this.downloadBytes = 0,
+    this.totalBytes = 0,
+    this.expireEpochSeconds,
+  });
 
   /// Restores metadata from a JSON map.
   factory fromJson(Map<String, Object?> json) => SubscriptionUserInfo(
@@ -141,15 +149,21 @@ final class SubscriptionUserInfo {
   int get usedBytes => uploadBytes + downloadBytes;
 
   /// Remaining quota in bytes (`0` when exhausted or total is unset).
-  int get remainingBytes => totalBytes <= 0 ? 0 : (totalBytes - usedBytes).clamp(0, totalBytes);
+  int get remainingBytes =>
+      totalBytes <= 0 ? 0 : (totalBytes - usedBytes).clamp(0, totalBytes);
 
   /// Fractional consumption ratio in `[0.0, 1.0]`.
-  double get usageRatio => totalBytes <= 0 ? 0 : (usedBytes / totalBytes).clamp(0.0, 1.0);
+  double get usageRatio =>
+      totalBytes <= 0 ? 0 : (usedBytes / totalBytes).clamp(0.0, 1.0);
 
   /// Expiration timestamp in UTC, if present.
-  DateTime? get expireAt => expireEpochSeconds == null || expireEpochSeconds! <= 0
+  DateTime? get expireAt =>
+      expireEpochSeconds == null || expireEpochSeconds! <= 0
       ? null
-      : DateTime.fromMillisecondsSinceEpoch(expireEpochSeconds! * 1000, isUtc: true);
+      : DateTime.fromMillisecondsSinceEpoch(
+          expireEpochSeconds! * 1000,
+          isUtc: true,
+        );
 
   /// Whether the subscription has expired relative to [now].
   bool isExpired([DateTime? now]) {
@@ -202,7 +216,10 @@ final class ProxyNode {
   factory fromJson(Map<String, Object?> json) => ProxyNode(
     id: json['id'] as String? ?? '',
     name: json['name'] as String? ?? '',
-    protocol: ProxyProtocol.values.firstWhere((p) => p.name == json['protocol'], orElse: () => ProxyProtocol.http),
+    protocol: ProxyProtocol.values.firstWhere(
+      (p) => p.name == json['protocol'],
+      orElse: () => ProxyProtocol.http,
+    ),
     server: json['server'] as String? ?? '',
     port: (json['port'] as num?)?.toInt() ?? 0,
     regionCode: json['regionCode'] as String? ?? 'OTHER',
@@ -213,14 +230,18 @@ final class ProxyNode {
     network: json['network'] as String? ?? 'tcp',
     path: json['path'] as String?,
     hostHeader: json['hostHeader'] as String?,
-    alpn: (json['alpn'] as List<Object?>?)?.whereType<String>().toList() ?? const [],
+    alpn:
+        (json['alpn'] as List<Object?>?)?.whereType<String>().toList() ??
+        const [],
     fingerprint: json['fingerprint'] as String?,
     realityPublicKey: json['realityPublicKey'] as String?,
     realityShortId: json['realityShortId'] as String?,
     flow: json['flow'] as String?,
     cipher: json['cipher'] as String?,
     credentials:
-        (json['credentials'] as Map<Object?, Object?>?)?.map((k, v) => MapEntry(k.toString(), v?.toString() ?? '')) ??
+        (json['credentials'] as Map<Object?, Object?>?)?.map(
+          (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
+        ) ??
         const {},
     clashProxyName: json['clashProxyName'] as String?,
   );
@@ -290,7 +311,10 @@ final class ProxyNode {
 
   /// Short uppercase protocol badge suitable for compact UI pills.
   String get protocolBadge => switch (protocol) {
-    ProxyProtocol.vless => realityPublicKey != null && realityPublicKey!.isNotEmpty ? 'REALITY' : 'VLESS',
+    ProxyProtocol.vless =>
+      realityPublicKey != null && realityPublicKey!.isNotEmpty
+          ? 'REALITY'
+          : 'VLESS',
     ProxyProtocol.vmess => 'VMess',
     ProxyProtocol.trojan => 'Trojan',
     ProxyProtocol.shadowsocks => 'SS',
@@ -327,7 +351,8 @@ final class ProxyNode {
   };
 
   @override
-  String toString() => 'ProxyNode($id, $name, ${protocol.name}, $regionCode, $server:$port)';
+  String toString() =>
+      'ProxyNode($id, $name, ${protocol.name}, $regionCode, $server:$port)';
 }
 
 /// Non-secret metadata for an imported subscription source.
@@ -356,13 +381,21 @@ final class ProxySubscription {
     ),
     enabled: json['enabled'] as bool? ?? true,
     hasRemoteUrl: json['hasRemoteUrl'] as bool? ?? false,
-    updatedAt: json['updatedAt'] is String ? DateTime.tryParse(json['updatedAt']! as String) : null,
+    updatedAt: json['updatedAt'] is String
+        ? DateTime.tryParse(json['updatedAt']! as String)
+        : null,
     userInfo: json['userInfo'] is Map<Object?, Object?>
         ? SubscriptionUserInfo.fromJson(
-            (json['userInfo']! as Map<Object?, Object?>).map((k, v) => MapEntry(k.toString(), v)),
+            (json['userInfo']! as Map<Object?, Object?>).map(
+              (k, v) => MapEntry(k.toString(), v),
+            ),
           )
         : null,
-    announcements: (json['announcements'] as List<Object?>?)?.whereType<String>().toList() ?? const [],
+    announcements:
+        (json['announcements'] as List<Object?>?)
+            ?.whereType<String>()
+            .toList() ??
+        const [],
     nodeCount: (json['nodeCount'] as num?)?.toInt() ?? 0,
   );
 
@@ -433,12 +466,20 @@ final class ProxySubscription {
 @immutable
 final class SiteProxyRule {
   /// Creates a routing rule for [site].
-  const new({required this.site, this.mode = SiteRouteMode.auto, this.preferredRegion, this.pinnedNodeId});
+  const new({
+    required this.site,
+    this.mode = SiteRouteMode.auto,
+    this.preferredRegion,
+    this.pinnedNodeId,
+  });
 
   /// Restores a rule from JSON.
   factory fromJson(Map<String, Object?> json) => SiteProxyRule(
     site: (json['site'] as String? ?? '').trim().toLowerCase(),
-    mode: SiteRouteMode.values.firstWhere((m) => m.name == json['mode'], orElse: () => SiteRouteMode.auto),
+    mode: SiteRouteMode.values.firstWhere(
+      (m) => m.name == json['mode'],
+      orElse: () => SiteRouteMode.auto,
+    ),
     preferredRegion: json['preferredRegion'] as String?,
     pinnedNodeId: json['pinnedNodeId'] as String?,
   );
@@ -459,8 +500,10 @@ final class SiteProxyRule {
   Map<String, Object?> toJson() => {
     'site': site,
     'mode': mode.name,
-    if (preferredRegion != null && preferredRegion!.isNotEmpty) 'preferredRegion': preferredRegion,
-    if (pinnedNodeId != null && pinnedNodeId!.isNotEmpty) 'pinnedNodeId': pinnedNodeId,
+    if (preferredRegion != null && preferredRegion!.isNotEmpty)
+      'preferredRegion': preferredRegion,
+    if (pinnedNodeId != null && pinnedNodeId!.isNotEmpty)
+      'pinnedNodeId': pinnedNodeId,
   };
 }
 
