@@ -96,16 +96,6 @@ extension _DanmakuLanes on DanmakuOverlayState {
     return entered > 0;
   }
 
-  /// Tells the layer how many lanes it has to paint: [used] of them are
-  /// taken. Growth is immediate (a message in the next lane would be cut
-  /// off), a shrink waits for two lanes to be clear of it.
-  void _noteBand(int used) {
-    final current = _bandLanes.value;
-    if (used == current) return;
-    if (used < current && current - used < 2) return;
-    _bandLanes.value = used;
-  }
-
   /// The first time some lane may take its next scrolling message: an empty
   /// lane answers now, so a screen with any free lane returns zero.
   Duration _earliestFree() {
@@ -341,6 +331,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
     );
     _items.add(item);
     _remotes++;
+    _countFixed();
     if (waiting.placement == LiveMessagePlacement.top) held.add(chosen);
     onPlaced(item);
     return true;
@@ -424,6 +415,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
     );
     _items.add(item);
     _remotes++;
+    _countFixed();
     held.add(chosen);
     onPlaced(item);
     return true;
@@ -483,6 +475,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
         stay: Duration(milliseconds: style.fixedDurationMs),
       ),
     );
+    _countFixed();
     return true;
   }
 }
@@ -625,5 +618,45 @@ final class _Flying {
   bool gone(Duration now, double width) {
     if (fixed != null) return (_pinnedAt ?? now) - start > stay;
     return reverse ? left(now, width) > width : right(now, width) < 0;
+  }
+}
+
+/// The rectangle the painter draws into: as tall as the lanes anything stands
+/// in, grown at once (the next message lands in the lane below, a late layer
+/// would cut it) and shrunk only when two lanes are clear, never fewer than
+/// [minLanes]. The height is told as a number of lanes — the only thing that
+/// changes frame to frame — and the room's geometry is handed in when the
+/// rectangle is asked for.
+final class _Band extends ValueNotifier<int> {
+  new() : super(0);
+
+  /// The fewest lanes ever painted: an empty room still has a layer.
+  static const int minLanes = 3;
+
+  /// Lanes kept above the first and below the last: a picture taller than its
+  /// lane stands a little over, the next message lands one lane lower.
+  static const int slackLanes = 1;
+
+  /// Pixels kept for the outline and the glyphs' descenders.
+  static const double padding = 4;
+
+  /// The screen is [used] lanes deep now.
+  void observe(int used) {
+    final shown = used > value || value - used >= 2 ? used : value;
+    if (shown != value) super.value = shown;
+  }
+
+  /// This frame's layer in the room's own coordinates.
+  ({double top, double height}) rect({
+    required double top,
+    required double lane,
+    required double usable,
+    required Size size,
+  }) {
+    final lanes = (usable / lane).floor();
+    final painted = math.min(lanes, math.max(minLanes, value + slackLanes));
+    final origin = math.max(0, top - lane * slackLanes).toDouble();
+    final height = (math.min(size.height, top + painted * lane + padding) - origin).clamp(0, size.height).toDouble();
+    return (top: origin, height: height);
   }
 }
