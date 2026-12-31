@@ -641,8 +641,14 @@ final class _AnimatedSlot {
   /// The whole first frame, the rect every frame is drawn from.
   final Rect source;
 
-  /// The size it draws at, scaled to [emoteSize] high.
-  (double, double) size() => (width, emoteSize);
+  /// Where it is drawn inside its message: every frame goes to the same place,
+  /// so the rect is worked out once with the message's height ([_dest] is null
+  /// until then, [placeIn] fills it) and not on each painted frame.
+  Rect? _dest;
+
+  Rect get dest => _dest!;
+
+  void placeIn(double height) => _dest = Rect.fromLTWH(xOffset, yOffset ?? (height - emoteSize) / 2, width, emoteSize);
 }
 
 /// The recorded messages, in two generations: [_recent] holds the ones used

@@ -24,6 +24,11 @@ final class _Rendered {
     for (final frames in retained) {
       frames.retain();
     }
+    // Where each animated slot lands depends on this message's height alone:
+    // worked out here, once, instead of by the painter every frame.
+    for (final slot in animatedSlots) {
+      slot.placeIn(height);
+    }
   }
 
   /// The vector recording survives reclamation of its idle bitmap.

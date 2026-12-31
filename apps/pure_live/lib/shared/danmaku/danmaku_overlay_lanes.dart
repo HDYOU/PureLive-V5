@@ -18,8 +18,20 @@ extension _DanmakuLanes on DanmakuOverlayState {
     final top = math.max(look.topMargin, widget.topClearance).clamp(0, _size.height).toDouble();
     final usable = (_size.height * look.area.clamp(0, 1)).clamp(0, _size.height - top - look.bottomMargin).toDouble();
     final lanes = (usable / lane).floor();
-    // The top lanes held by standing gifts or top-fixed remote messages.
-    Set<int>? held;
+    // The screen is full, or every lane's last message has yet to clear its
+    // gap, and nothing else waits: the scaffolding below (the blocked lanes,
+    // the held set, the per-lane buckets) has no answer to give. The lane
+    // index already knows when that changes, so it is asked instead of it.
+    if (_scrollWaiters == _pending.length) {
+      if (widget.maxVisible case final limit? when _remotes >= limit) return (moving: false, standing: false);
+      if (!_lanesStale && _laneLast.length == lanes && _media < _earliestFree()) return (moving: false, standing: false);
+    }
+    // The top lanes held by standing gifts or top-fixed remote messages: the
+    // same set every frame, cleared instead of built.
+    final held = _heldScratch..clear();
+    for (final item in _items) {
+      if (!item.local && item.fixed == LiveMessagePlacement.top) held.add(item.lane);
+    }
     // Scrolling lanes overlapped by remote fixed items, computed once per frame
     // when top/bottom fixed styles are active.
     List<bool>? blockedFixedLanes;
@@ -36,11 +48,15 @@ extension _DanmakuLanes on DanmakuOverlayState {
     }
 
     if ((look.topEnabled || look.bottomEnabled) && lanes > 0) {
-      blockedFixedLanes = List<bool>.filled(lanes, false);
+      blockedFixedLanes = _blockedLanes(lanes);
       for (final item in _items) {
         if (!item.local && item.fixed != null) markBlockedLanes(item);
       }
     }
+    // The lanes' scrolling messages, bucketed once for the frame: asking one
+    // lane whether it can take a message then costs that lane's messages, not
+    // the whole screen's.
+    final buckets = _laneBuckets(lanes, top: top, lane: lane);
     final placed = <_Waiting>{};
     var entered = 0;
     var enteredMoving = false;
@@ -57,10 +73,6 @@ extension _DanmakuLanes on DanmakuOverlayState {
           continue;
         }
       } else {
-        held ??= {
-          for (final item in _items)
-            if (!item.local && item.fixed == LiveMessagePlacement.top) item.lane,
-        };
         final shown = _place(
           waiting,
           lanes: lanes,
@@ -68,6 +80,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
           top: top,
           held: held,
           blockedFixedLanes: blockedFixedLanes,
+          buckets: buckets,
           onRemoteFixedPlaced: markBlockedLanes,
         );
         if (!shown) {
@@ -84,8 +97,65 @@ extension _DanmakuLanes on DanmakuOverlayState {
         enteredStanding = true;
       }
     }
-    if (placed.isNotEmpty) _pending.removeWhere(placed.contains);
+    if (placed.isNotEmpty) {
+      _pending.removeWhere(placed.contains);
+      // A placed scrolling waiter no longer waits: the frame's early-out above
+      // compares _scrollWaiters with _pending.length, so both must move together.
+      for (final waiting in placed) {
+        if (waiting.remoteScroll) _scrollWaiters--;
+      }
+    }
     return (moving: enteredMoving, standing: enteredStanding);
+  }
+
+  /// The first time some lane may take its next scrolling message: an empty
+  /// lane answers now, so a screen with any free lane returns zero.
+  Duration _earliestFree() {
+    final freeAt = _laneFreeAt;
+    if (freeAt.isEmpty) return Duration.zero;
+    var earliest = freeAt.first;
+    for (var i = 1; i < freeAt.length; i++) {
+      final free = freeAt[i];
+      if (free < earliest) earliest = free;
+    }
+    return earliest;
+  }
+
+  /// The lanes blocked by fixed items, cleared from the kept buffer when it is
+  /// big enough: a frame with a message to place would otherwise hand a fresh
+  /// list to the garbage collector every time.
+  List<bool> _blockedLanes(int lanes) {
+    final scratch = _blockedScratch;
+    while (scratch.length < lanes) {
+      scratch.add(false);
+    }
+    scratch.fillRange(0, lanes, false);
+    return scratch;
+  }
+
+  /// Each lane's scrolling messages of this frame, in screen order: built by
+  /// walking the screen once, into lists that are kept and cleared between
+  /// frames (a lane that has none keeps an empty list).
+  List<List<_Flying>> _laneBuckets(int lanes, {required double top, required double lane}) {
+    final buckets = _laneScratch;
+    while (buckets.length < lanes) {
+      buckets.add(<_Flying>[]);
+    }
+    // Every kept bucket is emptied, not just the lanes this frame uses: one
+    // left holding a message would keep its picture alive for nothing.
+    for (final bucket in buckets) {
+      if (bucket.isNotEmpty) bucket.clear();
+    }
+    for (final item in _items) {
+      if (item.local || item.fixed != null) continue;
+      final first = math.max(0, ((item.y - top) / lane).floor());
+      final last = math.min(lanes - 1, ((item.y + item.picture.height - top) / lane).ceil());
+      for (var i = first; i <= last; i++) {
+        if (!item.overlapsVertically(top + i * lane, top + (i + 1) * lane)) continue;
+        buckets[i].add(item);
+      }
+    }
+    return buckets;
   }
 
   /// [lanes], [lane] and [top] are the frame's spine (worked out once in
@@ -98,6 +168,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
     required double top,
     required Set<int> held,
     required List<bool>? blockedFixedLanes,
+    required List<List<_Flying>> buckets,
     required void Function(_Flying item) onRemoteFixedPlaced,
   }) {
     final look = widget.look;
@@ -131,8 +202,7 @@ extension _DanmakuLanes on DanmakuOverlayState {
     var speed = baseSpeed;
     int? reusableLane;
     var reusableSpeed = baseSpeed;
-    final isStackedBilingual =
-        gift == null && waiting.segments.any((s) => s is ChatTextSegment && s.text.contains('\n'));
+    final isStackedBilingual = gift == null && waiting.stacked;
     final lanesNeeded = isStackedBilingual ? math.min(2, math.max(1, lastLane - firstLane + 1)) : 1;
     final lastStartLane = lastLane - (lanesNeeded - 1);
     for (var i = firstLane; i <= lastStartLane; i++) {
@@ -153,24 +223,30 @@ extension _DanmakuLanes on DanmakuOverlayState {
       var blocked = false;
       var occupied = false;
       var laneSpeed = baseSpeed;
-      for (final item in _items) {
-        if (item.local || item.fixed != null) continue;
-        if (!item.overlapsVertically(laneTop, laneBottom)) continue;
-        occupied = true;
-        // D03.4 & #355: a pinned danmaku (or its paused trailing follower)
-        // blocks any overlapping lane until released.
-        if (item.isPinned || item.speed <= 0) {
-          blocked = true;
-          break;
-        }
-        final tail = item.laneTail(now, width);
-        if (tail > minSafeTail) {
-          blocked = true;
-          break;
-        }
-        // Keep >= laneGap clearance all the way until the item ahead exits.
-        if (laneSpeed > item.speed && tail > 0 && minSafeTail > 0) {
-          laneSpeed = math.min(laneSpeed, item.speed * minSafeTail / tail);
+      // Only the messages overlapping this band are asked, and the buckets
+      // hold exactly those: a screen full of danmaku costs the lane its own
+      // few, not a walk of everything on screen for every lane.
+      for (var band = i; band < i + lanesNeeded && band < lanes && !blocked; band++) {
+        for (final item in buckets[band]) {
+          // A message taller than a band is in both buckets: asked once is
+          // enough, the answer cannot differ.
+          if (!item.overlapsVertically(laneTop, laneBottom)) continue;
+          occupied = true;
+          // D03.4 & #355: a pinned danmaku (or its paused trailing follower)
+          // blocks any overlapping lane until released.
+          if (item.isPinned || item.speed <= 0) {
+            blocked = true;
+            break;
+          }
+          final tail = item.laneTail(now, width);
+          if (tail > minSafeTail) {
+            blocked = true;
+            break;
+          }
+          // Keep >= laneGap clearance all the way until the item ahead exits.
+          if (laneSpeed > item.speed && tail > 0 && minSafeTail > 0) {
+            laneSpeed = math.min(laneSpeed, item.speed * minSafeTail / tail);
+          }
         }
       }
       if (!occupied) {
@@ -203,9 +279,24 @@ extension _DanmakuLanes on DanmakuOverlayState {
     final item = _Flying(waiting.message, picture, chosen, y, speed, now, reverse: look.reverse);
     _items.add(item);
     _remotes++;
-    for (var k = 0; k < lanesNeeded && chosen + k < _laneLast.length; k++) {
-      _laneLast[chosen + k] = item;
-      _laneFreeAt[chosen + k] = _freeAt(item);
+    // The index keeps the item in every lane it stands in; the span goes on
+    // the item, so taking it off the screen is O(1) rather than a walk of the
+    // whole index for each message that leaves.
+    item.laneSpan = item.spanOf(top: top, lane: lane, lanes: lanes);
+    final freeAt = _freeAt(item);
+    final tail = item.laneTail(now, width);
+    final firstBand = item.laneSpan.$1;
+    final endBand = firstBand + item.laneSpan.$2;
+    for (var i = firstBand; i < endBand; i++) {
+      final current = _laneLast[i];
+      if (current == null || tail > current.laneTail(now, width)) {
+        _laneLast[i] = item;
+        _laneFreeAt[i] = freeAt;
+      }
+      // The buckets are this frame's answer to "who is in this lane": a
+      // message placed a moment ago is in one too, or the next one of the
+      // frame would take the same lane it just took.
+      buckets[i].add(item);
     }
     return true;
   }
@@ -283,15 +374,18 @@ extension _DanmakuLanes on DanmakuOverlayState {
     final width = _size.width;
     for (final item in _items) {
       if (item.local || item.fixed != null) continue;
-      final first = math.max(0, ((item.y - top) / lane).floor() - 1);
-      final last = math.min(lanes - 1, ((item.y + item.picture.height - top) / lane).ceil());
+      // The same span the item is written with when it enters and cleared with
+      // when it leaves: one definition for all three, so no lane keeps an item
+      // that is no longer on screen.
+      final span = item.spanOf(top: top, lane: lane, lanes: lanes);
+      item.laneSpan = span;
       final tail = item.laneTail(now, width);
-      for (var i = first; i <= last; i++) {
-        if (!item.overlapsVertically(top + i * lane, top + (i + 1) * lane)) continue;
+      final freeAt = _freeAt(item);
+      for (var i = span.$1; i < span.$1 + span.$2; i++) {
         final current = _laneLast[i];
         if (current == null || tail > current.laneTail(now, width)) {
           _laneLast[i] = item;
-          _laneFreeAt[i] = _freeAt(item);
+          _laneFreeAt[i] = freeAt;
         }
       }
     }
@@ -434,6 +528,14 @@ final class _Waiting {
   /// Whether the pictures it draws (emoticons) are there; asked once when it
   /// arrives and again when a load finishes, never per frame.
   bool ready = false;
+
+  /// The platform's scrolling chat: the only waiting kind a full screen or a
+  /// busy set of lanes holds back, so the only kind a frame may skip for.
+  bool get remoteScroll => !local && placement == LiveMessagePlacement.scroll;
+
+  /// A stacked bilingual message (two rows tall): worked out once when it is
+  /// first asked, not on every frame it waits for a lane.
+  late final bool stacked = segments.any((segment) => segment is ChatTextSegment && segment.text.contains('\n'));
 }
 
 final class _Flying {
@@ -483,6 +585,19 @@ final class _Flying {
 
   /// Whether this item's vertical span overlaps `[top, bottom)`.
   bool overlapsVertically(double top, double bottom) => y < bottom && y + picture.height > top;
+
+  /// The lanes this item stands in — `($first, $count)` — given the frame's
+  /// geometry: worked out once when it enters and kept, so the lane index can
+  /// be updated and cleared for it without looking at the rest of the index.
+  (int, int) laneSpan = (0, 0);
+
+  /// Works [laneSpan] out for a screen whose first lane starts at [top] and is
+  /// [lane] high, with [lanes] of them.
+  (int, int) spanOf({required double top, required double lane, required int lanes}) {
+    final first = math.max(0, ((y - top) / lane).floor()).clamp(0, lanes - 1);
+    final last = math.min(lanes - 1, ((y + picture.height - top) / lane).ceil() - 1).clamp(first, lanes - 1);
+    return (first, last - first + 1);
+  }
 
   /// Whether it changes on screen by itself: it scrolls, or a playing
   /// emoticon in it does.

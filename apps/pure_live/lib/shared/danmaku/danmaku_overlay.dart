@@ -147,6 +147,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// 3.x's waiting line: at most 120 messages, none older than 5 s.
   static const int maxPending = 120;
 
+  /// The single placement of a local message or a gift: kept, so the common
+  /// arrival allocates no list at all.
+  static const List<LiveMessagePlacement> _scrollPlacements = [LiveMessagePlacement.scroll];
+
   /// How long a message may wait for a lane.
   static const Duration maxPendingAge = Duration(seconds: 5);
 
@@ -236,6 +240,19 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// Kept by every path that adds or drops a waiting message: one left over
   /// makes the layer think it can never enter again.
   int _unready = 0;
+
+  /// Waiting messages that are the platform's scrolling chat. They are the
+  /// only ones a full set of lanes holds back, so a frame where they are all
+  /// that waits and no lane has cleared its gap has nothing to do at all.
+  int _scrollWaiters = 0;
+
+  /// Kept between frames and cleared rather than allocated: the lanes blocked
+  /// by fixed items, the top lanes held, and each lane's scrolling items. A
+  /// frame that places a message walks them, and a busy room places one every
+  /// frame, so one `List` and one `Set` last as long as the overlay.
+  final List<bool> _blockedScratch = [];
+  final Set<int> _heldScratch = {};
+  final List<List<_Flying>> _laneScratch = [];
 
   /// How many of the platform's messages are on screen: [DanmakuOverlay.maxVisible]
   /// counts them, and counting them out of `_items` every frame is work the
@@ -508,6 +525,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     _pending.clear();
     _bake.resetQueue();
     _unready = 0;
+    _scrollWaiters = 0;
     _lanesStale = true;
     _frame.value++;
   }
@@ -528,7 +546,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     // the answer.
     final ready = _images.ready(segments);
     final placements = local || gift != null
-        ? const [LiveMessagePlacement.scroll]
+        ? _scrollPlacements
         : [
             if (widget.look.scrollEnabled) LiveMessagePlacement.scroll,
             if (widget.look.topEnabled) LiveMessagePlacement.top,
@@ -538,11 +556,13 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       final waiting = _Waiting(message, segments, _free, local: local, gift: gift, marked: marked, placement: placement)
         ..ready = ready;
       if (!ready) _unready++;
+      if (waiting.remoteScroll) _scrollWaiters++;
       _pending.addLast(waiting);
     }
     while (_pending.length > maxPending) {
       final dropped = _pending.removeFirst();
       if (!dropped.ready) _unready--;
+      if (dropped.remoteScroll) _scrollWaiters--;
     }
     _wake();
   }
@@ -561,15 +581,26 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   List<ChatSegment>? _segments(LiveMessage message, {required Color? marked}) {
     var segments = chatSegments(message, widget.emotes);
     if (widget.look.textOnly) segments = segments.whereType<ChatTextSegment>().toList();
-    final text = segments.whereType<ChatTextSegment>().map((segment) => segment.text).join();
-    if (text.trim().isEmpty && !segments.any((segment) => segment is ChatEmoteSegment)) return null;
+    // Asked segment by segment: joining the words to trim the one string is a
+    // copy of the whole message for a question about whether it is blank.
+    var blank = true;
+    for (final segment in segments) {
+      if (segment is ChatEmoteSegment) return marked != null ? [const ChatTextSegment('★ '), ...segments] : segments;
+      if (segment is ChatTextSegment && segment.text.trim().isNotEmpty) blank = false;
+    }
+    if (blank) return null;
     if (marked != null) return [const ChatTextSegment('★ '), ...segments];
     return segments;
   }
 
   /// Whether anything on screen changes without a message entering or
   /// leaving: a scrolling one, a pin, or a playing emoticon.
-  bool get _moving => _items.any((item) => item.moves);
+  bool get _moving {
+    for (final item in _items) {
+      if (item.moves) return true;
+    }
+    return false;
+  }
 
   /// Whether the ticker has work, including expiry of pictures still loading.
   /// Unready messages need no placement work, but their waiting clock must
@@ -579,7 +610,9 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (widget.running) {
       return _items.isNotEmpty || _pending.isNotEmpty;
     }
-    if (_items.any((item) => item.local)) return true;
+    for (final item in _items) {
+      if (item.local) return true;
+    }
     for (final waiting in _pending) {
       if (waiting.local) return true;
     }
@@ -598,12 +631,14 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         continue;
       }
       if (!waiting.ready) _unready--;
+      if (waiting.remoteScroll) _scrollWaiters--;
     }
     if (kept.length == _pending.length) return;
     _pending
       ..clear()
       ..addAll(kept);
     assert(_unready >= 0 && _unready <= _pending.length, 'the unready count drifted');
+    assert(_scrollWaiters >= 0 && _scrollWaiters <= _pending.length, 'the scrolling waiters drifted');
   }
 
   /// Takes [item] off the screen: its picture is given back (the cache may
@@ -691,7 +726,12 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         removed = true;
         _forget(item);
         if (!item.local && item.fixed == null) {
-          for (var j = 0; j < _laneLast.length; j++) {
+          // The lanes it stood in, as they were written when it entered: a
+          // constant number of them, not a walk of the whole index for each
+          // message that leaves.
+          final first = item.laneSpan.$1;
+          final end = first + item.laneSpan.$2;
+          for (var j = first; j < end && j < _laneLast.length; j++) {
             if (identical(_laneLast[j], item)) {
               _laneLast[j] = null;
               _laneFreeAt[j] = Duration.zero;
@@ -706,14 +746,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     // A layout transition may leave no lanes for several seconds. Expiry is
     // independent of lane placement, so invisible stale work cannot keep the
     // ticker running forever. The held clock remains frozen as before.
-    if (!widget.held && _pending.isNotEmpty) {
-      // Counted first: a queue with nothing expired (the usual frame) costs
-      // one pass and no closure.
-      var expired = 0;
-      for (final waiting in _pending) {
-        if (_free - waiting.at > maxPendingAge) expired++;
-      }
-      if (expired > 0) _dropPending((waiting) => _free - waiting.at > maxPendingAge);
+    // The queue is in arrival order, so only its head can have expired: one
+    // comparison when nothing does, instead of a walk of the whole queue.
+    if (!widget.held && _pending.isNotEmpty && _free - _pending.first.at > maxPendingAge) {
+      _dropPending((waiting) => _free - waiting.at > maxPendingAge);
     }
     _refreshPending();
     var enteredStanding = false;
