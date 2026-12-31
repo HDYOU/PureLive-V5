@@ -605,8 +605,14 @@ final class _AnimatedSlot {
   /// The whole first frame, the rect every frame is drawn from.
   final Rect source;
 
-  /// The size it draws at, scaled to [emoteSize] high.
-  (double, double) size() => (width, emoteSize);
+  /// Where it is drawn inside its message: every frame goes to the same place,
+  /// so the rect is worked out once with the message's height ([_dest] is null
+  /// until then, [placeIn] fills it) and not on each painted frame.
+  Rect? _dest;
+
+  Rect get dest => _dest!;
+
+  void placeIn(double height) => _dest = Rect.fromLTWH(xOffset, yOffset ?? (height - emoteSize) / 2, width, emoteSize);
 }
 
 /// A recorded message, shared by the danmaku showing it. Still pictures and
@@ -619,6 +625,11 @@ final class _Rendered {
     // messages): a released frame would crash `drawImageRect`.
     for (final frames in retained) {
       frames.retain();
+    }
+    // The place each animated slot is drawn in depends on this message's
+    // height alone: worked out here, once, not by the painter every frame.
+    for (final slot in animatedSlots) {
+      slot.placeIn(height);
     }
   }
 
