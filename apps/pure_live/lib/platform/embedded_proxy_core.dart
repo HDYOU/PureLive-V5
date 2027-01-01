@@ -10,6 +10,9 @@ abstract interface class EmbeddedProxyCore {
   /// True only when the packaged core and its complete ABI are available.
   bool get isSupported;
 
+  /// Why [isSupported] is false (path tried + failure), or null when it is true.
+  String? get unsupportedReason;
+
   /// Starts a new session and returns its authenticated, bucket-aware bridge.
   Future<ClashApiBridgeDriver> start(
     List<ProxyNode> nodes, {

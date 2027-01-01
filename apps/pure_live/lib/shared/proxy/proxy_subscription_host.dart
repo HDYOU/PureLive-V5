@@ -497,9 +497,16 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     if (_routingMode == ProxyRoutingMode.subscription &&
         !listEquals(activeNodes, _embeddedNodes)) {
       if (_embeddedNodes.isNotEmpty) _rebuildDriver();
-      if (activeNodes.isNotEmpty && (_embedded?.isSupported ?? false)) {
-        _embeddedNodes = activeNodes;
-        _embeddedStartup = _ensureEmbeddedCore(activeNodes);
+      if (activeNodes.isNotEmpty) {
+        final core = _embedded;
+        if (core == null || !core.isSupported) {
+          // 内核库不可用：不静默跳过，直接把原因挂到状态上（界面会显示错误横幅）。
+          _embeddedNodes = activeNodes;
+          _embeddedCoreError = '内置核心未启动：${core?.unsupportedReason ?? 'libpurelive_concord.so 未随包提供'}';
+        } else {
+          _embeddedNodes = activeNodes;
+          _embeddedStartup = _ensureEmbeddedCore(activeNodes);
+        }
       }
     }
   }

@@ -27,6 +27,10 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
   static final ProxyCoreLifecycle _lifecycle = ProxyCoreLifecycle();
   static final Set<_CoreHandle> _handles = <_CoreHandle>{};
 
+  /// Why [isSupported] is false: the path tried and the failure it produced, so the
+  /// proxy page can say what to fix instead of only "内核没有启动".
+  static String? _loadError;
+
   /// Lowest JSON-RPC protocol the host speaks; concord `schema/api.json` `version` is 1.
   static const int protocolMin = 1;
 
@@ -35,6 +39,9 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
 
   @override
   bool get isSupported => _native != null;
+
+  @override
+  String? get unsupportedReason => _native != null ? null : _loadError;
 
   @override
   Future<ClashApiBridgeDriver> start(
@@ -411,6 +418,7 @@ final class _Bindings {
   static _Bindings? load() {
     if ((!Platform.isAndroid && !Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) ||
         Platform.environment.containsKey('FLUTTER_TEST')) {
+      EmbeddedConcordController._loadError = '当前平台不支持内置 concord 内核';
       return null;
     }
     final exeDir = File(Platform.resolvedExecutable).parent.path;
@@ -429,10 +437,15 @@ final class _Bindings {
       try {
         final bindings = _Bindings(DynamicLibrary.open(path));
         // A host that cannot reach Dart's native API cannot open sessions.
-        if (bindings._initDartApi(NativeApi.initializeApiDLData) != 0) continue;
+        final code = bindings._initDartApi(NativeApi.initializeApiDLData);
+        if (code != 0) {
+          EmbeddedConcordController._loadError = '$path: pl_concord_init_dart_api 返回 $code';
+          continue;
+        }
+        EmbeddedConcordController._loadError = null;
         return bindings;
-      } on Object {
-        // Try next candidate path.
+      } on Object catch (error) {
+        EmbeddedConcordController._loadError = '$path: $error';
       }
     }
     return null;

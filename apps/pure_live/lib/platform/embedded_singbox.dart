@@ -20,6 +20,9 @@ class EmbeddedSingBoxController implements EmbeddedProxyCore {
   @override
   bool get isSupported => _native != null;
 
+  @override
+  String? get unsupportedReason => _native != null ? null : 'libpurelive_singbox.so 未随包提供';
+
   /// Starts a new session and returns its authenticated, bucket-aware bridge.
   @override
   Future<ClashApiBridgeDriver> start(
