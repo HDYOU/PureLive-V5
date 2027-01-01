@@ -19,12 +19,21 @@ std = []
 c-api = []
 purelive-ffi = ["std"]
 
-# Pinned by tag, and by commit in Cargo.lock. `concord-android` is the upstream crate whose
-# `[lib] name = "concord"` builds the official `libconcord.so`; `concord-ffi` holds the session
-# functions (`concord_open`/`concord_send`/`concord_close`/`concord_init_dart_api`).
+# Pinned by tag, and by commit in Cargo.lock. These are Concord's own crates, addressed inside its
+# repository with `subdir`, rather than the `concord-android` bin that wraps them: that bin adds
+# `tokio/full`, `log`/`tracing` at `release_max_level_debug` and `concord-engine` with `script`
+# (QuickJS). Assembling the same process here keeps those out; the assembly itself is
+# `src/android/`, ported from `bins/android/src` and still host-testable.
 [dependencies]
-concord = { package = "concord-android", git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
-concord-ffi = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
+concord-common = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "crates/common", default-features = false }
+concord-embed = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "crates/embed" }
+concord-engine = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "crates/engine", default-features = false }
+concord-ffi = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "crates/ffi" }
+concord-platform = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "crates/platform" }
+arc-swap = "1.9.3"
+async-trait = "0.1"
+tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 # Concord ships patched forks of these crates in its own `vendor/`, and points `[patch.crates-io]`
 # at them from its workspace root. A `[patch]` table only takes effect for the workspace being
@@ -39,6 +48,7 @@ concord-ffi = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3"
 boring = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/boring" }
 h2 = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/h2" }
 h3 = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/h3" }
+h3-quinn = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/h3-quinn" }
 mio = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/mio" }
 quinn = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/quinn" }
 quinn-proto = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/quinn-proto" }
@@ -46,10 +56,9 @@ rustls = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", sub
 shadowsocks = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/shadowsocks" }
 tokio = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/tokio" }
 tun-rs = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/tun-rs" }
-# Left out on purpose; only forks whose additions this build reaches are listed above:
+# Left out on purpose, and proven removable by a green 3-ABI build:
 #   cpufeatures - the fork only adds aarch64 feature names on Windows;
 #   gotatun     - batching for TUN, which this app never opens;
-#   h3-quinn    - byte-identical API to the release, so the release compiles against `quinn` here.
 
 # Concord's own workspace profile, mirrored crate by crate: a dependency's profile does not apply,
 # so a build that leaves this out compiles the core the way a size-oriented default would.

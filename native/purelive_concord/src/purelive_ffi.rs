@@ -1,14 +1,110 @@
 //! Pointer validity, buffer sizes and session lifetimes follow `include/purelive_concord.h`.
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
+use std::ffi::{CString, c_char, c_void};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
+use concord_embed::{Log, Process, ThreadHook};
+
+use crate::android::core::Core;
+use crate::android::logcat;
+use crate::android::platform::PlatformHost;
 
 /// Bumped only when a signature or a contract in `purelive_concord.h` changes.
 const PL_CONCORD_ABI_VERSION: u32 = 1;
 
-/// The `VpnService` side as C callbacks, each called with `context` from any core thread. A field
-/// left as it is in `ConcordPlatformHost` is what `pl_concord_set_platform_host` expects.
-pub type PlConcordPlatformHost = concord::ConcordPlatformHost;
+const PACKAGE_CAPACITY: usize = 223;
+
+/// The `VpnService` side as C callbacks, each called with `context` from any core thread. A string
+/// argument is a NUL-terminated `host:port`. Kept binary-compatible with `PlConcordPlatformHost` in
+/// `include/purelive_concord.h`.
+#[repr(C)]
+pub struct PlConcordPlatformHost {
+    pub context: *mut c_void,
+    /// Keeps `fd` out of the VPN, as `VpnService.protect`, and returns its answer: `false` while
+    /// no VPN is established. The core protects a refused socket again on the next TUN start.
+    pub protect: unsafe extern "C" fn(context: *mut c_void, fd: i32) -> bool,
+    /// The uid that owns the connection, or -1.
+    pub resolve_uid: unsafe extern "C" fn(
+        context: *mut c_void,
+        protocol: i32,
+        source: *const c_char,
+        target: *const c_char,
+    ) -> i32,
+    /// Writes the package of `uid` as UTF-8 into `buffer` and returns its length, 0 when unknown. A
+    /// length above `capacity` asks for one more call with a buffer that holds it.
+    pub resolve_package: unsafe extern "C" fn(
+        context: *mut c_void,
+        uid: i32,
+        buffer: *mut u8,
+        capacity: usize,
+    ) -> usize,
+    /// Runs with `context` once the core no longer holds this host.
+    pub release: Option<unsafe extern "C" fn(context: *mut c_void)>,
+}
+
+struct CHost(PlConcordPlatformHost);
+
+// SAFETY: `pl_concord_set_platform_host` requires callbacks that may run on any thread.
+unsafe impl Send for CHost {}
+// SAFETY: as above; the struct is only read.
+unsafe impl Sync for CHost {}
+
+impl Drop for CHost {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.release {
+            // SAFETY: the host handed `context` over with the callbacks; this is its last use.
+            unsafe { release(self.0.context) }
+        }
+    }
+}
+
+impl PlatformHost for CHost {
+    fn protect(&self, fd: i32) -> bool {
+        // SAFETY: a callback of the registered host, called with its own context.
+        unsafe { (self.0.protect)(self.0.context, fd) }
+    }
+
+    fn resolve_uid(&self, protocol: i32, source: &str, target: &str) -> i32 {
+        let (Ok(source), Ok(target)) = (CString::new(source), CString::new(target)) else {
+            return -1;
+        };
+        // SAFETY: as in `protect`; both strings outlive the call.
+        unsafe { (self.0.resolve_uid)(self.0.context, protocol, source.as_ptr(), target.as_ptr()) }
+    }
+
+    fn resolve_package(&self, uid: i32) -> String {
+        let mut buffer = vec![0u8; PACKAGE_CAPACITY];
+        for _ in 0..2 {
+            // SAFETY: as in `protect`; `buffer` holds `capacity` writable bytes.
+            let length = unsafe {
+                (self.0.resolve_package)(self.0.context, uid, buffer.as_mut_ptr(), buffer.len())
+            };
+            if length <= buffer.len() {
+                buffer.truncate(length);
+                return String::from_utf8(buffer).unwrap_or_default();
+            }
+            buffer.resize(length, 0);
+        }
+        String::new()
+    }
+}
+
+struct Context(*mut c_void);
+
+// SAFETY: `pl_concord_start` requires a hook that may run on any thread with its context.
+unsafe impl Send for Context {}
+// SAFETY: as above; the pointer is only passed back.
+unsafe impl Sync for Context {}
+
+impl Context {
+    fn get(&self) -> *mut c_void {
+        self.0
+    }
+}
+
+static CORE: Process<Core<CHost>> = Process::new();
 
 /// Returns the ABI this library was built against: `PL_CONCORD_ABI_VERSION` in the header.
 #[unsafe(no_mangle)]
@@ -27,8 +123,16 @@ pub unsafe extern "C" fn pl_concord_start(
     on_thread_start: Option<unsafe extern "C" fn(context: *mut c_void)>,
     context: *mut c_void,
 ) -> i32 {
-    // SAFETY: forwarded from this function's contract.
-    unsafe { concord::concord_start(on_thread_start, context) }
+    let hook = on_thread_start.map(|hook| {
+        let context = Context(context);
+        // SAFETY: forwarded from this function's contract.
+        Arc::new(move || unsafe { hook(context.get()) }) as ThreadHook
+    });
+    let log = Log {
+        info: logcat::info,
+        error: logcat::error,
+    };
+    if CORE.start(log, || Core::new(hook)) { 0 } else { -1 }
 }
 
 /// Makes `host` the one the core asks for `protect` and connection owners. The struct is copied;
@@ -40,7 +144,23 @@ pub unsafe extern "C" fn pl_concord_start(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pl_concord_set_platform_host(host: *const PlConcordPlatformHost) -> i32 {
     // SAFETY: forwarded from this function's contract.
-    unsafe { concord::concord_set_platform_host(host) }
+    let host = unsafe { host.as_ref() }.map(|host| {
+        Arc::new(CHost(PlConcordPlatformHost {
+            context: host.context,
+            protect: host.protect,
+            resolve_uid: host.resolve_uid,
+            resolve_package: host.resolve_package,
+            release: host.release,
+        }))
+    });
+    let set = catch_unwind(AssertUnwindSafe(move || match CORE.get() {
+        Some(core) => {
+            core.set_platform_host(host);
+            true
+        }
+        None => false,
+    }));
+    if set.unwrap_or(false) { 0 } else { -1 }
 }
 
 /// `Dart_InitializeApiDL`. Returns 0 on success; call it once with `NativeApi.initializeApiDLData`
