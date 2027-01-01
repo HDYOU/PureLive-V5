@@ -26,33 +26,69 @@ purelive-ffi = ["std"]
 concord = { package = "concord-android", git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
 concord-ffi = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3" }
 
-# Concord ships patched forks of these crates in its own `vendor/` and points `[patch.crates-io]` at
-# them from its workspace root. A `[patch]` table only takes effect for the workspace being built, so
-# depending on the git tag alone silently resolves the stock crates.io releases instead - and then the
-# cores fail to compile against APIs only the forks have (`SslRef::key_block`,
+# Concord ships patched forks of these crates in its own `vendor/`, and points `[patch.crates-io]`
+# at them from its workspace root. A `[patch]` table only takes effect for the workspace being
+# built, so depending on the git tag alone silently resolves the stock crates.io releases - and then
+# the core fails to compile against APIs only the forks have (`SslRef::key_block`,
 # `ClientConnection::dangerous_into_kernel_connection`, `quinn_proto::congestion::BbrTuning`, ...).
-# `build_android.sh` sparse-checks-out that `vendor/` tree into `third_party/concord/vendor`; the
-# versions below are the ones pinned by Concord's own `Cargo.lock`.
+#
+# `subdir` addresses each fork inside Concord's repository at the same tag the dependency pins, so
+# cargo fetches them itself and no `vendor/` checkout has to be prepared beforehand. The tag keeps
+# them identical to what Concord's own lockfile pins.
 [patch.crates-io]
-boring = { path = "third_party/concord/vendor/boring" }
-cpufeatures = { path = "third_party/concord/vendor/cpufeatures" }
-gotatun = { path = "third_party/concord/vendor/gotatun" }
-h2 = { path = "third_party/concord/vendor/h2" }
-h3 = { path = "third_party/concord/vendor/h3" }
-h3-quinn = { path = "third_party/concord/vendor/h3-quinn" }
-mio = { path = "third_party/concord/vendor/mio" }
-quinn = { path = "third_party/concord/vendor/quinn" }
-quinn-proto = { path = "third_party/concord/vendor/quinn-proto" }
-rustls = { path = "third_party/concord/vendor/rustls" }
-shadowsocks = { path = "third_party/concord/vendor/shadowsocks" }
-tokio = { path = "third_party/concord/vendor/tokio" }
-tun-rs = { path = "third_party/concord/vendor/tun-rs" }
+boring = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/boring" }
+h2 = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/h2" }
+h3 = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/h3" }
+mio = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/mio" }
+quinn = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/quinn" }
+quinn-proto = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/quinn-proto" }
+rustls = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/rustls" }
+shadowsocks = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/shadowsocks" }
+tokio = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/tokio" }
+tun-rs = { git = "https://github.com/concord-net/concord", tag = "v0.1.1+3", subdir = "vendor/tun-rs" }
+# Left out on purpose; only forks whose additions this build reaches are listed above:
+#   cpufeatures - the fork only adds aarch64 feature names on Windows;
+#   gotatun     - batching for TUN, which this app never opens;
+#   h3-quinn    - byte-identical API to the release, so the release compiles against `quinn` here.
 
-# Concord's own workspace profile, repeated here because a dependency's profile does not apply.
+# Concord's own workspace profile, mirrored crate by crate: a dependency's profile does not apply,
+# so a build that leaves this out compiles the core the way a size-oriented default would.
 # `panic = "abort"` would defeat the `catch_unwind` every exported function relies on.
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 panic = "unwind"
 strip = "symbols"
+
+# hysteria2 upload used about 10% less CPU with the runtime at 3 (Linux arm64, 4 builds); no size change.
+[profile.release.package.tokio]
+opt-level = 3
+[profile.release.package.mio]
+opt-level = 3
+[profile.release.package.bytes]
+opt-level = 3
+
+# `z` everywhere else costs these twice the apply time on a large profile.
+[profile.release.package.concord-config]
+opt-level = "s"
+[profile.release.package.concord-rules]
+opt-level = "s"
+[profile.release.package.concord-tun]
+opt-level = 3
+[profile.release.package.concord-netstack]
+opt-level = 3
+[profile.release.package.concord-net]
+opt-level = 3
+[profile.release.package.concord-tunnel]
+opt-level = 3
+[profile.release.package.concord-common]
+opt-level = 3
+[profile.release.package.concord-proxy]
+opt-level = 3
+[profile.release.package.concord-quic]
+opt-level = 3
+[profile.release.package.concord-mesh]
+opt-level = 3
+[profile.release.package.concord-transport]
+opt-level = 3
