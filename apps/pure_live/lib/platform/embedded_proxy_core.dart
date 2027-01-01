@@ -10,6 +10,10 @@ abstract interface class EmbeddedProxyCore {
   /// True only when the packaged core and its complete ABI are available.
   bool get isSupported;
 
+  /// Short user-facing name of this core (`concord`, `sing-box`), so status text
+  /// never claims the wrong engine is serving.
+  String get displayName;
+
   /// Starts a new session and returns its authenticated, bucket-aware bridge.
   Future<ClashApiBridgeDriver> start(
     List<ProxyNode> nodes, {

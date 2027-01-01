@@ -167,6 +167,7 @@ class _ConnectionCard extends StatelessWidget {
           ProxyRoutingMode.manual => '当前为直连模式。粘贴订阅链接后将自动切换至「内置 VPN」，无需开启其他 VPN 软件。',
           ProxyRoutingMode.subscription =>
             host.embeddedCoreActive
+<<<<<<< HEAD
                 ? '内置 sing-box 核心已在后台独立运行，可直接关闭手机其他 VPN 软件并观看海外直播。'
                 : '导入订阅链接或节点后，内置 sing-box 核心将自动启动并为您选出最快节点。',
           ProxyRoutingMode.localBridge =>
@@ -174,6 +175,11 @@ class _ConnectionCard extends StatelessWidget {
                 ? '当前已开启 Clash API 策略组联控，选优时将同步切换外部软件策略组。'
                 : '当前为只读端口转发（不修改外部软件全局节点）；点击下方「扫描本机」可识别端口。',
           ProxyRoutingMode.system => '当前读取操作系统 HTTP/HTTPS 代理配置，海外直播走系统代理，国内直播保持直连。',
+=======
+                ? '内置 ${host.embeddedCoreName} 核心已在后台独立运行，可直接关闭手机其他 VPN 软件并观看海外直播。'
+                : '导入订阅链接或节点后，内置 ${host.embeddedCoreName} 核心将自动启动并为您选出最快节点。',
+          ProxyRoutingMode.localBridge => '当前复用手机已开启的外部 VPN 客户端，点击下方「扫描本机」即可自动识别端口。',
+>>>>>>> 143da965b (状态文案改为实际内核名：不再一律显示 sing-box)
         };
     return Container(
       key: const ValueKey('proxy-status-banner'),

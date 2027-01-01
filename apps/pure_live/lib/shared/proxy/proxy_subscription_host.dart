@@ -184,6 +184,11 @@ final class ProxySubscriptionHost extends ChangeNotifier {
       _selector.driver is ClashApiBridgeDriver &&
       _selector.driver!.isRunning;
 
+  /// Name of the packaged core this host resolved (`concord` normally, `sing-box` when
+  /// concord is absent or was fallen back from), running or not — status text must name
+  /// the engine that is actually serving instead of assuming sing-box.
+  String get embeddedCoreName => _embedded?.displayName ?? 'sing-box';
+
   /// Last startup failure, without the subscription or credentials.
   String? get embeddedCoreError => _embeddedCoreError;
 
@@ -1043,19 +1048,13 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     String clashApiUrl = '',
     String clashSecret = '',
     String selectorGroup = 'PROXY',
-<<<<<<< HEAD
     bool? allowClashControl,
-=======
->>>>>>> 2ff1eae2a (feat(proxy): 内嵌代理内核换成 concord，契约改为 Clash profile + JSON-RPC 会话)
   }) => _applyBridge(
     relayPort: relayPort,
     api: clashApiUrl,
     secret: clashSecret,
     group: selectorGroup,
-<<<<<<< HEAD
     allowClashControl: allowClashControl,
-=======
->>>>>>> 2ff1eae2a (feat(proxy): 内嵌代理内核换成 concord，契约改为 Clash profile + JSON-RPC 会话)
   );
 
   /// Sorts healthy nodes by strategy, followed by untested and then failed nodes.

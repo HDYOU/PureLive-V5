@@ -37,6 +37,9 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
   bool get isSupported => _native != null;
 
   @override
+  String get displayName => 'concord';
+
+  @override
   Future<ClashApiBridgeDriver> start(
     List<ProxyNode> nodes, {
     Map<SiteRoutingBucket, String> initialSelections = const {},
