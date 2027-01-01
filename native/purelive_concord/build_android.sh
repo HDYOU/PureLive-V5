@@ -76,12 +76,16 @@ CMAKE
   export "AR_$lower=$TOOLCHAIN/bin/llvm-ar"
   export "RANLIB_$lower=$TOOLCHAIN/bin/llvm-ranlib"
   export "CMAKE_TOOLCHAIN_FILE_$lower=$toolchain_file"
-  # bindgen runs the host's libclang, which does not know the NDK sysroot.
-  export "BINDGEN_EXTRA_CLANG_ARGS_$lower=--sysroot=$TOOLCHAIN/sysroot --target=${clang_prefix}${API}"
-  # The APK ships no libc++_shared.so for a C++ dependency to load.
+  # bindgen runs the host's libclang, which does not know the NDK sysroot; `-resource-dir`
+  # points it at the NDK's own builtin headers (`stddef.h` et al) so aws-lc's `base.h` binds.
+  local clang_res="$TOOLCHAIN/lib/clang/$(ls "$TOOLCHAIN/lib/clang" | sort -V | tail -1)"
+  export "BINDGEN_EXTRA_CLANG_ARGS_$lower=--sysroot=$TOOLCHAIN/sysroot --target=${clang_prefix}${API} -resource-dir=$clang_res"
+  # aws-lc (boring) is C++ and needs the C++ runtime. Linking it statically used to leave
+  # `__gxx_personality_v0` undefined, so dlopen failed on device with
+  # `cannot locate symbol "__gxx_personality_v0"`; pull libc++abi in explicitly.
   export BORING_BSSL_RUST_CPPLIB=c++_static
   export "CARGO_TARGET_${upper}_LINKER=$clang"
-  export "CARGO_TARGET_${upper}_RUSTFLAGS=$extra_flags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384"
+  export "CARGO_TARGET_${upper}_RUSTFLAGS=$extra_flags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_static -C link-arg=-lc++abi"
 
   echo "[purelive_concord] Building Android $abi ($triple) with $clang"
   cargo build --manifest-path "$CRATE_DIR/Cargo.toml" \
@@ -98,6 +102,13 @@ CMAKE
     echo "[purelive_concord] $out_so exports no pl_concord_ symbol" >&2
     exit 1
   }
+  # dlopen on device fails on any unresolved C++ runtime symbol, which is how the missing
+  # libc++abi link shipped once already.
+  if "$NM" -D --undefined-only "$out_so" | grep -qE ' (__gxx_personality_v0|_Unwind_Resume|__cxa_throw)$'; then
+    echo "[purelive_concord] $out_so leaves C++ runtime symbols undefined:" >&2
+    "$NM" -D --undefined-only "$out_so" | grep -E ' (__gxx_personality_v0|_Unwind_Resume|__cxa_throw)$' >&2
+    exit 1
+  fi
 }
 
 
