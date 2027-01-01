@@ -80,12 +80,17 @@ final class ProxySubscriptionHost extends ChangeNotifier {
     _hydrateFromStore();
   }
 
-  /// Picks the packaged core: concord when `libpurelive_concord.so` is present, else sing-box.
+  /// The packaged core is concord only. sing-box is no longer shipped, so a concord ABI that
+  /// cannot load is reported with its own reason instead of being replaced by an engine that is
+  /// not in the APK (which only produced "libpurelive_singbox.so 未随包提供").
   static EmbeddedProxyCore? _resolveEmbeddedCore() {
+    if (_inFlutterTest) return null;
     final concord = EmbeddedConcordController();
-    if (concord.isSupported) return concord;
-    final singbox = EmbeddedSingBoxController();
-    return singbox;
+    if (!concord.isSupported) {
+      // Keep the reason visible: it is the only clue the proxy page can print.
+      debugPrint('[proxy] concord 内核不可用：${concord.unsupportedReason}');
+    }
+    return concord;
   }
 
   /// Replaces a core that failed to start with the other packaged one, so a broken concord build
