@@ -14,7 +14,9 @@ import 'package:live_proxy/src/models/proxy_node.dart';
 ///   group starts on, so `initialSelections` reorders the group for that bucket.
 /// * sing-box `experimental.clash_api` → `external-controller` + `secret`, which keeps
 ///   the existing Clash driver (HTTP `/proxies`, `/proxies/{name}/delay`,
-///   `PUT /proxies/{group}`) working unchanged.
+///   `PUT /proxies/{group}`) working unchanged. Note that a concord built for
+///   embedding ignores these two keys and needs them as `config.apply`'s
+///   `source.whole.host` instead — see `embedded_concord.dart`.
 ///
 /// Never emits `tun:` so PureLive never collides with Android `VpnService`.
 abstract final class ConcordProfileBuilder {

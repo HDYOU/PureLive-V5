@@ -111,9 +111,21 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
         'capabilities': const <String>[],
       });
       await session.call('core.init', {'home': home.path, if (Platform.isAndroid) 'sdkInt': _androidSdkInt()});
+      // A concord built for embedding runs with `ControlOptions.profile_controller = false`
+      // (`crates/embed/src/lib.rs`), so the profile's own `external-controller`/`secret` are
+      // ignored and nothing listens: for an embedded core the controller is a *host* setting.
+      // `host` carries it into the same apply (`HostSettings.externalController` / `.secret`),
+      // which is the only channel a host has. Without it the Clash REST API the driver runs on
+      // never answers, and startup dies in the readiness poll with a bare time-out.
       await session.call('config.apply', {
         'source': {
-          'whole': {'path': profileFile.path},
+          'whole': {
+            'path': profileFile.path,
+            'host': {
+              'externalController': '127.0.0.1:$apiPort',
+              'secret': secret,
+            },
+          },
         },
       });
       await session.call('engine.start', {'systemProxy': null});
@@ -209,7 +221,8 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
     }
 
     try {
-      await poll().timeout(const Duration(seconds: 3));
+      // The controller starts listening as the apply settles, so give it a little room.
+      await poll().timeout(const Duration(seconds: 6));
     } finally {
       cancelled = true;
       client.close(force: true);
