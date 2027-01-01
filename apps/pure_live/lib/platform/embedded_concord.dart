@@ -117,7 +117,7 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
         },
       });
       await session.call('engine.start', {'systemProxy': null});
-      await _verifyListeners(session, ports, probePort);
+      await _verifyListeners(ports, probePort);
     } on Object {
       await handle.shutdown();
       rethrow;
@@ -146,30 +146,18 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
   /// A core that cannot bind one of the profile's listeners still reports a started engine: the
   /// port is simply absent from the listening set (`crates/inbound/src/listeners.rs`, "a port that
   /// fails to bind is omitted … and retried on the next reload"). The app then dials a closed
-  /// loopback port and every proxied request ends in `Connection refused`, so check that what the
-  /// profile asked for is actually listening, and report the core's own faults when it is not.
+  /// loopback port and every proxied request ends in `Connection refused`, so the check that
+  /// matters is a real TCP connect to each port the profile asked for.
+  ///
+  /// Concord's own view of this is `engine.state`, but that method is a *stream*: its answer is a
+  /// snapshot event, and this session only reads unary replies (`_onMessage` drops anything without
+  /// an `id`). Reading it would mean subscribing to the stream, so the ports themselves are the
+  /// evidence reported here.
   static Future<void> _verifyListeners(
-    _ConcordSession session,
     Map<SiteRoutingBucket, int> ports,
     int probePort,
   ) async {
-    final problems = <String>[];
-    try {
-      final status = await session.call('engine.status');
-      final state = status['state'];
-      if (state != 'running') {
-        final kind = status['kind'];
-        problems.add('engine is $state${kind == null ? '' : ' ($kind)'}');
-      }
-      for (final fault in status['faults'] as List<Object?>? ?? const <Object?>[]) {
-        if (fault is Map) {
-          problems.add('${fault['service']} ${fault['name'] ?? ''} ${fault['address'] ?? ''}: ${fault['message']}');
-        }
-      }
-    } on Object catch (error) {
-      problems.add('engine.status failed: $error');
-    }
-
+    final dead = <String>[];
     Future<void> probe(String label, int port) async {
       try {
         final socket = await Socket.connect(
@@ -179,7 +167,7 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
         );
         socket.destroy();
       } on Object {
-        problems.add('$label 127.0.0.1:$port refused');
+        dead.add('$label 127.0.0.1:$port');
       }
     }
 
@@ -187,8 +175,8 @@ final class EmbeddedConcordController implements EmbeddedProxyCore {
       for (final entry in ports.entries) probe('in-${entry.key.name}', entry.value),
       probe('in-probe', probePort),
     ]);
-    if (problems.isNotEmpty) {
-      throw StateError('concord listeners are not serving: ${problems.join('; ')}');
+    if (dead.isNotEmpty) {
+      throw StateError('concord listeners are not serving: ${dead.join('; ')}');
     }
   }
 
