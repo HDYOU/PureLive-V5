@@ -47,7 +47,11 @@ build_abi() {
   local lower="${triple//-/_}"
   local upper="${lower^^}"
 
+  # The runner ships cargo, but its default toolchain can be older than this crate's
+  # `rust-version`; `--profile minimal` keeps the download to a few MB.
   if command -v rustup >/dev/null 2>&1; then
+    rustup toolchain install stable --profile minimal --no-self-update >/dev/null 2>&1 || true
+    rustup default stable >/dev/null 2>&1 || true
     rustup target add "$triple" >/dev/null
   fi
 
