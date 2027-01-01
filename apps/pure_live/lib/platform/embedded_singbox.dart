@@ -20,9 +20,6 @@ class EmbeddedSingBoxController implements EmbeddedProxyCore {
   @override
   bool get isSupported => _native != null;
 
-  @override
-  String get displayName => 'sing-box';
-
   /// Starts a new session and returns its authenticated, bucket-aware bridge.
   @override
   Future<ClashApiBridgeDriver> start(

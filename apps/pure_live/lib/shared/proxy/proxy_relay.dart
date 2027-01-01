@@ -146,9 +146,8 @@ extension _ProxyRelay on ProxySubscriptionHost {
     } on Object catch (error) {
       if (_disposed || !identical(nodes, _embeddedNodes)) return;
       // A core that cannot come up must not leave the app dialling its loopback ports.
-      final failedCore = embeddedCoreName;
       final retried = _fallBackToSingBox();
-      _embeddedCoreError = '$error${retried ? ' → $failedCore 启动失败，已回退 $embeddedCoreName' : ''}';
+      _embeddedCoreError = '$error${retried ? ' → 已回退 sing-box' : ''}';
       if (retried) unawaited(_ensureEmbeddedCore(nodes));
     }
     _safeNotify();
