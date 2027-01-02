@@ -21,7 +21,13 @@ final class _FramePacing {
   /// Remembers one interval between delivered frames.
   void sample(Duration delta) {
     if (delta <= Duration.zero || delta > const Duration(milliseconds: 100)) return;
-    _intervals[_next] = delta.inMicroseconds;
+    final micros = delta.inMicroseconds;
+    // A full ring whose oldest sample is the one arriving changes nothing:
+    // a display that keeps delivering the same interval (the common case, and
+    // the one a busy room sits in) skips the sort instead of paying for it
+    // sixty times a second.
+    if (_count == _capacity && _intervals[_next] == micros) return;
+    _intervals[_next] = micros;
     _next = (_next + 1) % _capacity;
     if (_count < _capacity) _count++;
 

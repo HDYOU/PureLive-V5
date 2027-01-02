@@ -241,10 +241,29 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
   /// makes the layer think it can never enter again.
   int _unready = 0;
 
-  /// Waiting messages that are the platform's scrolling chat. They are the
-  /// only ones a full set of lanes holds back, so a frame where they are all
-  /// that waits and no lane has cleared its gap has nothing to do at all.
-  int _scrollWaiters = 0;
+  /// Waiting messages a scrolling lane does not decide: the screen's fixed
+  /// top/bottom messages, its precious gifts and the ones composed here. A
+  /// frame where every waiter is scrolling chat and no lane has cleared its
+  /// gap has nothing to do at all, and returns on this number.
+  int _otherWaiters = 0;
+
+  /// Messages on screen that change by themselves (a scrolling one, or one
+  /// carrying a playing emoticon): counted where they join and leave, so a
+  /// frame asks a number instead of walking the screen for it.
+  int _movers = 0;
+
+  /// The geometry the lane index, its buckets and its held/blocked lanes were
+  /// built for.
+  double _laneTop = 0;
+  double _laneHeight = 0;
+
+  /// A fixed message left the screen: the lanes it held or blocked are worked
+  /// out again before the next message enters, from the few still there.
+  bool _fixedDirty = true;
+
+  /// The lanes a top/bottom fixed message covers, rebuilt with the index;
+  /// null while neither style is on (nothing can block one).
+  List<bool>? _blocked;
 
   /// Kept between frames and cleared rather than allocated: the lanes blocked
   /// by fixed items, the top lanes held, and each lane's scrolling items. A
@@ -340,6 +359,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       final now = _clockOf(item);
       if (item.rect(now, _size.width).inflate(4).contains(position)) {
         item.pin(now);
+        if (item.moves) _movers--;
         _pinned = item;
         if (item.fixed == null) {
           final width = _size.width;
@@ -356,6 +376,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
                 : other.left(otherClock, width) >= pinnedLeft;
             if (behind) {
               other.pin(otherClock);
+              if (other.moves) _movers--;
               _pinFollowers.add(other);
             }
           }
@@ -375,9 +396,13 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     final item = _pinned;
     if (item == null && _pinFollowers.isEmpty) return;
     _pinned = null;
-    item?.unpin(_clockOf(item));
+    if (item != null) {
+      item.unpin(_clockOf(item));
+      if (item.moves) _movers++;
+    }
     for (final follower in _pinFollowers) {
       follower.unpin(_clockOf(follower));
+      if (follower.moves) _movers++;
     }
     _pinFollowers.clear();
     _lanesStale = true;
@@ -390,6 +415,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     if (_pinFollowers.isEmpty) return;
     for (final follower in _pinFollowers) {
       follower.unpin(_clockOf(follower));
+      if (follower.moves) _movers++;
     }
     _pinFollowers.clear();
     _lanesStale = true;
@@ -465,6 +491,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
             !enabled(item.fixed ?? LiveMessagePlacement.scroll) ||
             item.fixed == null && item.reverse != widget.look.reverse;
         if (remove) {
+          _untrack(item);
           _forget(item);
           _pinFollowers.remove(item);
           if (identical(item, _pinned)) {
@@ -498,6 +525,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       _items.removeWhere((item) {
         final gone = retracts(retraction, item.message);
         if (gone) {
+          _untrack(item);
           _forget(item);
           _pinFollowers.remove(item);
           if (identical(item, _pinned)) {
@@ -522,10 +550,18 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     _pinFollowers.clear();
     _items.clear();
     _remotes = 0;
+    _movers = 0;
     _pending.clear();
     _bake.resetQueue();
     _unready = 0;
-    _scrollWaiters = 0;
+    _otherWaiters = 0;
+    // The buckets hold the messages they stood in: emptied with them, or a
+    // released picture stays reachable through a list nobody draws.
+    for (final bucket in _laneScratch) {
+      if (bucket.isNotEmpty) bucket.clear();
+    }
+    _heldScratch.clear();
+    _fixedDirty = true;
     _lanesStale = true;
     _frame.value++;
   }
@@ -556,13 +592,13 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       final waiting = _Waiting(message, segments, _free, local: local, gift: gift, marked: marked, placement: placement)
         ..ready = ready;
       if (!ready) _unready++;
-      if (waiting.remoteScroll) _scrollWaiters++;
+      if (!waiting.remoteScroll) _otherWaiters++;
       _pending.addLast(waiting);
     }
     while (_pending.length > maxPending) {
       final dropped = _pending.removeFirst();
       if (!dropped.ready) _unready--;
-      if (dropped.remoteScroll) _scrollWaiters--;
+      if (!dropped.remoteScroll) _otherWaiters--;
     }
     _wake();
   }
@@ -595,12 +631,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
 
   /// Whether anything on screen changes without a message entering or
   /// leaving: a scrolling one, a pin, or a playing emoticon.
-  bool get _moving {
-    for (final item in _items) {
-      if (item.moves) return true;
-    }
-    return false;
-  }
+  bool get _moving => _movers > 0;
 
   /// Whether the ticker has work, including expiry of pictures still loading.
   /// Unready messages need no placement work, but their waiting clock must
@@ -631,14 +662,27 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         continue;
       }
       if (!waiting.ready) _unready--;
-      if (waiting.remoteScroll) _scrollWaiters--;
+      if (!waiting.remoteScroll) _otherWaiters--;
     }
     if (kept.length == _pending.length) return;
     _pending
       ..clear()
       ..addAll(kept);
     assert(_unready >= 0 && _unready <= _pending.length, 'the unready count drifted');
-    assert(_scrollWaiters >= 0 && _scrollWaiters <= _pending.length, 'the scrolling waiters drifted');
+    assert(_otherWaiters >= 0 && _otherWaiters <= _pending.length, 'the independent waiters drifted');
+  }
+
+  /// Counts [item] in the screen's moving ones; whether it moves is decided
+  /// once, when the message is recorded, so the count cannot drift with the
+  /// clock. A held one stands still and is not counted: pinning and unpinning
+  /// move it in and out.
+  void _track(_Flying item) {
+    if (item.moves && !item.isPinned) _movers++;
+  }
+
+  /// Takes [item] out of that count.
+  void _untrack(_Flying item) {
+    if (item.moves && !item.isPinned) _movers--;
   }
 
   /// Takes [item] off the screen: its picture is given back (the cache may
@@ -724,17 +768,27 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       final item = _items[i];
       if (item.gone(_clockOf(item), _size.width)) {
         removed = true;
+        _untrack(item);
         _forget(item);
-        if (!item.local && item.fixed == null) {
-          // The lanes it stood in, as they were written when it entered: a
-          // constant number of them, not a walk of the whole index for each
-          // message that leaves.
-          final first = item.laneSpan.$1;
-          final end = first + item.laneSpan.$2;
-          for (var j = first; j < end && j < _laneLast.length; j++) {
-            if (identical(_laneLast[j], item)) {
-              _laneLast[j] = null;
-              _laneFreeAt[j] = Duration.zero;
+        if (!item.local) {
+          if (item.fixed != null) {
+            // It held a lane or covered one: the few fixed messages still
+            // there answer again before the next one enters.
+            _fixedDirty = true;
+          } else {
+            // The lanes it stood in, as they were written when it entered: a
+            // constant number of them, not a walk of the whole index or of
+            // every lane's bucket for each message that leaves.
+            final first = item.laneSpan.$1;
+            final end = first + item.laneSpan.$2;
+            for (var j = first; j < end; j++) {
+              if (j < _laneLast.length) {
+                if (identical(_laneLast[j], item)) {
+                  _laneLast[j] = null;
+                  _laneFreeAt[j] = Duration.zero;
+                }
+              }
+              if (j < _laneScratch.length) _laneScratch[j].remove(item);
             }
           }
         }
@@ -800,6 +854,11 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
     for (final item in _items) {
       item.picture.release();
     }
+    for (final bucket in _laneScratch) {
+      bucket.clear();
+    }
+    _laneScratch.clear();
+    _heldScratch.clear();
     _bake.dispose(_pictures);
     _pictures.dispose();
     _images.dispose();
